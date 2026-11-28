@@ -1462,7 +1462,7 @@ export function buildPagedMediaCss(
       color: var(--doc-accent);
       text-decoration: underline;
       overflow-wrap: anywhere;
-      word-break: break-all;
+      word-break: normal;
     }
 
     .doc-body img {

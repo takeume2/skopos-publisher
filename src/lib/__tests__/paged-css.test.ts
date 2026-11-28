@@ -15,15 +15,20 @@ describe("buildPagedMediaCss", () => {
     expect(css).toContain("background-image: none !important;");
   });
 
-  it("generates left-aligned paragraphs, URL wrapping, and heading highlight rules", () => {
+  it("generates left-aligned paragraphs, URL wrapping without mid-word breaks, and heading highlight rules (#74)", () => {
     const css = buildPagedMediaCss({
       ...DEFAULT_FRONTMATTER,
       heading_highlight: "solid",
     });
 
+    const linkRuleMatch = css.match(/\.doc-body a \{[\s\S]*?\n    \}/);
+    expect(linkRuleMatch).not.toBeNull();
+    const linkRule = linkRuleMatch![0];
+
     expect(css).toContain("text-align: left;");
-    expect(css).toContain("overflow-wrap: anywhere;");
-    expect(css).toContain("word-break: break-all;");
+    expect(linkRule).toContain("overflow-wrap: anywhere;");
+    expect(linkRule).toContain("word-break: normal;");
+    expect(linkRule).not.toContain("word-break: break-all;");
     expect(css).toContain(".doc-root.heading-hl-solid");
   });
 
