@@ -1,0 +1,51 @@
+name: Guardrails
+
+on:
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  check-limits:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 差分比較のために全履歴を取得
+
+      - name: Verify Paths and PR Size
+        run: |
+          BASE_SHA=${{ github.event.pull_request.base.sha }}
+          HEAD_SHA=${{ github.event.pull_request.head.sha }}
+          
+          echo "Comparing $BASE_SHA to $HEAD_SHA"
+
+          # 1. 変更ファイルのパス検知
+          CHANGED_FILES=$(git diff --name-only $BASE_SHA $HEAD_SHA)
+          echo -e "Changed files:\n$CHANGED_FILES"
+
+          # 制限対象の正規表現（依存関係、ワークフロー、テストコード）
+          RESTRICTED_PATTERN="^(package\.json|package-lock\.json|\.github/.*|.*\.test\..*|.*\.spec\..*|__tests__/.*)$"
+
+          for FILE in $CHANGED_FILES; do
+            if [[ $FILE =~ $RESTRICTED_PATTERN ]]; then
+              echo "::error::Guardrail Violation: 禁止されたパス ($FILE) の変更を検知しました。"
+              exit 1
+            fi
+          done
+
+          # 2. 変更規模の検知（追加行 ＋ 削除行）
+          INSERTIONS=$(git diff --shortstat $BASE_SHA $HEAD_SHA | grep -oE '[0-9]+ insertion' | awk '{print $1}' || echo 0)
+          DELETIONS=$(git diff --shortstat $BASE_SHA $HEAD_SHA | grep -oE '[0-9]+ deletion' | awk '{print $1}' || echo 0)
+          TOTAL_CHANGES=$((INSERTIONS + DELETIONS))
+
+          echo "Total changes: $TOTAL_CHANGES lines"
+
+          if [ "$TOTAL_CHANGES" -gt 300 ]; then
+            echo "::error::Guardrail Violation: 変更規模 ($TOTAL_CHANGES 行) が上限の300行を超過しています。"
+            exit 1
+          fi
+
+          echo "Guardrail checks passed."
+
