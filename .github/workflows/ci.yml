@@ -1,0 +1,26 @@
+name: PR CI
+on:
+  pull_request:
+    branches: [ main ]
+jobs:
+  ci-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci
+      - run: npm run build
+  ci-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm ci
+      # 既存の脆弱性で落ちる場合は、後で --audit-level=high などを追記して調整可能です
+      - run: npm audit
+
+
