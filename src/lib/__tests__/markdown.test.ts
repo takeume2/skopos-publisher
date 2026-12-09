@@ -686,4 +686,36 @@ back_cover: false
     // 5. コードブロック内はリテラル維持
     expect(compiled.html).toContain("col-widths: 10, 90");
   });
+
+  it("applies column width styles to all tbody rows so page-split tables keep fixed widths (#86)", async () => {
+    const md = `---
+title: "改ページテーブル列幅テスト"
+cover: false
+toc: false
+back_cover: false
+---
+
+<!-- col-widths: 15, 30, 55 -->
+| ID | 項目名 | 説明 |
+| :--- | :--- | ---: |
+| 1 | 認証 | 1行目の説明 |
+| 2 | 認可 | 2行目の説明 |
+| 3 | 監査 | 3行目の説明 |
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    expect(compiled.html).toContain(
+      '<colgroup><col style="width: 15%;"><col style="width: 30%;"><col style="width: 55%;"></colgroup>'
+    );
+    expect(compiled.html).toContain('<th align="left" style="width: 15%;">ID</th>');
+    expect(compiled.html).toContain('<td align="left" style="width: 15%;">1</td>');
+    expect(compiled.html).toContain('<td align="left" style="width: 30%;">認証</td>');
+    expect(compiled.html).toContain('<td align="right" style="width: 55%;">1行目の説明</td>');
+    expect(compiled.html).toContain('<td align="left" style="width: 15%;">2</td>');
+    expect(compiled.html).toContain('<td align="left" style="width: 30%;">認可</td>');
+    expect(compiled.html).toContain('<td align="right" style="width: 55%;">2行目の説明</td>');
+    expect(compiled.html).toContain('<td align="left" style="width: 15%;">3</td>');
+    expect(compiled.html).toContain('<td align="left" style="width: 30%;">監査</td>');
+    expect(compiled.html).toContain('<td align="right" style="width: 55%;">3行目の説明</td>');
+  });
 });

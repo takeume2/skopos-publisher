@@ -2270,33 +2270,55 @@ function remarkTableColWidthsMarkers() {
   };
 }
 
-function getFirstTableRow(tableEl: Element): Element | null {
+function getDirectTableRows(tableEl: Element): Element[] {
+  const rows: Element[] = [];
   for (const child of tableEl.children) {
     if (child.type !== "element") continue;
-    if (child.tagName === "thead" || child.tagName === "tbody") {
+    if (
+      child.tagName === "thead" ||
+      child.tagName === "tbody" ||
+      child.tagName === "tfoot"
+    ) {
       for (const row of child.children) {
         if (row.type === "element" && row.tagName === "tr") {
-          return row;
+          rows.push(row);
         }
       }
     } else if (child.tagName === "tr") {
-      return child;
+      rows.push(child);
     }
   }
-  return null;
+  return rows;
+}
+
+function getPositiveSpan(value: unknown): number {
+  const parsed = Number.parseInt(String(value ?? ""), 10);
+  return Number.isFinite(parsed) && parsed > 1 ? parsed : 1;
+}
+
+function appendCellWidthStyle(cell: Element, width: number) {
+  cell.properties = cell.properties || {};
+  const prevStyle =
+    typeof cell.properties.style === "string"
+      ? cell.properties.style.trim()
+      : "";
+  cell.properties.style = prevStyle
+    ? `${prevStyle.replace(/;?\s*$/, "; ")}width: ${width}%;`
+    : `width: ${width}%;`;
 }
 
 function applyColumnWidthsToTable(tableEl: Element, rawSpec: string) {
-  const firstRow = getFirstTableRow(tableEl);
+  const rows = getDirectTableRows(tableEl);
+  const firstRow = rows[0];
   if (!firstRow) return;
 
-  const headerCells = firstRow.children.filter(
+  const firstRowCells = firstRow.children.filter(
     (c): c is Element =>
       c.type === "element" && (c.tagName === "th" || c.tagName === "td")
   );
-  if (headerCells.length === 0) return;
+  if (firstRowCells.length === 0) return;
 
-  const widths = resolveTableColumnWidths(rawSpec, headerCells.length);
+  const widths = resolveTableColumnWidths(rawSpec, firstRowCells.length);
   if (!widths) return;
 
   tableEl.properties = tableEl.properties || {};
@@ -2328,19 +2350,41 @@ function applyColumnWidthsToTable(tableEl: Element, rawSpec: string) {
     ),
   ];
 
-  // Also set width on first header row cells so Paged.js page-split thead clones retain widths
-  headerCells.forEach((cell, idx) => {
-    const w = widths[idx];
-    if (typeof w !== "number") return;
-    cell.properties = cell.properties || {};
-    const prevStyle =
-      typeof cell.properties.style === "string"
-        ? cell.properties.style.trim()
-        : "";
-    cell.properties.style = prevStyle
-      ? `${prevStyle.replace(/;?\s*$/, "; ")}width: ${w}%;`
-      : `width: ${w}%;`;
-  });
+  // Apply widths to every row's cells so Paged.js page-split tables retain
+  // fixed column widths even when <colgroup> and <thead> are not cloned on break.
+  let hasActiveRowSpan = false;
+  for (const row of rows) {
+    const cells = row.children.filter(
+      (c): c is Element =>
+        c.type === "element" && (c.tagName === "th" || c.tagName === "td")
+    );
+    if (cells.length === 0) continue;
+
+    const rowHasRowSpan = cells.some(
+      (cell) =>
+        getPositiveSpan(
+          cell.properties?.rowSpan ?? cell.properties?.rowspan
+        ) > 1
+    );
+    const rowHasColSpan = cells.some(
+      (cell) =>
+        getPositiveSpan(
+          cell.properties?.colSpan ?? cell.properties?.colspan
+        ) > 1
+    );
+
+    if ((!hasActiveRowSpan && !rowHasRowSpan && !rowHasColSpan) || row === firstRow) {
+      cells.forEach((cell, idx) => {
+        const w = widths[idx];
+        if (typeof w !== "number") return;
+        appendCellWidthStyle(cell, w);
+      });
+    }
+
+    if (rowHasRowSpan) {
+      hasActiveRowSpan = true;
+    }
+  }
 }
 
 function transformTableColWidthsChildren(children: RootContent[]) {
