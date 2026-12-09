@@ -770,4 +770,79 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
       );
     });
   });
+
+  it("restores source table colgroup onto page-split tables via renderNode hook without duplicating or leaking data-ref (#86)", async () => {
+    renderPane();
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+
+    const { chunker } = previewQueue[0];
+    expect(chunker.hooks.renderNode.fns.length).toBeGreaterThan(0);
+
+    // 元ソース DOM のテーブル（<colgroup> + <col> に Paged.js 付与の data-ref がある想定）
+    const sourceFrag = document.createDocumentFragment();
+    const sourceTable = document.createElement("table");
+    sourceTable.className = "doc-table-fixed-cols";
+    sourceTable.setAttribute("data-ref", "table-ref-1");
+
+    const sourceColgroup = document.createElement("colgroup");
+    sourceColgroup.setAttribute("data-ref", "colgroup-ref-1");
+    for (const [idx, width] of ["15%", "30%", "55%"].entries()) {
+      const col = document.createElement("col");
+      col.setAttribute("data-ref", `col-ref-${idx + 1}`);
+      col.style.width = width;
+      sourceColgroup.appendChild(col);
+    }
+    sourceTable.appendChild(sourceColgroup);
+
+    const sourceTbody = document.createElement("tbody");
+    const sourceRow2 = document.createElement("tr");
+    const sourceCell = document.createElement("td");
+    const sourceText = document.createTextNode("改ページ後の行");
+    sourceCell.appendChild(sourceText);
+    sourceRow2.appendChild(sourceCell);
+    sourceTbody.appendChild(sourceRow2);
+    sourceTable.appendChild(sourceTbody);
+    sourceFrag.appendChild(sourceTable);
+
+    // 2ページ目に rebuildAncestors で浅くクローンされた分割テーブル（colgroup 欠落）
+    const splitTable = document.createElement("table");
+    splitTable.className = "doc-table-fixed-cols";
+    splitTable.setAttribute("data-split-from", "table-ref-1");
+    const splitTbody = document.createElement("tbody");
+    splitTbody.setAttribute("data-split-from", "tbody-ref-1");
+    const splitRow2 = document.createElement("tr");
+    const splitCell = document.createElement("td");
+    const splitText = document.createTextNode("改ページ後の行");
+    splitCell.appendChild(splitText);
+    splitRow2.appendChild(splitCell);
+    splitTbody.appendChild(splitRow2);
+    splitTable.appendChild(splitTbody);
+
+    // 1. テキストノード起点の renderNode でも先頭に <colgroup> が復元され、data-ref が除去されること
+    chunker.hooks.renderNode.fns.forEach((fn) => fn(splitText, sourceText, {}));
+
+    const firstChild = splitTable.firstElementChild;
+    expect(firstChild?.tagName).toBe("COLGROUP");
+    expect(firstChild?.hasAttribute("data-ref")).toBe(false);
+    const cols = Array.from(firstChild?.querySelectorAll("col") ?? []);
+    expect(cols.map((c) => (c as HTMLElement).style.width)).toEqual([
+      "15%",
+      "30%",
+      "55%",
+    ]);
+    expect(cols.every((c) => !c.hasAttribute("data-ref"))).toBe(true);
+
+    // 2. 同じ分割テーブルの後続ノードで renderNode が再発火しても <colgroup> が重複挿入されないこと
+    chunker.hooks.renderNode.fns.forEach((fn) => fn(splitRow2, sourceRow2, {}));
+    expect(splitTable.querySelectorAll(":scope > colgroup").length).toBe(1);
+
+    // 3. 分割されていない通常テーブルには干渉しないこと
+    const unsplitTable = document.createElement("table");
+    const unsplitTbody = document.createElement("tbody");
+    const unsplitRow = document.createElement("tr");
+    unsplitTbody.appendChild(unsplitRow);
+    unsplitTable.appendChild(unsplitTbody);
+    chunker.hooks.renderNode.fns.forEach((fn) => fn(unsplitRow, sourceRow2, {}));
+    expect(unsplitTable.querySelector("colgroup")).toBeNull();
+  });
 });

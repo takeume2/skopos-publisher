@@ -227,6 +227,38 @@ function syncNamedPageLayoutMetrics(layout?: PagedLayoutInstance) {
   }
 }
 
+function findDirectColgroup(tableEl: Element): Element | null {
+  for (const child of Array.from(tableEl.children)) {
+    if (child.tagName === "COLGROUP") {
+      return child;
+    }
+  }
+  return null;
+}
+
+function syncSplitTableColgroup(clone: Node, sourceNode: Node) {
+  const renderedEl = clone instanceof Element ? clone : clone.parentElement;
+  const renderedTable = renderedEl?.closest("table[data-split-from]");
+  if (!renderedTable) return;
+  if (findDirectColgroup(renderedTable)) return;
+
+  const sourceEl =
+    sourceNode instanceof Element ? sourceNode : sourceNode.parentElement;
+  const sourceTable = sourceEl?.closest("table");
+  if (!sourceTable) return;
+
+  const sourceColgroup = findDirectColgroup(sourceTable);
+  if (!sourceColgroup) return;
+
+  const colgroupClone = sourceColgroup.cloneNode(true) as Element;
+  colgroupClone.removeAttribute("data-ref");
+  colgroupClone.querySelectorAll("[data-ref]").forEach((el) => {
+    el.removeAttribute("data-ref");
+  });
+
+  renderedTable.insertBefore(colgroupClone, renderedTable.firstChild);
+}
+
 function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
   const chunker = previewer.chunker;
   const hooks = chunker?.hooks;
@@ -259,7 +291,8 @@ function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
   );
 
   hooks.renderNode?.register?.(
-    (_clone: Node, sourceNode: Node, layout: PagedLayoutInstance) => {
+    (clone: Node, sourceNode: Node, layout: PagedLayoutInstance) => {
+      syncSplitTableColgroup(clone, sourceNode);
       if (
         sourceNode instanceof Element &&
         sourceNode.hasAttribute("data-page")
