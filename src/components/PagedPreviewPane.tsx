@@ -115,6 +115,10 @@ interface PagedHookLike {
   register?: (...fns: Array<(...args: never[]) => unknown>) => void;
 }
 
+interface PagedBreakTokenLike {
+  node?: Node | null;
+}
+
 interface DestroyablePreviewer {
   chunker?: {
     stop?: () => void;
@@ -125,6 +129,7 @@ interface DestroyablePreviewer {
       onPageLayout?: PagedHookLike;
       renderNode?: PagedHookLike;
       onOverflow?: PagedHookLike;
+      afterPageLayout?: PagedHookLike;
     };
   };
   polisher?: {
@@ -236,7 +241,109 @@ function findDirectColgroup(tableEl: Element): Element | null {
   return null;
 }
 
-function syncSplitTableColgroup(clone: Node, sourceNode: Node) {
+function getDirectTableRows(tableEl: Element): Element[] {
+  const rows: Element[] = [];
+  for (const child of Array.from(tableEl.children)) {
+    if (
+      child.tagName === "THEAD" ||
+      child.tagName === "TBODY" ||
+      child.tagName === "TFOOT"
+    ) {
+      for (const row of Array.from(child.children)) {
+        if (row.tagName === "TR") {
+          rows.push(row);
+        }
+      }
+    } else if (child.tagName === "TR") {
+      rows.push(child);
+    }
+  }
+  return rows;
+}
+
+function measureTableColumnWidthsPercent(tableEl: Element): number[] | null {
+  const rows = getDirectTableRows(tableEl);
+  let targetCells: Element[] | null = null;
+
+  for (const row of rows) {
+    const cells = Array.from(row.children).filter(
+      (cell) => cell.tagName === "TH" || cell.tagName === "TD"
+    );
+    if (cells.length === 0) continue;
+
+    const hasColSpan = cells.some((cell) => {
+      const span = Number.parseInt(cell.getAttribute("colspan") ?? "1", 10);
+      return Number.isFinite(span) && span > 1;
+    });
+    if (!hasColSpan) {
+      targetCells = cells;
+      break;
+    }
+  }
+
+  if (!targetCells) return null;
+
+  const widthsPx = targetCells.map((cell) => cell.getBoundingClientRect().width);
+  if (widthsPx.some((w) => !Number.isFinite(w) || w <= 0)) {
+    return null;
+  }
+
+  const totalWidth = widthsPx.reduce((sum, w) => sum + w, 0);
+  if (!Number.isFinite(totalWidth) || totalWidth <= 0) {
+    return null;
+  }
+
+  let accumulated = 0;
+  return widthsPx.map((w, idx) => {
+    if (idx === widthsPx.length - 1) {
+      return Number(Math.max(0, 100 - accumulated).toFixed(4));
+    }
+    const pct = Number(((w / totalWidth) * 100).toFixed(4));
+    accumulated += pct;
+    return pct;
+  });
+}
+
+function captureSplitTableColumnWidths(
+  pageElement: Element | null | undefined,
+  breakToken: PagedBreakTokenLike | null | undefined,
+  capturedWidths: Map<string, number[]>
+) {
+  const breakNode = breakToken?.node;
+  if (!pageElement || !breakNode) return;
+
+  const breakEl =
+    breakNode instanceof Element ? breakNode : breakNode.parentElement;
+  let sourceTable: Element | null = breakEl?.closest("table") ?? null;
+
+  while (sourceTable) {
+    const tableRef = sourceTable.getAttribute("data-ref");
+    if (
+      tableRef &&
+      !capturedWidths.has(tableRef) &&
+      !findDirectColgroup(sourceTable)
+    ) {
+      const renderedTable = Array.from(pageElement.querySelectorAll("table")).find(
+        (table) =>
+          table.getAttribute("data-ref") === tableRef ||
+          table.getAttribute("data-split-from") === tableRef
+      );
+      if (renderedTable) {
+        const widths = measureTableColumnWidthsPercent(renderedTable);
+        if (widths && widths.length > 0) {
+          capturedWidths.set(tableRef, widths);
+        }
+      }
+    }
+    sourceTable = sourceTable.parentElement?.closest("table") ?? null;
+  }
+}
+
+function syncSplitTableColgroup(
+  clone: Node,
+  sourceNode: Node,
+  capturedWidths: Map<string, number[]>
+) {
   const renderedEl = clone instanceof Element ? clone : clone.parentElement;
   const renderedTable = renderedEl?.closest("table[data-split-from]");
   if (!renderedTable) return;
@@ -245,24 +352,44 @@ function syncSplitTableColgroup(clone: Node, sourceNode: Node) {
   const sourceEl =
     sourceNode instanceof Element ? sourceNode : sourceNode.parentElement;
   const sourceTable = sourceEl?.closest("table");
-  if (!sourceTable) return;
+  const sourceColgroup = sourceTable ? findDirectColgroup(sourceTable) : null;
 
-  const sourceColgroup = findDirectColgroup(sourceTable);
-  if (!sourceColgroup) return;
+  if (sourceColgroup) {
+    const colgroupClone = sourceColgroup.cloneNode(true) as Element;
+    colgroupClone.removeAttribute("data-ref");
+    colgroupClone.querySelectorAll("[data-ref]").forEach((el) => {
+      el.removeAttribute("data-ref");
+    });
+    renderedTable.insertBefore(colgroupClone, renderedTable.firstChild);
+    return;
+  }
 
-  const colgroupClone = sourceColgroup.cloneNode(true) as Element;
-  colgroupClone.removeAttribute("data-ref");
-  colgroupClone.querySelectorAll("[data-ref]").forEach((el) => {
-    el.removeAttribute("data-ref");
-  });
+  const tableRef =
+    renderedTable.getAttribute("data-split-from") ||
+    sourceTable?.getAttribute("data-ref");
+  const widths = tableRef ? capturedWidths.get(tableRef) : undefined;
+  if (!widths || widths.length === 0) return;
 
-  renderedTable.insertBefore(colgroupClone, renderedTable.firstChild);
+  const doc = renderedTable.ownerDocument;
+  const colgroup = doc.createElement("colgroup");
+  for (const pct of widths) {
+    const col = doc.createElement("col");
+    col.style.width = `${pct}%`;
+    colgroup.appendChild(col);
+  }
+  renderedTable.insertBefore(colgroup, renderedTable.firstChild);
+  renderedTable.classList.add("doc-table-fixed-cols");
+  if (renderedTable instanceof HTMLElement) {
+    renderedTable.style.tableLayout = "fixed";
+  }
 }
 
 function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
   const chunker = previewer.chunker;
   const hooks = chunker?.hooks;
   if (!chunker || !hooks) return;
+
+  const capturedSplitTableWidths = new Map<string, number[]>();
 
   hooks.beforePageLayout?.register?.(
     (
@@ -292,13 +419,27 @@ function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
 
   hooks.renderNode?.register?.(
     (clone: Node, sourceNode: Node, layout: PagedLayoutInstance) => {
-      syncSplitTableColgroup(clone, sourceNode);
+      syncSplitTableColgroup(clone, sourceNode, capturedSplitTableWidths);
       if (
         sourceNode instanceof Element &&
         sourceNode.hasAttribute("data-page")
       ) {
         syncNamedPageLayoutMetrics(layout);
       }
+    }
+  );
+
+  hooks.afterPageLayout?.register?.(
+    (
+      pageElement: Element,
+      _page: PagedPageInstance,
+      breakToken: PagedBreakTokenLike
+    ) => {
+      captureSplitTableColumnWidths(
+        pageElement,
+        breakToken,
+        capturedSplitTableWidths
+      );
     }
   );
 

@@ -35,6 +35,10 @@ interface MockChunker {
       fns: Array<(...args: unknown[]) => unknown>;
       register: (fn: (...args: unknown[]) => unknown) => void;
     };
+    afterPageLayout: {
+      fns: Array<(...args: unknown[]) => unknown>;
+      register: (fn: (...args: unknown[]) => unknown) => void;
+    };
   };
 }
 
@@ -150,6 +154,7 @@ vi.mock("pagedjs", () => {
           onPageLayout: makeMockHook(),
           renderNode: makeMockHook(),
           onOverflow: makeMockHook(),
+          afterPageLayout: makeMockHook(),
         },
       };
       this.polisher = {
@@ -844,5 +849,134 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
     unsplitTable.appendChild(unsplitTbody);
     chunker.hooks.renderNode.fns.forEach((fn) => fn(unsplitRow, sourceRow2, {}));
     expect(unsplitTable.querySelector("colgroup")).toBeNull();
+  });
+
+  it("captures rendered column widths of default auto-layout tables on page break and applies them to continuation pages (#95)", async () => {
+    renderPane();
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+
+    const { chunker } = previewQueue[0];
+    expect(chunker.hooks.afterPageLayout.fns.length).toBeGreaterThan(0);
+
+    // 元ソース DOM のデフォルトテーブル（<colgroup> なし）
+    const sourceFrag = document.createDocumentFragment();
+    const sourceTable = document.createElement("table");
+    sourceTable.setAttribute("data-ref", "auto-table-1");
+    const sourceTbody = document.createElement("tbody");
+    const sourceRow2 = document.createElement("tr");
+    const sourceRow2Cell = document.createElement("td");
+    sourceRow2Cell.textContent = "2ページ目先頭行";
+    sourceRow2.appendChild(sourceRow2Cell);
+    const sourceRow3 = document.createElement("tr");
+    const sourceRow3Cell = document.createElement("td");
+    sourceRow3Cell.textContent = "3ページ目先頭行";
+    sourceRow3.appendChild(sourceRow3Cell);
+    sourceTbody.appendChild(sourceRow2);
+    sourceTbody.appendChild(sourceRow3);
+    sourceTable.appendChild(sourceTbody);
+    sourceFrag.appendChild(sourceTable);
+
+    // 1ページ目で描画確定したテーブル（thead の列幅が 120px, 180px, 300px -> 20%, 30%, 50%）
+    const page1El = document.createElement("div");
+    page1El.className = "pagedjs_page";
+    const page1Table = document.createElement("table");
+    page1Table.setAttribute("data-ref", "auto-table-1");
+    const page1Thead = document.createElement("thead");
+    const page1HeaderRow = document.createElement("tr");
+    for (const widthPx of [120, 180, 300]) {
+      const th = document.createElement("th");
+      th.getBoundingClientRect = () => makeRect(0, 32, widthPx);
+      page1HeaderRow.appendChild(th);
+    }
+    page1Thead.appendChild(page1HeaderRow);
+    page1Table.appendChild(page1Thead);
+    page1El.appendChild(page1Table);
+
+    // 1. 1ページ目確定時の afterPageLayout で列幅比率をキャプチャ
+    chunker.hooks.afterPageLayout.fns.forEach((fn) =>
+      fn(page1El, { element: page1El }, { node: sourceRow2 })
+    );
+
+    // 2. 2ページ目の分割テーブルに renderNode で <colgroup> + fixed レイアウトが引き継がれること
+    const page2El = document.createElement("div");
+    page2El.className = "pagedjs_page";
+    const page2Table = document.createElement("table");
+    page2Table.setAttribute("data-ref", "auto-table-1");
+    page2Table.setAttribute("data-split-from", "auto-table-1");
+    const page2Tbody = document.createElement("tbody");
+    const page2Row = document.createElement("tr");
+    for (const widthPx of [200, 200, 200]) {
+      const td = document.createElement("td");
+      td.getBoundingClientRect = () => makeRect(0, 32, widthPx);
+      page2Row.appendChild(td);
+    }
+    page2Tbody.appendChild(page2Row);
+    page2Table.appendChild(page2Tbody);
+    page2El.appendChild(page2Table);
+
+    chunker.hooks.renderNode.fns.forEach((fn) =>
+      fn(page2Row, sourceRow2, {})
+    );
+
+    const page2Colgroup = page2Table.firstElementChild;
+    expect(page2Colgroup?.tagName).toBe("COLGROUP");
+    const page2Cols = Array.from(page2Colgroup?.querySelectorAll("col") ?? []);
+    expect(page2Cols.map((c) => (c as HTMLElement).style.width)).toEqual([
+      "20%",
+      "30%",
+      "50%",
+    ]);
+    expect(page2Table.classList.contains("doc-table-fixed-cols")).toBe(true);
+    expect(page2Table.style.tableLayout).toBe("fixed");
+
+    // 3. 2ページ目から3ページ目へさらに分割されても、1ページ目の比率が上書きされずに引き継がれること
+    chunker.hooks.afterPageLayout.fns.forEach((fn) =>
+      fn(page2El, { element: page2El }, { node: sourceRow3 })
+    );
+
+    const page3Table = document.createElement("table");
+    page3Table.setAttribute("data-ref", "auto-table-1");
+    page3Table.setAttribute("data-split-from", "auto-table-1");
+    const page3Tbody = document.createElement("tbody");
+    const page3Row = document.createElement("tr");
+    page3Tbody.appendChild(page3Row);
+    page3Table.appendChild(page3Tbody);
+
+    chunker.hooks.renderNode.fns.forEach((fn) =>
+      fn(page3Row, sourceRow3, {})
+    );
+
+    const page3Cols = Array.from(
+      page3Table.firstElementChild?.querySelectorAll("col") ?? []
+    );
+    expect(page3Cols.map((c) => (c as HTMLElement).style.width)).toEqual([
+      "20%",
+      "30%",
+      "50%",
+    ]);
+    expect(page3Table.classList.contains("doc-table-fixed-cols")).toBe(true);
+
+    // 4. 1ページ目に行が残らなかった空テーブルの場合はスキップし、2ページ目に不正な colgroup を作らないこと
+    const emptySourceTable = document.createElement("table");
+    emptySourceTable.setAttribute("data-ref", "empty-table-1");
+    const emptySourceRow = document.createElement("tr");
+    emptySourceTable.appendChild(emptySourceRow);
+    const emptyPageEl = document.createElement("div");
+    const emptyRenderedTable = document.createElement("table");
+    emptyRenderedTable.setAttribute("data-ref", "empty-table-1");
+    emptyPageEl.appendChild(emptyRenderedTable);
+
+    chunker.hooks.afterPageLayout.fns.forEach((fn) =>
+      fn(emptyPageEl, { element: emptyPageEl }, { node: emptySourceRow })
+    );
+
+    const emptySplitTable = document.createElement("table");
+    emptySplitTable.setAttribute("data-split-from", "empty-table-1");
+    const emptySplitRow = document.createElement("tr");
+    emptySplitTable.appendChild(emptySplitRow);
+    chunker.hooks.renderNode.fns.forEach((fn) =>
+      fn(emptySplitRow, emptySourceRow, {})
+    );
+    expect(emptySplitTable.querySelector("colgroup")).toBeNull();
   });
 });
