@@ -1,3 +1,4 @@
+export type DocumentLang = "ja" | "en";
 export type PageSize = "A4" | "A5" | "B5" | "Letter";
 export type PageOrientation = "portrait" | "landscape";
 export type DocumentTheme = "business" | "technical" | "minimal";
@@ -8,12 +9,27 @@ export type ConfidentialMode = "none" | "standard" | "strict";
 export type CoverOverlayMode = "light-fade" | "dark-fade" | "none";
 export type HeadingHighlightMode = "none" | "tinted" | "solid";
 
+export const DEFAULT_LINE_HEIGHT_JA = 1.7;
+export const DEFAULT_LINE_HEIGHT_EN = 1.5;
+
+export function resolveDocumentLang(
+  lang: DocumentLang | undefined,
+  fallbackLocale: DocumentLang = "ja"
+): DocumentLang {
+  return lang ?? fallbackLocale;
+}
+
+export function getDefaultLineHeight(lang: DocumentLang): number {
+  return lang === "en" ? DEFAULT_LINE_HEIGHT_EN : DEFAULT_LINE_HEIGHT_JA;
+}
+
 export interface DocumentFrontmatter {
   title: string;
   subtitle: string;
   author: string;
   recipient: string;
   date: string;
+  lang?: DocumentLang;
   page_size: PageSize;
   orientation: PageOrientation;
   cover: boolean;
@@ -63,7 +79,7 @@ export const DEFAULT_FRONTMATTER: DocumentFrontmatter = {
   heading_highlight: "tinted",
   font_family: "theme",
   font_size: 10,
-  line_height: 1.7,
+  line_height: DEFAULT_LINE_HEIGHT_JA,
   confidential_mode: "none",
   confidential_label: "CONFIDENTIAL",
   logo: "",

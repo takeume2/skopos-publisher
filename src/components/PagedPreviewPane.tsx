@@ -1003,7 +1003,7 @@ export function PagedPreviewPane({
             logoUrl: resolvedLogo || undefined,
             coverImageUrl: resolvedCover || undefined,
             backCoverImageUrl: resolvedBackCover || undefined,
-          });
+          }, { locale });
 
           const { Previewer } = await import("pagedjs");
 

@@ -12,9 +12,11 @@ import rehypeHighlight from "rehype-highlight";
 import rehypeStringify from "rehype-stringify";
 import { visit } from "unist-util-visit";
 import type { Element, Parent, Root, RootContent, Text } from "hast";
+import { resolveDocumentLang } from "@/types/document";
 import type {
   CompiledDocument,
   DocumentFrontmatter,
+  DocumentLang,
   TocEntry,
 } from "@/types/document";
 import { parseMarkdownDocument } from "./frontmatter";
@@ -1599,8 +1601,9 @@ function remarkChartMarkers() {
   };
 }
 
-function rehypeCharts() {
-  return (tree: Root) => {
+function rehypeCharts(docLang: DocumentLang = "ja") {
+  const totalLabel = getDictionary(docLang).markdown.chartTotal;
+  return () => (tree: Root) => {
     visit(tree, "element", (node: Element, index, parent) => {
       if (
         node.tagName !== "div" ||
@@ -1778,7 +1781,7 @@ function rehypeCharts() {
               fontSize: "9.5",
               fontWeight: "600",
             },
-            children: [{ type: "text", value: "合計" }],
+            children: [{ type: "text", value: totalLabel }],
           }
         );
       }
@@ -1839,7 +1842,7 @@ function rehypeCharts() {
             type: "element",
             tagName: "span",
             properties: {},
-            children: [{ type: "text", value: "合計" }],
+            children: [{ type: "text", value: totalLabel }],
           },
           {
             type: "element",
@@ -2109,8 +2112,9 @@ function remarkColorBarMarkers() {
   };
 }
 
-function rehypeColorBars() {
-  return (tree: Root) => {
+function rehypeColorBars(docLang: DocumentLang = "ja") {
+  const totalTemplate = getDictionary(docLang).markdown.colorbarTotal;
+  return () => (tree: Root) => {
     visit(tree, "element", (node: Element, index, parent) => {
       if (
         node.tagName !== "div" ||
@@ -2217,7 +2221,9 @@ function rehypeColorBars() {
         children: [
           {
             type: "text",
-            value: `計 ${formatColorBarNumber(parsed.total)}`,
+            value: formatMessage(totalTemplate, {
+              total: formatColorBarNumber(parsed.total),
+            }),
           },
         ],
       });
@@ -2440,7 +2446,10 @@ export async function compileMarkdownToHtml(
   options: CompileMarkdownOptions = {}
 ): Promise<CompiledDocument> {
   const locale = options.locale ?? "ja";
-  const { frontmatter, body } = parseMarkdownDocument(markdown);
+  const { frontmatter, body } = parseMarkdownDocument(markdown, {
+    fallbackLang: locale,
+  });
+  const docLang = resolveDocumentLang(frontmatter.lang, locale);
   const tocEntries: TocEntry[] = [];
 
   const processor = unified()
@@ -2464,8 +2473,8 @@ export async function compileMarkdownToHtml(
     .use(rehypeResolveAssets(assets, locale))
     .use(rehypeCallouts)
     .use(rehypeBadges)
-    .use(rehypeColorBars)
-    .use(rehypeCharts)
+    .use(rehypeColorBars(docLang))
+    .use(rehypeCharts(docLang))
     .use(rehypeCardBlocks)
     .use(rehypeTableColWidths)
     .use(rehypeHeadingHighlights)
@@ -2486,13 +2495,13 @@ export async function compileMarkdownToHtml(
     : "";
 
   const coverHtml = buildCoverHtml(frontmatter, logoSrc, coverImageSrc).trim();
-  const tocHtml = buildTocHtml(frontmatter, tocEntries, locale).trim();
+  const tocHtml = buildTocHtml(frontmatter, tocEntries, docLang).trim();
   const backCoverHtml = buildBackCoverHtml(
     frontmatter,
     backCoverImageSrc
   ).trim();
 
-  const fullHtml = `<article class="doc-root theme-${frontmatter.theme} heading-hl-${frontmatter.heading_highlight}">${coverHtml}${tocHtml}<main class="doc-body">${bodyHtml}</main>${backCoverHtml}</article>`;
+  const fullHtml = `<article lang="${docLang}" class="doc-root theme-${frontmatter.theme} heading-hl-${frontmatter.heading_highlight}">${coverHtml}${tocHtml}<main class="doc-body">${bodyHtml}</main>${backCoverHtml}</article>`;
 
   return {
     frontmatter,

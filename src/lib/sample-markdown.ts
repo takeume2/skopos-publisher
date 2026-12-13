@@ -6,6 +6,7 @@ subtitle: "アーキテクチャ設計・セキュリティ診断結果・パフ
 recipient: "株式会社サンプルエンタープライズ IT基盤推進部 御中"
 author: "システムアーキテクチャ推進室"
 date: "2026-11-26"
+lang: "ja"
 page_size: "A4"
 orientation: "portrait"
 cover: true
@@ -180,6 +181,7 @@ subtitle: "Architecture Review, Security Findings, and Performance Benchmarks"
 recipient: "Sample Enterprise Ltd. — Platform Engineering Division"
 author: "System Architecture Office"
 date: "2026-11-26"
+lang: "en"
 page_size: "A4"
 orientation: "portrait"
 cover: true

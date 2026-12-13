@@ -217,7 +217,10 @@ export function Workspace() {
     setModalState(null);
   }, [clearStorageError, storageError]);
 
-  const parsed = useMemo(() => parseMarkdownDocument(markdown), [markdown]);
+  const parsed = useMemo(
+    () => parseMarkdownDocument(markdown, { fallbackLang: activeLocale }),
+    [activeLocale, markdown]
+  );
   const outlineHeadings = useMemo(
     () => extractOutlineHeadings(markdown),
     [markdown]

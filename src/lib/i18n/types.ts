@@ -92,6 +92,10 @@ export interface LocaleDictionary {
     fieldOrientation: string;
     orientationPortrait: string;
     orientationLandscape: string;
+    fieldDocumentLang: string;
+    documentLangAuto: string;
+    documentLangJa: string;
+    documentLangEn: string;
     sectionConfidential: string;
     confNoneLabel: string;
     confNoneDesc: string;
@@ -442,6 +446,8 @@ export interface LocaleDictionary {
     tocHeading: string;
     tocAria: string;
     tocEmpty: string;
+    chartTotal: string;
+    colorbarTotal: string;
     unresolvedPlaceholderHint: string;
     unresolvedPlaceholderAria: string;
   };
