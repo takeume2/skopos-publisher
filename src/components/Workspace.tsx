@@ -29,7 +29,9 @@ import {
 import {
   extractOutlineHeadings,
   findActiveOutlineHeadingId,
+  shiftOutlineHeadingLevels,
   type OutlineHeading,
+  type OutlineHeadingLevelDelta,
 } from "@/lib/outline";
 import {
   extractUnresolvedAssetRefs,
@@ -49,7 +51,11 @@ import {
 import type { DocumentFrontmatter } from "@/types/document";
 import { DocumentSettingsDrawer } from "./DocumentSettingsDrawer";
 import { DocumentSidebar, SharedAssetRole } from "./DocumentSidebar";
-import { EditorJumpRequest, EditorPane } from "./EditorPane";
+import {
+  EditorJumpRequest,
+  EditorPane,
+  EditorTransformRequest,
+} from "./EditorPane";
 import { I18nProvider } from "./I18nProvider";
 import {
   PagedPreviewPane,
@@ -137,6 +143,7 @@ export function Workspace() {
   const [importedFilename, setImportedFilename] = useState<string | null>(null);
   const [cursorLine, setCursorLine] = useState<number>(1);
   const [jumpRequest, setJumpRequest] = useState<EditorJumpRequest | null>(null);
+  const [editRequest, setEditRequest] = useState<EditorTransformRequest | null>(null);
   const [restoreProgress, setRestoreProgress] = useState<{
     processed: number;
     total: number;
@@ -157,6 +164,7 @@ export function Workspace() {
   const isPreparingPrintRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
   const jumpRequestSeqRef = useRef<number>(0);
+  const editRequestSeqRef = useRef<number>(0);
   const restoreNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousViewModeRef = useRef<ViewMode>("split");
   const popupWindowRef = useRef<Window | null>(null);
@@ -538,6 +546,7 @@ export function Workspace() {
     setImportedFilename(null);
     setCursorLine(1);
     setJumpRequest(null);
+    setEditRequest(null);
     setRestoreNotice(null);
   }, [activeDocId]);
 
@@ -551,6 +560,45 @@ export function Workspace() {
       }
     },
     [isPreviewPoppedOut, viewMode]
+  );
+
+  const handleShiftOutlineHeadingLevel = useCallback(
+    (heading: OutlineHeading, delta: OutlineHeadingLevelDelta) => {
+      if (delta !== 1 && delta !== -1) return;
+      const previewResult = shiftOutlineHeadingLevels(markdown, heading, delta);
+      if (
+        !previewResult ||
+        !previewResult.changed ||
+        previewResult.replacements.length === 0
+      ) {
+        return;
+      }
+
+      const sourceSnapshot = markdown;
+      const requestId = ++editRequestSeqRef.current;
+      setEditRequest({
+        requestId,
+        userEvent: "outline.shift-level",
+        computeChanges: (docText) => {
+          const result =
+            docText === sourceSnapshot
+              ? previewResult
+              : shiftOutlineHeadingLevels(docText, heading, delta);
+          if (!result || !result.changed || result.replacements.length === 0) {
+            return null;
+          }
+          return result.replacements.map(({ from, to, insert }) => ({
+            from,
+            to,
+            insert,
+          }));
+        },
+      });
+      if (!isPreviewPoppedOut && viewMode === "preview") {
+        setViewMode("split");
+      }
+    },
+    [isPreviewPoppedOut, markdown, viewMode]
   );
 
   const handleFrontmatterChange = useCallback(
@@ -1180,6 +1228,7 @@ export function Workspace() {
           headings={outlineHeadings}
           activeHeadingId={activeOutlineHeadingId}
           onSelectHeading={handleSelectOutlineHeading}
+          onShiftHeadingLevel={handleShiftOutlineHeadingLevel}
           onSelectDocument={(docId) => void switchDocument(docId)}
           onCreateDocument={() => void createDocument()}
           onExportDocument={(docId) => void handleExportDocumentById(docId)}
@@ -1234,6 +1283,7 @@ export function Workspace() {
                 onUploadImage={handleUploadInlineImage}
                 onExtractBase64Images={handleExtractBase64Images}
                 jumpRequest={jumpRequest}
+                editRequest={editRequest}
                 onCursorLineChange={setCursorLine}
               />
             </div>
