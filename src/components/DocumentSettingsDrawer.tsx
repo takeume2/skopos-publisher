@@ -40,6 +40,7 @@ import type {
   DocumentTheme,
   FontFamilyOption,
   HeadingHighlightMode,
+  HeadingNumberingMode,
   LogoPosition,
   PageOrientation,
   PageSize,
@@ -395,6 +396,7 @@ export function DocumentSettingsDrawer({
       primary_color: "",
       accent_color: "",
       heading_highlight: "tinted",
+      heading_numbering: "none",
       font_family: "theme",
       font_size: 10,
       line_height: getDefaultLineHeight(resolvedDocLang),
@@ -1028,6 +1030,41 @@ export function DocumentSettingsDrawer({
                   <option value="tinted">{st.headingHighlightTinted}</option>
                   <option value="solid">{st.headingHighlightSolid}</option>
                   <option value="none">{st.headingHighlightNone}</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="heading-numbering-select"
+                  className="mb-1 block text-[10px] text-slate-400"
+                >
+                  {st.headingNumbering}
+                </label>
+                <select
+                  id="heading-numbering-select"
+                  value={frontmatter.heading_numbering}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (
+                      value === "none" ||
+                      value === "decimal" ||
+                      value === "chapter" ||
+                      value === "chapter-section"
+                    ) {
+                      updateField(
+                        "heading_numbering",
+                        value satisfies HeadingNumberingMode
+                      );
+                    }
+                  }}
+                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                >
+                  <option value="none">{st.headingNumberingNone}</option>
+                  <option value="decimal">{st.headingNumberingDecimal}</option>
+                  <option value="chapter">{st.headingNumberingChapter}</option>
+                  <option value="chapter-section">
+                    {st.headingNumberingChapterSection}
+                  </option>
                 </select>
               </div>
 

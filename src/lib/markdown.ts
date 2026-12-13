@@ -2598,7 +2598,7 @@ export async function compileMarkdownToHtml(
     backCoverImageSrc
   ).trim();
 
-  const fullHtml = `<article lang="${docLang}" class="doc-root theme-${frontmatter.theme} heading-hl-${frontmatter.heading_highlight}">${coverHtml}${tocHtml}<main class="doc-body">${bodyHtml}</main>${backCoverHtml}</article>`;
+  const fullHtml = `<article lang="${docLang}" class="doc-root theme-${frontmatter.theme} heading-hl-${frontmatter.heading_highlight} heading-num-${frontmatter.heading_numbering}">${coverHtml}${tocHtml}<main class="doc-body">${bodyHtml}</main>${backCoverHtml}</article>`;
 
   return {
     frontmatter,
