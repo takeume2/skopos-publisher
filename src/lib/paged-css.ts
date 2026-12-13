@@ -1258,10 +1258,6 @@ export function buildPagedMediaCss(
       border-bottom: 1.5pt solid var(--doc-primary);
     }
 
-    .doc-body h1:first-child {
-      margin-top: 0;
-    }
-
     .theme-technical .doc-body h1 {
       border-bottom: none;
       border-left: 3.5pt solid var(--doc-accent);
@@ -1289,6 +1285,26 @@ export function buildPagedMediaCss(
       font-size: 11pt;
       font-weight: 700;
       margin: 5mm 0 2mm 0;
+    }
+
+    .doc-body h1:first-child,
+    .doc-body h2:first-child,
+    .doc-body h3:first-child,
+    .doc-body h4:first-child,
+    .doc-body h5:first-child,
+    .doc-body h6:first-child {
+      margin-top: 0;
+    }
+
+    /* Paged.js の Following モジュールは + セレクタを *[data-following*=...] (詳細度 0,1,0) へ
+       変換するため、.doc-body h1..h6 (詳細度 0,1,1) を確実に上書きする !important を付与する */
+    .doc-body .page-break + h1,
+    .doc-body .page-break + h2,
+    .doc-body .page-break + h3,
+    .doc-body .page-break + h4,
+    .doc-body .page-break + h5,
+    .doc-body .page-break + h6 {
+      margin-top: 0 !important;
     }
 
 
@@ -1583,6 +1599,10 @@ export function buildPagedMediaCss(
       height: 0;
       margin: 0;
       padding: 0;
+      border: 0;
+      font-size: 0;
+      line-height: 0;
+      overflow: hidden;
     }
 
     .doc-body table {

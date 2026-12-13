@@ -299,6 +299,53 @@ const CHAPTER_START_COMMENT_REGEX = /<!--\s*chapter\s*-->/gi;
 const CHAPTER_END_COMMENT_REGEX = /<!--\s*\/chapter\s*-->/gi;
 const HL_COMMENT_REGEX = /<!--\s*hl:\s*([a-zA-Z0-9_-]+)\s*-->/gi;
 const NEWPAGE_LINE_REGEX = /^[ \t]*\\newpage[ \t]*$/;
+const PAGEBREAK_DIV_HTML = '<div class="page-break"></div>';
+const PAGEBREAK_ONLY_HTML_REGEX = /^(?:\s*<div class="page-break"><\/div>\s*)+$/;
+const PAGEBREAK_DIV_MATCH_REGEX = /<div class="page-break"><\/div>/g;
+
+function trimMdastParagraphChildren(
+  children: MdastLikeNode[]
+): MdastLikeNode[] {
+  const result = children.slice();
+
+  while (result.length > 0) {
+    const first = result[0];
+    if (first.type === "text" && typeof first.value === "string") {
+      const trimmed = first.value.replace(/^[\t\r\n ]+/, "");
+      if (!trimmed) {
+        result.shift();
+        continue;
+      }
+      result[0] = { ...first, value: trimmed };
+      break;
+    }
+    if (first.type === "break") {
+      result.shift();
+      continue;
+    }
+    break;
+  }
+
+  while (result.length > 0) {
+    const last = result[result.length - 1];
+    if (last.type === "text" && typeof last.value === "string") {
+      const trimmed = last.value.replace(/[\t\r\n ]+$/, "");
+      if (!trimmed) {
+        result.pop();
+        continue;
+      }
+      result[result.length - 1] = { ...last, value: trimmed };
+      break;
+    }
+    if (last.type === "break") {
+      result.pop();
+      continue;
+    }
+    break;
+  }
+
+  return result;
+}
 
 function transformMdastDirectives(
   node: MdastLikeNode,
@@ -325,7 +372,7 @@ function transformMdastDirectives(
         next = next
           .replace(
             PAGEBREAK_COMMENT_REGEX,
-            '\n<div class="page-break"></div>\n'
+            `\n${PAGEBREAK_DIV_HTML}\n`
           )
           .replace(
             CHAPTER_START_COMMENT_REGEX,
@@ -353,7 +400,7 @@ function transformMdastDirectives(
       ) {
         node.children[i] = {
           type: "html",
-          value: '<div class="page-break"></div>',
+          value: PAGEBREAK_DIV_HTML,
         };
         continue;
       }
@@ -384,7 +431,7 @@ function transformMdastDirectives(
             flushText();
             nextParaChildren.push({
               type: "html",
-              value: '<div class="page-break"></div>',
+              value: PAGEBREAK_DIV_HTML,
             });
           } else {
             textBuf.push(line);
@@ -396,6 +443,56 @@ function transformMdastDirectives(
       if (changed) {
         child.children = nextParaChildren;
       }
+
+      transformMdastDirectives(child, nextInsideBlockquote);
+
+      const hasPageBreakChild = child.children.some(
+        (pChild) =>
+          pChild.type === "html" &&
+          typeof pChild.value === "string" &&
+          PAGEBREAK_ONLY_HTML_REGEX.test(pChild.value)
+      );
+
+      if (hasPageBreakChild) {
+        const replacements: MdastLikeNode[] = [];
+        let inlineBuf: MdastLikeNode[] = [];
+
+        const flushParagraph = () => {
+          const trimmed = trimMdastParagraphChildren(inlineBuf);
+          inlineBuf = [];
+          if (trimmed.length > 0) {
+            replacements.push({
+              type: "paragraph",
+              children: trimmed,
+            });
+          }
+        };
+
+        for (const pChild of child.children) {
+          if (
+            pChild.type === "html" &&
+            typeof pChild.value === "string" &&
+            PAGEBREAK_ONLY_HTML_REGEX.test(pChild.value)
+          ) {
+            flushParagraph();
+            const count =
+              pChild.value.match(PAGEBREAK_DIV_MATCH_REGEX)?.length ?? 1;
+            for (let k = 0; k < count; k++) {
+              replacements.push({
+                type: "html",
+                value: PAGEBREAK_DIV_HTML,
+              });
+            }
+          } else {
+            inlineBuf.push(pChild);
+          }
+        }
+        flushParagraph();
+
+        node.children.splice(i, 1, ...replacements);
+        i += replacements.length - 1;
+      }
+      continue;
     }
 
     transformMdastDirectives(child, nextInsideBlockquote);
