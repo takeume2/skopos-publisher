@@ -15,11 +15,13 @@ import {
   Heading2,
   Heading3,
   Highlighter,
+  ImageDown,
   ImagePlus,
   Info,
   Italic,
   LayoutGrid,
   List,
+  Loader2,
   OctagonAlert,
   PieChart,
   Sigma,
@@ -38,6 +40,9 @@ export interface FormatSnippet {
 interface FormatToolbarProps {
   onInsert: (snippet: FormatSnippet) => void;
   onImageUploadClick?: () => void;
+  embeddedBase64Count?: number;
+  isExtractingBase64?: boolean;
+  onExtractBase64Images?: () => void;
   isTableActive?: boolean;
   hasCustomTableColWidths?: boolean;
   isTableColWidthsOpen?: boolean;
@@ -47,12 +52,15 @@ interface FormatToolbarProps {
 export function FormatToolbar({
   onInsert,
   onImageUploadClick,
+  embeddedBase64Count = 0,
+  isExtractingBase64 = false,
+  onExtractBase64Images,
   isTableActive = false,
   hasCustomTableColWidths = false,
   isTableColWidthsOpen = false,
   onToggleTableColWidths,
 }: FormatToolbarProps) {
-  const { dict } = useI18n();
+  const { dict, format } = useI18n();
   const ft = dict.formatToolbar;
 
   const buttons: Array<{
@@ -272,6 +280,24 @@ export function FormatToolbar({
           className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-slate-300 transition hover:bg-slate-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
         >
           <ImagePlus className="h-3.5 w-3.5" />
+        </button>
+      )}
+
+      {onExtractBase64Images && (
+        <button
+          type="button"
+          disabled={embeddedBase64Count === 0 || isExtractingBase64}
+          aria-busy={isExtractingBase64 || undefined}
+          title={embeddedBase64Count > 0 ? format(ft.extractBase64ActiveTitle, { count: embeddedBase64Count }) : ft.extractBase64InactiveTitle}
+          onClick={onExtractBase64Images}
+          className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 disabled:cursor-not-allowed disabled:opacity-40 ${
+            embeddedBase64Count > 0
+              ? "border-amber-500/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+              : "border-transparent text-slate-400"
+          }`}
+        >
+          {isExtractingBase64 ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> : <ImageDown className="h-3.5 w-3.5" />}
+          <span>{ft.extractBase64Button}{embeddedBase64Count > 0 ? ` (${embeddedBase64Count})` : ""}</span>
         </button>
       )}
 

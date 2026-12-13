@@ -12,6 +12,7 @@ import {
   isFileDragEvent,
   resolveDropInsertPosition,
 } from "@/lib/editor-drop";
+import { findEmbeddedBase64Images, type Base64AssetReplacement } from "@/lib/extract-base64-images";
 import {
   computeColWidthsDirectiveEdit,
   detectTableAtCursorLine,
@@ -26,10 +27,13 @@ export interface EditorJumpRequest {
   align?: "start" | "center";
 }
 
+export interface ExtractBase64ActionResult { replacements: Base64AssetReplacement[]; nextMarkdown: string; notice?: string; }
+
 interface EditorPaneProps {
   value: string;
   onChange: (value: string) => void;
   onUploadImage?: (file: File) => Promise<string>;
+  onExtractBase64Images?: (sourceMarkdown: string) => Promise<ExtractBase64ActionResult | null>;
   jumpRequest?: EditorJumpRequest | null;
   onCursorLineChange?: (line: number) => void;
 }
@@ -38,6 +42,7 @@ export function EditorPane({
   value,
   onChange,
   onUploadImage,
+  onExtractBase64Images,
   jumpRequest,
   onCursorLineChange,
 }: EditorPaneProps) {
@@ -54,6 +59,10 @@ export function EditorPane({
   const [cursorInfo, setCursorInfo] = useState({ line: 1, col: 1 });
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [isColWidthsOpen, setIsColWidthsOpen] = useState<boolean>(false);
+  const [isExtractingBase64, setIsExtractingBase64] = useState<boolean>(false);
+  const valueRef = useRef<string>(value);
+  valueRef.current = value;
+  const embeddedBase64Count = useMemo(() => findEmbeddedBase64Images(value).length, [value]);
 
   const activeTableContext = useMemo(
     () => detectTableAtCursorLine(value, cursorInfo.line),
@@ -180,6 +189,27 @@ export function EditorPane({
       }
     };
   }, []);
+
+  const handleExtractBase64Images = useCallback(async () => {
+    if (!onExtractBase64Images || isExtractingBase64 || embeddedBase64Count === 0) return;
+    const sourceSnapshot = valueRef.current;
+    setIsExtractingBase64(true);
+    try {
+      const result = await onExtractBase64Images(sourceSnapshot);
+      if (!result) return;
+      if (result.replacements.length > 0) {
+        const view = editorRef.current?.view;
+        if (view && typeof view.state?.doc?.toString === "function" && view.state.doc.toString() === sourceSnapshot) {
+          view.dispatch({ changes: result.replacements });
+        } else if (valueRef.current === sourceSnapshot) {
+          onChange(result.nextMarkdown);
+        }
+      }
+      if (result.notice) showDropNotice(result.notice);
+    } catch (err) {
+      showDropNotice(format(ed.extractBase64Failed, { reason: err instanceof Error ? err.message : ed.imageUploadFailed }));
+    } finally { setIsExtractingBase64(false); }
+  }, [ed.extractBase64Failed, ed.imageUploadFailed, embeddedBase64Count, format, isExtractingBase64, onChange, onExtractBase64Images, showDropNotice]);
 
   const handleInsert = useCallback((snippet: FormatSnippet) => {
     const view = editorRef.current?.view;
@@ -356,6 +386,9 @@ export function EditorPane({
         onImageUploadClick={
           onUploadImage ? () => imageInputRef.current?.click() : undefined
         }
+        embeddedBase64Count={embeddedBase64Count}
+        isExtractingBase64={isExtractingBase64}
+        onExtractBase64Images={onExtractBase64Images ? () => void handleExtractBase64Images() : undefined}
         isTableActive={Boolean(activeTableContext)}
         hasCustomTableColWidths={Boolean(activeTableContext?.widths)}
         isTableColWidthsOpen={isColWidthsOpen}
