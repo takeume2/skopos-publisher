@@ -47,6 +47,7 @@ https://takeume2.github.io/skopos-publisher/
 ## ドキュメント
 
 * [Markdown 記法・YAML フロントマター リファレンス](docs/markdown-guide.md) — フロントマター全項目、中扉・KPI カード・カラーバー・円／ドーナツグラフ・バッジ・見出しハイライト・コールアウト・出力ファイル名規則の詳細ガイド
+* [アプリ配布・アクセス制限運用ガイド](docs/deployment-access-control.md) — VPS／クラウド公開時のリバースプロキシ（Nginx / Basic 認証 / Cloudflare Access 等）によるアクセス制限設計と、クライアント完結（サーバー非保存）のデータ保護原則
 
 ## 始め方（Getting Started）
 
@@ -78,6 +79,15 @@ npm test
 docker build -t skopos-publisher .
 docker run -d -p 3000:3000 --name skopos-publisher skopos-publisher
 ```
+
+### VPS／クラウド公開時のアクセス制限とデータ保護設計
+
+本アプリを VPS やクラウド上でチーム・組織向けに公開配布する場合は、アプリ本体を直接インターネットに露出させず（例: `-p 127.0.0.1:3000:3000`）、必ず前段にアクセス制限を配置してください。
+
+* **リバースプロキシ／認証基盤によるアクセス制限**: Nginx（HTTPS 終端＋Basic 認証・IP 制限）、Cloudflare Access（Zero Trust ＋ Cloudflare Tunnel）、または VPN／クラウド認証プロキシ（ALB OIDC / IAP 等）を前段に配置し、許可された利用者のみがアクセスできる構成とします。
+* **クライアント完結（サーバー非保存）による漏洩リスク極小化**: 文書・画像・設定データはすべて利用者ブラウザの IndexedDB 内に保存され、サーバーのディスクや DB には一切保存しない設計を維持します。これにより、万一サーバーが侵害された場合でもサーバー側から機密文書が漏洩するリスクを極小化できます。
+
+具体的な Nginx 設定例、Cloudflare Access 構成手順、公開前チェックリストの詳細は [アプリ配布・アクセス制限運用ガイド](docs/deployment-access-control.md) を参照してください。
 
 ### PDF 出力時の印刷設定
 
