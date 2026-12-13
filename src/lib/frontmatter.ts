@@ -10,6 +10,7 @@ import {
   FontFamilyOption,
   getDefaultLineHeight,
   HeadingHighlightMode,
+  HeadingNumberingMode,
   LogoPosition,
   PageOrientation,
   PageSize,
@@ -30,6 +31,12 @@ const VALID_HEADING_HIGHLIGHT_MODES: HeadingHighlightMode[] = [
   "none",
   "tinted",
   "solid",
+];
+const VALID_HEADING_NUMBERING_MODES: readonly HeadingNumberingMode[] = [
+  "none",
+  "decimal",
+  "chapter",
+  "chapter-section",
 ];
 const VALID_COVER_OVERLAY_MODES: CoverOverlayMode[] = [
   "light-fade",
@@ -90,6 +97,24 @@ function asDocumentLang(value: unknown): DocumentLang | undefined {
     : undefined;
 }
 
+function asHeadingNumberingMode(value: unknown): HeadingNumberingMode {
+  if (value === false) return "none";
+  if (value === true) return "decimal";
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "false") return "none";
+    if (normalized === "true") return "decimal";
+    if (
+      VALID_HEADING_NUMBERING_MODES.includes(
+        normalized as HeadingNumberingMode
+      )
+    ) {
+      return normalized as HeadingNumberingMode;
+    }
+  }
+  return DEFAULT_FRONTMATTER.heading_numbering;
+}
+
 export interface ParseMarkdownDocumentOptions {
   fallbackLang?: DocumentLang;
 }
@@ -121,6 +146,8 @@ function normalizeFrontmatter(
   )
     ? (raw.heading_highlight as HeadingHighlightMode)
     : DEFAULT_FRONTMATTER.heading_highlight;
+
+  const headingNumbering = asHeadingNumberingMode(raw.heading_numbering);
 
   const fontFamily = VALID_FONT_FAMILIES.includes(
     raw.font_family as FontFamilyOption
@@ -185,6 +212,7 @@ function normalizeFrontmatter(
       DEFAULT_FRONTMATTER.accent_color
     ),
     heading_highlight: headingHighlight,
+    heading_numbering: headingNumbering,
     font_family: fontFamily,
     font_size: asClampedNumber(
       raw.font_size,
@@ -276,6 +304,7 @@ export function serializeFrontmatter(frontmatter: DocumentFrontmatter): string {
     primary_color: frontmatter.primary_color,
     accent_color: frontmatter.accent_color,
     heading_highlight: frontmatter.heading_highlight,
+    heading_numbering: frontmatter.heading_numbering,
     font_family: frontmatter.font_family,
     font_size: frontmatter.font_size,
     line_height: frontmatter.line_height,

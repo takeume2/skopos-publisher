@@ -142,6 +142,11 @@ export interface LocaleDictionary {
     headingHighlightTinted: string;
     headingHighlightSolid: string;
     headingHighlightNone: string;
+    headingNumbering: string;
+    headingNumberingNone: string;
+    headingNumberingDecimal: string;
+    headingNumberingChapter: string;
+    headingNumberingChapterSection: string;
     bodyFont: string;
     fontTheme: string;
     fontSans: string;

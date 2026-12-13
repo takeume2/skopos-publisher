@@ -8,6 +8,11 @@ export type TocDepth = 1 | 2 | 3;
 export type ConfidentialMode = "none" | "standard" | "strict";
 export type CoverOverlayMode = "light-fade" | "dark-fade" | "none";
 export type HeadingHighlightMode = "none" | "tinted" | "solid";
+export type HeadingNumberingMode =
+  | "none"
+  | "decimal"
+  | "chapter"
+  | "chapter-section";
 
 export const DEFAULT_LINE_HEIGHT_JA = 1.7;
 export const DEFAULT_LINE_HEIGHT_EN = 1.5;
@@ -44,6 +49,7 @@ export interface DocumentFrontmatter {
   primary_color: string;
   accent_color: string;
   heading_highlight: HeadingHighlightMode;
+  heading_numbering: HeadingNumberingMode;
   font_family: FontFamilyOption;
   font_size: number;
   line_height: number;
@@ -77,6 +83,7 @@ export const DEFAULT_FRONTMATTER: DocumentFrontmatter = {
   primary_color: "",
   accent_color: "",
   heading_highlight: "tinted",
+  heading_numbering: "none",
   font_family: "theme",
   font_size: 10,
   line_height: DEFAULT_LINE_HEIGHT_JA,

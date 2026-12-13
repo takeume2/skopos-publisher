@@ -4,6 +4,7 @@ import type {
   DocumentLang,
   DocumentTheme,
   FontFamilyOption,
+  HeadingNumberingMode,
   PageOrientation,
   PageSize,
 } from "@/types/document";
@@ -197,6 +198,135 @@ function getThemeVariables(
   }
 
   return `${baseVars}\n${overrides.join("\n")}`;
+}
+
+function buildHeadingNumberingCss(
+  mode: HeadingNumberingMode | undefined,
+  docLang: DocumentLang
+): string {
+  if (mode !== "decimal" && mode !== "chapter" && mode !== "chapter-section") {
+    return "";
+  }
+
+  const scope = `.doc-root.heading-num-${mode}`;
+  const isEn = docLang === "en";
+
+  const formatBody = {
+    h1:
+      mode === "decimal"
+        ? 'counter(doc-h1) "."'
+        : isEn
+          ? '"Chapter " counter(doc-h1)'
+          : '"第" counter(doc-h1) "章"',
+    h2:
+      mode === "chapter-section"
+        ? isEn
+          ? '"Section " counter(doc-h1) "." counter(doc-h2)'
+          : '"第" counter(doc-h2) "節"'
+        : 'counter(doc-h1) "." counter(doc-h2)',
+    h3:
+      mode === "chapter-section" && !isEn
+        ? '"第" counter(doc-h3) "項"'
+        : 'counter(doc-h1) "." counter(doc-h2) "." counter(doc-h3)',
+    h4:
+      mode === "chapter-section" && !isEn
+        ? '"(" counter(doc-h4) ")"'
+        : 'counter(doc-h1) "." counter(doc-h2) "." counter(doc-h3) "." counter(doc-h4)',
+  };
+
+  const formatToc = {
+    h1: formatBody.h1.replaceAll("doc-h", "toc-h"),
+    h2: formatBody.h2.replaceAll("doc-h", "toc-h"),
+    h3: formatBody.h3.replaceAll("doc-h", "toc-h"),
+  };
+
+  return `
+    /* 見出し自動番号付け（CSS カウンタ） */
+    /* Paged.js の Counters マージ処理で +1 の省略シリアライズを避けるため深い階層から順に宣言する */
+    ${scope} .doc-body {
+      counter-reset: doc-h4 0 doc-h3 0 doc-h2 0 doc-h1 0;
+    }
+
+    ${scope} .doc-body h1 {
+      counter-reset: doc-h4 0 doc-h3 0 doc-h2 0;
+      counter-increment: doc-h1 1;
+    }
+
+    ${scope} .doc-body h2 {
+      counter-reset: doc-h4 0 doc-h3 0;
+      counter-increment: doc-h2 1;
+    }
+
+    ${scope} .doc-body h3 {
+      counter-reset: doc-h4 0;
+      counter-increment: doc-h3 1;
+    }
+
+    ${scope} .doc-body h4 {
+      counter-increment: doc-h4 1;
+    }
+
+    ${scope} .doc-body h1::before,
+    ${scope} .doc-body h2::before,
+    ${scope} .doc-body h3::before,
+    ${scope} .doc-body h4::before {
+      margin-right: 0.45em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    ${scope} .doc-body h1::before {
+      content: ${formatBody.h1};
+    }
+
+    ${scope} .doc-body h2::before {
+      content: ${formatBody.h2};
+    }
+
+    ${scope} .doc-body h3::before {
+      content: ${formatBody.h3};
+    }
+
+    ${scope} .doc-body h4::before {
+      content: ${formatBody.h4};
+    }
+
+    ${scope} .doc-toc .toc-list {
+      counter-reset: toc-h3 0 toc-h2 0 toc-h1 0;
+    }
+
+    ${scope} .doc-toc .toc-level-1 {
+      counter-reset: toc-h3 0 toc-h2 0;
+      counter-increment: toc-h1 1;
+    }
+
+    ${scope} .doc-toc .toc-level-2 {
+      counter-reset: toc-h3 0;
+      counter-increment: toc-h2 1;
+    }
+
+    ${scope} .doc-toc .toc-level-3 {
+      counter-increment: toc-h3 1;
+    }
+
+    ${scope} .doc-toc .toc-level-1 .toc-text::before,
+    ${scope} .doc-toc .toc-level-2 .toc-text::before,
+    ${scope} .doc-toc .toc-level-3 .toc-text::before {
+      margin-right: 0.45em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    ${scope} .doc-toc .toc-level-1 .toc-text::before {
+      content: ${formatToc.h1};
+    }
+
+    ${scope} .doc-toc .toc-level-2 .toc-text::before {
+      content: ${formatToc.h2};
+    }
+
+    ${scope} .doc-toc .toc-level-3 .toc-text::before {
+      content: ${formatToc.h3};
+    }
+  `;
 }
 
 export interface PagedMediaImageAssets {
@@ -1455,6 +1585,8 @@ export function buildPagedMediaCss(
       background-color: rgba(255, 255, 255, 0.2);
       color: #ffffff;
     }
+
+    ${buildHeadingNumberingCss(fm.heading_numbering, docLang)}
 
     .doc-body p {
       margin: 0 0 3.5mm 0;

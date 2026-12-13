@@ -138,6 +138,7 @@ theme: "business"
 primary_color: ""
 accent_color: ""
 heading_highlight: "tinted"
+heading_numbering: "none"
 font_family: "theme"
 font_size: 10
 line_height: ${defaultLineHeight}
