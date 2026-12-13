@@ -61,7 +61,7 @@ export const JA_DICTIONARY: LocaleDictionary = {
     outlineTitle: "アウトライン",
     outlineCount: "{count}件",
     outlineHint:
-      "クリックで該当行へ移動（Ctrl/Cmd・Shift+クリックで複数選択）。",
+      "クリックで該当行へ移動、ドラッグでセクション移動（Ctrl/Cmd・Shift+クリックで複数選択）。",
     outlineEmpty:
       "見出し（# 〜 ######）が見つかりません。本文に見出しを追加するとここに一覧表示されます。",
     outlineNavAria: "見出しアウトライン",

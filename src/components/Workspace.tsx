@@ -27,11 +27,14 @@ import {
   type Locale,
 } from "@/lib/i18n";
 import {
+  canMoveOutlineSection,
   extractOutlineHeadings,
   findActiveOutlineHeadingId,
+  moveOutlineSection,
   shiftMultipleOutlineHeadingLevels,
   type OutlineHeading,
   type OutlineHeadingLevelDelta,
+  type OutlineSectionMoveTarget,
 } from "@/lib/outline";
 import {
   extractUnresolvedAssetRefs,
@@ -601,6 +604,48 @@ export function Workspace() {
             to,
             insert,
           }));
+        },
+      });
+      if (!isPreviewPoppedOut && viewMode === "preview") {
+        setViewMode("split");
+      }
+    },
+    [isPreviewPoppedOut, markdown, viewMode]
+  );
+
+  const handleCanMoveOutlineSection = useCallback(
+    (sourceHeading: OutlineHeading, target: OutlineSectionMoveTarget) =>
+      canMoveOutlineSection(markdown, sourceHeading, target),
+    [markdown]
+  );
+
+  const handleMoveOutlineSection = useCallback(
+    (sourceHeading: OutlineHeading, target: OutlineSectionMoveTarget) => {
+      const previewResult = moveOutlineSection(markdown, sourceHeading, target);
+      if (!previewResult) return;
+
+      const sourceSnapshot = markdown;
+      const sourceHeadingSnapshot = { ...sourceHeading };
+      const targetSnapshot: OutlineSectionMoveTarget =
+        target.position === "end"
+          ? { position: "end" }
+          : { position: target.position, heading: { ...target.heading } };
+      const requestId = ++editRequestSeqRef.current;
+      setEditRequest({
+        requestId,
+        userEvent: "outline.move-section",
+        computeChanges: (docText) => {
+          const result =
+            docText === sourceSnapshot
+              ? previewResult
+              : moveOutlineSection(
+                  docText,
+                  sourceHeadingSnapshot,
+                  targetSnapshot
+                );
+          if (!result) return null;
+          const { from, to, insert } = result.replacement;
+          return [{ from, to, insert }];
         },
       });
       if (!isPreviewPoppedOut && viewMode === "preview") {
@@ -1238,6 +1283,8 @@ export function Workspace() {
           activeHeadingId={activeOutlineHeadingId}
           onSelectHeading={handleSelectOutlineHeading}
           onShiftHeadingLevels={handleShiftOutlineHeadingLevels}
+          canMoveSection={handleCanMoveOutlineSection}
+          onMoveSection={handleMoveOutlineSection}
           onSelectDocument={(docId) => void switchDocument(docId)}
           onCreateDocument={() => void createDocument()}
           onExportDocument={(docId) => void handleExportDocumentById(docId)}
