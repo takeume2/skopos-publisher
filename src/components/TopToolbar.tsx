@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { SaveStatus } from "@/hooks/useIndexedDbStorage";
 import type { Locale } from "@/lib/i18n";
+import skoposLogo from "@/assets/skopos-logo.svg";
 import { useI18n } from "./I18nProvider";
 
 export type ViewMode = "editor" | "split" | "preview";
@@ -45,6 +46,40 @@ interface TopToolbarProps {
 
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
+
+interface StaticImageAsset {
+  readonly src: string;
+}
+
+function isStaticImageAsset(value: unknown): value is StaticImageAsset {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "src" in value &&
+    typeof (value as { src: unknown }).src === "string"
+  );
+}
+
+function resolveStaticAssetSrc(asset: unknown): string {
+  if (typeof asset === "string") {
+    return asset;
+  }
+  if (isStaticImageAsset(asset)) {
+    return asset.src;
+  }
+  if (typeof asset === "object" && asset !== null && "default" in asset) {
+    const inner = (asset as { default: unknown }).default;
+    if (typeof inner === "string") {
+      return inner;
+    }
+    if (isStaticImageAsset(inner)) {
+      return inner.src;
+    }
+  }
+  return "";
+}
+
+const SKOPOS_LOGO_SRC = resolveStaticAssetSrc(skoposLogo);
 
 export function TopToolbar({
   title,
@@ -109,7 +144,7 @@ export function TopToolbar({
 
         <div className="flex items-center">
           <img
-            src="/skopos-logo.svg"
+            src={SKOPOS_LOGO_SRC}
             alt="Skopos Publisher"
             className="h-9 w-auto shrink-0"
           />
