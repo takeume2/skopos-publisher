@@ -27,6 +27,18 @@ export interface EditorJumpRequest {
   align?: "start" | "center";
 }
 
+export interface EditorChangeSpec {
+  from: number;
+  to: number;
+  insert: string;
+}
+
+export interface EditorTransformRequest {
+  requestId: number;
+  computeChanges: (docText: string) => EditorChangeSpec[] | null;
+  userEvent?: string;
+}
+
 export interface ExtractBase64ActionResult { replacements: Base64AssetReplacement[]; nextMarkdown: string; notice?: string; }
 
 interface EditorPaneProps {
@@ -35,6 +47,7 @@ interface EditorPaneProps {
   onUploadImage?: (file: File) => Promise<string>;
   onExtractBase64Images?: (sourceMarkdown: string) => Promise<ExtractBase64ActionResult | null>;
   jumpRequest?: EditorJumpRequest | null;
+  editRequest?: EditorTransformRequest | null;
   onCursorLineChange?: (line: number) => void;
 }
 
@@ -44,6 +57,7 @@ export function EditorPane({
   onUploadImage,
   onExtractBase64Images,
   jumpRequest,
+  editRequest,
   onCursorLineChange,
 }: EditorPaneProps) {
   const { dict, format } = useI18n();
@@ -53,6 +67,8 @@ export function EditorPane({
   const dropNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHandledJumpIdRef = useRef<number | null>(null);
   const pendingJumpRef = useRef<EditorJumpRequest | null>(null);
+  const lastHandledEditIdRef = useRef<number | null>(null);
+  const pendingEditRef = useRef<EditorTransformRequest | null>(null);
   const lastReportedLineRef = useRef<number>(1);
   const onCursorLineChangeRef = useRef(onCursorLineChange);
   onCursorLineChangeRef.current = onCursorLineChange;
@@ -158,6 +174,56 @@ export function EditorPane({
     }
   }, [executeJumpToLine, jumpRequest]);
 
+  const applyEditorChanges = useCallback(
+    (view: EditorView, request: EditorTransformRequest) => {
+      const doc = view.state?.doc;
+      const hasCustomToString =
+        typeof doc?.toString === "function" &&
+        doc.toString !== Object.prototype.toString;
+      const docText = hasCustomToString ? doc.toString() : valueRef.current;
+      const changes = request.computeChanges(docText);
+      if (!changes || changes.length === 0) return;
+
+      const docLength =
+        hasCustomToString && typeof doc?.length === "number"
+          ? doc.length
+          : docText.length;
+      for (const change of changes) {
+        if (
+          !Number.isInteger(change.from) ||
+          !Number.isInteger(change.to) ||
+          change.from < 0 ||
+          change.to < change.from ||
+          change.to > docLength
+        ) {
+          return;
+        }
+      }
+
+      view.dispatch(
+        request.userEvent
+          ? { changes, userEvent: request.userEvent }
+          : { changes }
+      );
+      view.focus?.();
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!editRequest) return;
+    if (editRequest.requestId === lastHandledEditIdRef.current) return;
+
+    const view = editorRef.current?.view;
+    if (view) {
+      lastHandledEditIdRef.current = editRequest.requestId;
+      pendingEditRef.current = null;
+      applyEditorChanges(view, editRequest);
+    } else {
+      pendingEditRef.current = editRequest;
+    }
+  }, [applyEditorChanges, editRequest]);
+
   const handleCreateEditor = useCallback(
     (view: EditorView) => {
       const pending = pendingJumpRef.current;
@@ -166,8 +232,14 @@ export function EditorPane({
         pendingJumpRef.current = null;
         executeJumpToLine(view, pending.line, pending.align);
       }
+      const pendingEdit = pendingEditRef.current;
+      if (pendingEdit && pendingEdit.requestId !== lastHandledEditIdRef.current) {
+        lastHandledEditIdRef.current = pendingEdit.requestId;
+        pendingEditRef.current = null;
+        applyEditorChanges(view, pendingEdit);
+      }
     },
-    [executeJumpToLine]
+    [applyEditorChanges, executeJumpToLine]
   );
 
   const showDropNotice = useCallback((message: string) => {

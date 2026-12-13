@@ -65,6 +65,13 @@ export const EN_DICTIONARY: LocaleDictionary = {
       "No headings (# – ######) found. Add headings to your document to see them here.",
     outlineNavAria: "Document heading outline",
     outlineHeadingTitle: "H{level} (Line {line}): {text}",
+    outlineLevelGroupAria: "Shift heading levels",
+    outlineLevelLabel: "Heading level",
+    outlineLevelDecreaseAria: "Decrease heading level by -1 (including subheadings)",
+    outlineLevelIncreaseAria: "Increase heading level by +1 (including subheadings)",
+    outlineLevelDecreaseTitle: 'Shift "{text}" and subheadings by -1 (clamped to 1–6)',
+    outlineLevelIncreaseTitle: 'Shift "{text}" and subheadings by +1 (clamped to 1–6)',
+    outlineLevelDisabledTitle: "Select a heading to shift its level",
     addSharedAsset: "Add Shared Image",
     sharedAssetHint:
       "Shared images can be reused across all documents. Use the buttons below to apply to the current document.",

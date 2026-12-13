@@ -65,6 +65,13 @@ export const JA_DICTIONARY: LocaleDictionary = {
       "見出し（# 〜 ######）が見つかりません。本文に見出しを追加するとここに一覧表示されます。",
     outlineNavAria: "見出しアウトライン",
     outlineHeadingTitle: "H{level} (行 {line}): {text}",
+    outlineLevelGroupAria: "見出しレベル一括変更",
+    outlineLevelLabel: "見出しレベル",
+    outlineLevelDecreaseAria: "見出しレベルを -1（配下含む）",
+    outlineLevelIncreaseAria: "見出しレベルを +1（配下含む）",
+    outlineLevelDecreaseTitle: "「{text}」と配下見出しのレベルを -1（1〜6にクランプ）",
+    outlineLevelIncreaseTitle: "「{text}」と配下見出しのレベルを +1（1〜6にクランプ）",
+    outlineLevelDisabledTitle: "レベルを変更する見出しを選択してください",
     addSharedAsset: "共通画像を追加",
     sharedAssetHint:
       "登録した画像は全文書で使いまわせます。ボタンから編集中の文書へ適用できます。",

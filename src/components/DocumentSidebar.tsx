@@ -15,7 +15,7 @@ import type {
   DocumentSummary,
   SharedAssetSummary,
 } from "@/hooks/useIndexedDbStorage";
-import type { OutlineHeading } from "@/lib/outline";
+import type { OutlineHeading, OutlineHeadingLevelDelta } from "@/lib/outline";
 import { useI18n } from "./I18nProvider";
 
 export type SharedAssetRole = "logo" | "cover_image" | "back_cover_image";
@@ -40,6 +40,10 @@ interface DocumentSidebarProps {
   headings?: OutlineHeading[];
   activeHeadingId?: string | null;
   onSelectHeading?: (heading: OutlineHeading) => void;
+  onShiftHeadingLevel?: (
+    heading: OutlineHeading,
+    delta: OutlineHeadingLevelDelta
+  ) => void;
   onSelectDocument: (docId: string) => void;
   onCreateDocument: () => void;
   onExportDocument: (docId: string) => void;
@@ -75,6 +79,7 @@ export function DocumentSidebar({
   headings = [],
   activeHeadingId = null,
   onSelectHeading,
+  onShiftHeadingLevel,
   onSelectDocument,
   onCreateDocument,
   onExportDocument,
@@ -123,6 +128,11 @@ export function DocumentSidebar({
 
   const totalDocsBytes = documents.reduce((sum, d) => sum + d.totalBytes, 0);
   const totalSharedBytes = sharedAssets.reduce((sum, a) => sum + a.bytes, 0);
+  const activeHeading =
+    activeHeadingId !== null
+      ? headings.find((h) => h.id === activeHeadingId) ?? null
+      : null;
+  const canShiftHeadingLevel = Boolean(activeHeading && onShiftHeadingLevel);
 
   return (
     <aside
@@ -345,6 +355,57 @@ export function DocumentSidebar({
             <p className="mt-1 text-[10px] leading-relaxed text-slate-400">
               {sb.outlineHint}
             </p>
+            <div
+              role="group"
+              aria-label={sb.outlineLevelGroupAria}
+              className="mt-2 flex items-center justify-between gap-1.5 border-t border-slate-800/80 pt-2"
+            >
+              <span className="text-[10px] text-slate-400">
+                {sb.outlineLevelLabel}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={!canShiftHeadingLevel}
+                  onClick={() => {
+                    if (activeHeading && onShiftHeadingLevel) {
+                      onShiftHeadingLevel(activeHeading, -1);
+                    }
+                  }}
+                  title={
+                    activeHeading
+                      ? format(sb.outlineLevelDecreaseTitle, {
+                          text: activeHeading.text,
+                        })
+                      : sb.outlineLevelDisabledTitle
+                  }
+                  aria-label={sb.outlineLevelDecreaseAria}
+                  className={`inline-flex items-center justify-center rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-200 transition hover:border-sky-500/60 hover:bg-slate-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+                >
+                  −1
+                </button>
+                <button
+                  type="button"
+                  disabled={!canShiftHeadingLevel}
+                  onClick={() => {
+                    if (activeHeading && onShiftHeadingLevel) {
+                      onShiftHeadingLevel(activeHeading, 1);
+                    }
+                  }}
+                  title={
+                    activeHeading
+                      ? format(sb.outlineLevelIncreaseTitle, {
+                          text: activeHeading.text,
+                        })
+                      : sb.outlineLevelDisabledTitle
+                  }
+                  aria-label={sb.outlineLevelIncreaseAria}
+                  className={`inline-flex items-center justify-center rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-200 transition hover:border-sky-500/60 hover:bg-slate-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+                >
+                  +1
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] p-2">
