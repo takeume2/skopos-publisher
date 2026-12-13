@@ -15,7 +15,7 @@ import type {
   DocumentSummary,
   SharedAssetSummary,
 } from "@/hooks/useIndexedDbStorage";
-import type { OutlineHeading, OutlineHeadingLevelDelta } from "@/lib/outline";
+import type { OutlineHeading, OutlineHeadingLevelDelta, OutlineSectionMoveTarget } from "@/lib/outline";
 import { useI18n } from "./I18nProvider";
 
 export type SharedAssetRole = "logo" | "cover_image" | "back_cover_image";
@@ -26,6 +26,13 @@ const SIDEBAR_TABS: readonly SidebarTab[] = ["docs", "outline", "assets"] as con
 
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
+
+const OUTLINE_DRAG_MIME = "application/x-skopos-outline-heading";
+
+type OutlineDropPreview =
+  | { position: "before"; headingId: string }
+  | { position: "after"; headingId: string }
+  | { position: "end" };
 
 interface DocumentSidebarProps {
   isOpen: boolean;
@@ -48,6 +55,8 @@ interface DocumentSidebarProps {
     headings: OutlineHeading[],
     delta: OutlineHeadingLevelDelta
   ) => void;
+  canMoveSection?: (sourceHeading: OutlineHeading, target: OutlineSectionMoveTarget) => boolean;
+  onMoveSection?: (sourceHeading: OutlineHeading, target: OutlineSectionMoveTarget) => void;
   onSelectDocument: (docId: string) => void;
   onCreateDocument: () => void;
   onExportDocument: (docId: string) => void;
@@ -85,6 +94,8 @@ export function DocumentSidebar({
   onSelectHeading,
   onShiftHeadingLevel,
   onShiftHeadingLevels,
+  canMoveSection,
+  onMoveSection,
   onSelectDocument,
   onCreateDocument,
   onExportDocument,
@@ -102,6 +113,8 @@ export function DocumentSidebar({
   const [activeTab, setActiveTab] = useState<SidebarTab>("docs");
   const [selectedHeadingIds, setSelectedHeadingIds] = useState<string[]>([]);
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
+  const [draggedHeadingId, setDraggedHeadingId] = useState<string | null>(null);
+  const [dropPreview, setDropPreview] = useState<OutlineDropPreview | null>(null);
   const sharedInputRef = useRef<HTMLInputElement>(null);
   const tabRefs = useRef<Record<SidebarTab, HTMLButtonElement | null>>({
     docs: null,
@@ -112,6 +125,8 @@ export function DocumentSidebar({
   useEffect(() => {
     setSelectedHeadingIds([]);
     setSelectionAnchorId(null);
+    setDraggedHeadingId(null);
+    setDropPreview(null);
   }, [activeDocId]);
 
   if (!isOpen) return null;
@@ -222,6 +237,108 @@ export function DocumentSidebar({
     setSelectedHeadingIds(headings.filter((h) => nextSet.has(h.id)).map((h) => h.id));
     setSelectionAnchorId(heading.id);
   };
+
+  const canDragSections = Boolean(onMoveSection);
+  const draggedHeading = draggedHeadingId !== null ? headings.find((h) => h.id === draggedHeadingId) ?? null : null;
+
+  const isMoveAllowed = (source: OutlineHeading, target: OutlineSectionMoveTarget): boolean =>
+    Boolean(onMoveSection) &&
+    (canMoveSection ? canMoveSection(source, target) : target.position === "end" || target.heading.id !== source.id);
+
+  const resolveHeadingDropPosition = (e: React.DragEvent<HTMLElement>): "before" | "after" => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return rect.height > 0 ? (e.clientY >= rect.top + rect.height / 2 ? "after" : "before") : e.clientY > rect.top ? "after" : "before";
+  };
+
+  const handleHeadingDragStart = (e: React.DragEvent<HTMLElement>, heading: OutlineHeading) => {
+    if (!canDragSections) return;
+    setDraggedHeadingId(heading.id);
+    setDropPreview(null);
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData?.(OUTLINE_DRAG_MIME, heading.id);
+    }
+  };
+
+  const resetDragState = () => {
+    setDraggedHeadingId(null);
+    setDropPreview(null);
+  };
+
+  const applyDragOverTarget = (e: React.DragEvent<HTMLElement>, target: OutlineSectionMoveTarget) => {
+    if (!draggedHeading) return;
+    if (!isMoveAllowed(draggedHeading, target)) {
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+      setDropPreview((prev) => (prev !== null ? null : prev));
+      return;
+    }
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    const next: OutlineDropPreview =
+      target.position === "end" ? { position: "end" } : { position: target.position, headingId: target.heading.id };
+    setDropPreview((prev) =>
+      prev &&
+      prev.position === next.position &&
+      (prev.position === "end" || (next.position !== "end" && prev.headingId === next.headingId))
+        ? prev
+        : next
+    );
+  };
+
+  const applyDropTarget = (e: React.DragEvent<HTMLElement>, target: OutlineSectionMoveTarget) => {
+    const source = draggedHeading;
+    resetDragState();
+    if (!source || !onMoveSection || !isMoveAllowed(source, target)) return;
+    e.preventDefault();
+    setSelectedHeadingIds([]);
+    setSelectionAnchorId(null);
+    onMoveSection(source, target);
+  };
+
+  const handleHeadingDragOver = (e: React.DragEvent<HTMLLIElement>, targetHeading: OutlineHeading) => {
+    if (!draggedHeading) return;
+    e.stopPropagation();
+    applyDragOverTarget(e, { position: resolveHeadingDropPosition(e), heading: targetHeading });
+  };
+
+  const handleHeadingDrop = (e: React.DragEvent<HTMLLIElement>, targetHeading: OutlineHeading) => {
+    if (!draggedHeading) return;
+    e.stopPropagation();
+    const position =
+      e.clientX === 0 && e.clientY === 0 && dropPreview && dropPreview.position !== "end" && dropPreview.headingId === targetHeading.id
+        ? dropPreview.position
+        : resolveHeadingDropPosition(e);
+    applyDropTarget(e, { position, heading: targetHeading });
+  };
+
+  const resolvedDropPreview = (() => {
+    if (!draggedHeading || !dropPreview) return null;
+    if (dropPreview.position === "end") {
+      return headings.length > 0 ? { index: headings.length - 1, edge: "after" as const } : null;
+    }
+    const targetIndex = headings.findIndex((h) => h.id === dropPreview.headingId);
+    if (targetIndex === -1) return null;
+    if (dropPreview.position === "before") return { index: targetIndex, edge: "before" as const };
+    let lastDescendantIndex = targetIndex;
+    const targetLevel = headings[targetIndex].level;
+    while (lastDescendantIndex + 1 < headings.length && headings[lastDescendantIndex + 1].level > targetLevel) {
+      lastDescendantIndex++;
+    }
+    return { index: lastDescendantIndex, edge: "after" as const };
+  })();
+
+  const dropPreviewLeftPx = draggedHeading ? Math.max(4, 8 + (draggedHeading.level - 1) * 10 - 4) : 4;
+  const renderDropIndicator = (edge: "before" | "after") => (
+    <div
+      aria-hidden="true"
+      data-drop-indicator={edge}
+      style={{ left: `${dropPreviewLeftPx}px` }}
+      className={`pointer-events-none absolute right-1 z-10 flex items-center ${edge === "before" ? "-top-0.5" : "-bottom-0.5"}`}
+    >
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400" />
+      <span className="h-0.5 flex-1 rounded-full bg-sky-400" />
+    </div>
+  );
 
   return (
     <aside
@@ -504,15 +621,26 @@ export function DocumentSidebar({
                 {sb.outlineEmpty}
               </p>
             ) : (
-              <nav aria-label={sb.outlineNavAria}>
+              <nav
+                aria-label={sb.outlineNavAria}
+                className="flex min-h-full flex-col"
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setDropPreview(null);
+                  }
+                }}
+              >
                 <ul className="select-none space-y-0.5">
-                  {headings.map((heading) => {
+                  {headings.map((heading, index) => {
                     const isActive = heading.id === activeHeadingId;
                     const isMultiSelected =
                       hasMultiSelection && validSelectedIdSet.has(heading.id);
                     const isSelected = hasMultiSelection
                       ? isMultiSelected
                       : isActive;
+                    const isDragging = heading.id === draggedHeadingId;
+                    const previewEdge =
+                      resolvedDropPreview?.index === index ? resolvedDropPreview.edge : null;
                     const indentPx = 8 + (heading.level - 1) * 10;
                     const levelTextClass =
                       heading.level === 1
@@ -524,15 +652,25 @@ export function DocumentSidebar({
                             : "text-slate-400 text-[11px]";
 
                     return (
-                      <li key={heading.id}>
+                      <li
+                        key={heading.id}
+                        className="relative"
+                        onDragStart={(e) => handleHeadingDragStart(e, heading)}
+                        onDragEnd={resetDragState}
+                        onDragOver={(e) => handleHeadingDragOver(e, heading)}
+                        onDrop={(e) => handleHeadingDrop(e, heading)}
+                      >
+                        {previewEdge === "before" && renderDropIndicator("before")}
                         <button
                           type="button"
+                          draggable={canDragSections || undefined}
                           onClick={(e) => handleHeadingClick(e, heading)}
                           aria-current={isActive ? "location" : undefined}
                           aria-pressed={
                             hasMultiSelection ? isMultiSelected : undefined
                           }
                           data-selected={isSelected ? "true" : undefined}
+                          data-dragging={isDragging ? "true" : undefined}
                           data-heading-level={heading.level}
                           data-heading-line={heading.line}
                           title={format(sb.outlineHeadingTitle, {
@@ -542,6 +680,8 @@ export function DocumentSidebar({
                           })}
                           style={{ paddingLeft: `${indentPx}px` }}
                           className={`group flex w-full items-center gap-1.5 rounded-md border py-1.5 pr-2 text-left transition ${FOCUS_RING} ${
+                            canDragSections ? "cursor-grab active:cursor-grabbing" : ""
+                          } ${isDragging ? "opacity-45" : ""} ${
                             isMultiSelected
                               ? "border-sky-400/80 bg-sky-900/55 text-sky-100"
                               : isActive && !hasMultiSelection
@@ -579,10 +719,19 @@ export function DocumentSidebar({
                             L{heading.line}
                           </span>
                         </button>
+                        {previewEdge === "after" && renderDropIndicator("after")}
                       </li>
                     );
                   })}
                 </ul>
+                {canDragSections && (
+                  <div
+                    data-outline-drop-end="true"
+                    onDragOver={(e) => applyDragOverTarget(e, { position: "end" })}
+                    onDrop={(e) => applyDropTarget(e, { position: "end" })}
+                    className="min-h-6 flex-1"
+                  />
+                )}
               </nav>
             )}
           </div>

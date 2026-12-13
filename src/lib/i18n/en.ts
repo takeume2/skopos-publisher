@@ -61,7 +61,7 @@ export const EN_DICTIONARY: LocaleDictionary = {
     outlineTitle: "Outline",
     outlineCount: "{count}",
     outlineHint:
-      "Click to jump (Ctrl/Cmd or Shift+click to select multiple).",
+      "Click to jump, drag to move sections (Ctrl/Cmd or Shift+click to select multiple).",
     outlineEmpty:
       "No headings (# – ######) found. Add headings to your document to see them here.",
     outlineNavAria: "Document heading outline",
