@@ -5,19 +5,23 @@ import {
   CoverOverlayMode,
   DEFAULT_FRONTMATTER,
   DocumentFrontmatter,
+  DocumentLang,
   DocumentTheme,
   FontFamilyOption,
+  getDefaultLineHeight,
   HeadingHighlightMode,
   LogoPosition,
   PageOrientation,
   PageSize,
   ParsedDocument,
+  resolveDocumentLang,
   TocDepth,
 } from "@/types/document";
 
 const FRONTMATTER_REGEX = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const HEX_COLOR_REGEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
+const VALID_DOCUMENT_LANGS: readonly DocumentLang[] = ["ja", "en"];
 const VALID_PAGE_SIZES: PageSize[] = ["A4", "A5", "B5", "Letter"];
 const VALID_ORIENTATIONS: PageOrientation[] = ["portrait", "landscape"];
 const VALID_THEMES: DocumentTheme[] = ["business", "technical", "minimal"];
@@ -78,7 +82,26 @@ function asClampedNumber(
   return Math.round(clamped * 10) / 10;
 }
 
-function normalizeFrontmatter(raw: Record<string, unknown>): DocumentFrontmatter {
+function asDocumentLang(value: unknown): DocumentLang | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toLowerCase();
+  return VALID_DOCUMENT_LANGS.includes(normalized as DocumentLang)
+    ? (normalized as DocumentLang)
+    : undefined;
+}
+
+export interface ParseMarkdownDocumentOptions {
+  fallbackLang?: DocumentLang;
+}
+
+function normalizeFrontmatter(
+  raw: Record<string, unknown>,
+  fallbackLang: DocumentLang = "ja"
+): DocumentFrontmatter {
+  const lang = asDocumentLang(raw.lang);
+  const resolvedLang = resolveDocumentLang(lang, fallbackLang);
+  const defaultLineHeight = getDefaultLineHeight(resolvedLang);
+
   const pageSize = VALID_PAGE_SIZES.includes(raw.page_size as PageSize)
     ? (raw.page_size as PageSize)
     : DEFAULT_FRONTMATTER.page_size;
@@ -135,6 +158,7 @@ function normalizeFrontmatter(raw: Record<string, unknown>): DocumentFrontmatter
     author: asString(raw.author, DEFAULT_FRONTMATTER.author),
     recipient: asString(raw.recipient, DEFAULT_FRONTMATTER.recipient),
     date: asString(raw.date, DEFAULT_FRONTMATTER.date),
+    ...(lang ? { lang } : {}),
     page_size: pageSize,
     orientation,
     cover: asBoolean(raw.cover, DEFAULT_FRONTMATTER.cover),
@@ -172,7 +196,7 @@ function normalizeFrontmatter(raw: Record<string, unknown>): DocumentFrontmatter
       raw.line_height,
       1.4,
       2.0,
-      DEFAULT_FRONTMATTER.line_height
+      defaultLineHeight
     ),
     confidential_mode: confidentialMode,
     confidential_label: asString(
@@ -188,11 +212,20 @@ function normalizeFrontmatter(raw: Record<string, unknown>): DocumentFrontmatter
   };
 }
 
-export function parseMarkdownDocument(markdown: string): ParsedDocument {
+export function parseMarkdownDocument(
+  markdown: string,
+  options: ParseMarkdownDocumentOptions = {}
+): ParsedDocument {
+  const fallbackLang = options.fallbackLang ?? "ja";
+  const defaultFrontmatter: DocumentFrontmatter = {
+    ...DEFAULT_FRONTMATTER,
+    line_height: getDefaultLineHeight(fallbackLang),
+  };
+
   const match = markdown.match(FRONTMATTER_REGEX);
   if (!match) {
     return {
-      frontmatter: { ...DEFAULT_FRONTMATTER },
+      frontmatter: defaultFrontmatter,
       body: markdown,
       rawYaml: "",
       hasFrontmatter: false,
@@ -205,7 +238,7 @@ export function parseMarkdownDocument(markdown: string): ParsedDocument {
   const record = parseSafeYamlRecord(rawYaml);
   if (record) {
     return {
-      frontmatter: normalizeFrontmatter(record),
+      frontmatter: normalizeFrontmatter(record, fallbackLang),
       body,
       rawYaml,
       hasFrontmatter: true,
@@ -213,7 +246,7 @@ export function parseMarkdownDocument(markdown: string): ParsedDocument {
   }
 
   return {
-    frontmatter: { ...DEFAULT_FRONTMATTER },
+    frontmatter: defaultFrontmatter,
     body,
     rawYaml,
     hasFrontmatter: true,
@@ -221,12 +254,14 @@ export function parseMarkdownDocument(markdown: string): ParsedDocument {
 }
 
 export function serializeFrontmatter(frontmatter: DocumentFrontmatter): string {
+  const lang = asDocumentLang(frontmatter.lang);
   const ordered: DocumentFrontmatter = {
     title: frontmatter.title,
     subtitle: frontmatter.subtitle,
     author: frontmatter.author,
     recipient: frontmatter.recipient,
     date: frontmatter.date,
+    ...(lang ? { lang } : {}),
     page_size: frontmatter.page_size,
     orientation: frontmatter.orientation,
     cover: frontmatter.cover,

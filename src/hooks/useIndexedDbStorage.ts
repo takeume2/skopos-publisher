@@ -12,6 +12,7 @@ import {
 } from "@/lib/i18n";
 import { resolveAssetSrc } from "@/lib/markdown";
 import { getSampleMarkdown } from "@/lib/sample-markdown";
+import { getDefaultLineHeight } from "@/types/document";
 
 const KEY_PREFIX_DOC = "mdpub:doc:";
 const KEY_PREFIX_DOC_ASSET = "mdpub:doc_asset:";
@@ -115,12 +116,14 @@ function buildBlankMarkdown(
   const dict = getDictionary(locale);
   const resolvedTitle = title ?? dict.common.newDocument;
   const today = formatLocalIsoDate();
+  const defaultLineHeight = getDefaultLineHeight(locale);
   return `---
 title: "${resolvedTitle}"
 subtitle: ""
 author: ""
 recipient: ""
 date: "${today}"
+lang: "${locale}"
 page_size: "A4"
 orientation: "portrait"
 cover: true
@@ -137,7 +140,7 @@ accent_color: ""
 heading_highlight: "tinted"
 font_family: "theme"
 font_size: 10
-line_height: 1.7
+line_height: ${defaultLineHeight}
 confidential_mode: "none"
 confidential_label: "CONFIDENTIAL"
 logo: ""

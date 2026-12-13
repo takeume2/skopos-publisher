@@ -199,8 +199,13 @@ export function PopoutPreview({
   }, [closeDialogSync]);
 
   const parsed = useMemo(
-    () => (docState ? parseMarkdownDocument(docState.markdown) : null),
-    [docState]
+    () =>
+      docState
+        ? parseMarkdownDocument(docState.markdown, {
+            fallbackLang: activeLocale,
+          })
+        : null,
+    [activeLocale, docState]
   );
 
   const unresolvedAssets = useMemo(

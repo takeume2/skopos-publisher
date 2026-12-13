@@ -28,10 +28,15 @@ import {
 } from "@/lib/image-processing";
 import { resolveAssetSrc } from "@/lib/markdown";
 import type { SharedAssetSummary } from "@/hooks/useIndexedDbStorage";
+import {
+  getDefaultLineHeight,
+  resolveDocumentLang,
+} from "@/types/document";
 import type {
   ConfidentialMode,
   CoverOverlayMode,
   DocumentFrontmatter,
+  DocumentLang,
   DocumentTheme,
   FontFamilyOption,
   HeadingHighlightMode,
@@ -312,8 +317,9 @@ export function DocumentSettingsDrawer({
   if (!isOpen) return null;
 
   const activeFilenamePreset = resolveFilenamePresetId(filenameTemplate);
+  const resolvedDocLang = resolveDocumentLang(frontmatter.lang, locale);
   const confidentialPresets =
-    locale === "en"
+    resolvedDocLang === "en"
       ? CONFIDENTIAL_LABEL_PRESETS_EN
       : CONFIDENTIAL_LABEL_PRESETS_JA;
 
@@ -363,6 +369,26 @@ export function DocumentSettingsDrawer({
     onChangeFrontmatter({ ...frontmatter, [key]: value });
   };
 
+  const handleChangeDocumentLang = (rawValue: string) => {
+    const nextLang: DocumentLang | undefined =
+      rawValue === "ja" || rawValue === "en" ? rawValue : undefined;
+    const prevResolved = resolveDocumentLang(frontmatter.lang, locale);
+    const nextResolved = resolveDocumentLang(nextLang, locale);
+    const nextFrontmatter: DocumentFrontmatter = { ...frontmatter };
+    if (nextLang) {
+      nextFrontmatter.lang = nextLang;
+    } else {
+      delete nextFrontmatter.lang;
+    }
+    if (
+      prevResolved !== nextResolved &&
+      frontmatter.line_height === getDefaultLineHeight(prevResolved)
+    ) {
+      nextFrontmatter.line_height = getDefaultLineHeight(nextResolved);
+    }
+    onChangeFrontmatter(nextFrontmatter);
+  };
+
   const resetThemeCustomization = () => {
     onChangeFrontmatter({
       ...frontmatter,
@@ -371,7 +397,7 @@ export function DocumentSettingsDrawer({
       heading_highlight: "tinted",
       font_family: "theme",
       font_size: 10,
-      line_height: 1.7,
+      line_height: getDefaultLineHeight(resolvedDocLang),
     });
   };
 
@@ -528,6 +554,25 @@ export function DocumentSettingsDrawer({
                   <option value="landscape">{st.orientationLandscape}</option>
                 </select>
               </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="doc-lang-select"
+                className="mb-1 block text-[11px] text-slate-400"
+              >
+                {st.fieldDocumentLang}
+              </label>
+              <select
+                id="doc-lang-select"
+                value={frontmatter.lang ?? ""}
+                onChange={(e) => handleChangeDocumentLang(e.target.value)}
+                className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                <option value="">{st.documentLangAuto}</option>
+                <option value="ja">{st.documentLangJa}</option>
+                <option value="en">{st.documentLangEn}</option>
+              </select>
             </div>
           </div>
         </details>

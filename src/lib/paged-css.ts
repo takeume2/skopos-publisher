@@ -1,10 +1,13 @@
+import { resolveDocumentLang } from "@/types/document";
 import type {
   DocumentFrontmatter,
+  DocumentLang,
   DocumentTheme,
   FontFamilyOption,
   PageOrientation,
   PageSize,
 } from "@/types/document";
+import type { Locale } from "./i18n";
 import { sanitizeImageUrl } from "./markdown";
 
 const PAGE_SIZE_METRICS: Record<PageSize, { width: string; height: string }> = {
@@ -18,6 +21,12 @@ const FONT_STACK_SANS =
   '"Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", system-ui, sans-serif';
 const FONT_STACK_SERIF =
   '"Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif';
+const FONT_STACK_SANS_EN =
+  '"Inter", "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", "Noto Sans JP", system-ui, sans-serif';
+const FONT_STACK_SERIF_EN =
+  'Georgia, "Times New Roman", "Noto Serif", "Noto Serif JP", serif';
+const FONT_STACK_TECH_EN =
+  '"IBM Plex Sans", "Inter", "Segoe UI", "Helvetica Neue", Arial, "IBM Plex Sans JP", "Noto Sans JP", system-ui, sans-serif';
 
 function getPageDimensions(
   pageSize: PageSize,
@@ -90,8 +99,22 @@ function getThemeVariables(
   theme: DocumentTheme,
   primaryOverride: string,
   accentOverride: string,
-  fontFamilyOverride: FontFamilyOption
+  fontFamilyOverride: FontFamilyOption,
+  docLang: DocumentLang
 ): string {
+  const isEn = docLang === "en";
+  const fontSans = isEn ? FONT_STACK_SANS_EN : FONT_STACK_SANS;
+  const fontSerif = isEn ? FONT_STACK_SERIF_EN : FONT_STACK_SERIF;
+  const fontTechSans = isEn
+    ? FONT_STACK_TECH_EN
+    : '"IBM Plex Sans JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif';
+  const fontTechHeading = isEn
+    ? FONT_STACK_TECH_EN
+    : '"IBM Plex Sans JP", "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif';
+  const fontMinimalHeading = isEn
+    ? FONT_STACK_SANS_EN
+    : '"Noto Sans JP", "Hiragino Sans", system-ui, sans-serif';
+
   let baseVars = "";
 
   switch (theme) {
@@ -107,8 +130,8 @@ function getThemeVariables(
         --doc-cover-bg: #0f172a;
         --doc-cover-text: #f8fafc;
         --doc-cover-accent: #38bdf8;
-        --doc-font-sans: "IBM Plex Sans JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif;
-        --doc-font-heading: "IBM Plex Sans JP", "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
+        --doc-font-sans: ${fontTechSans};
+        --doc-font-heading: ${fontTechHeading};
         --doc-font-mono: "JetBrains Mono", "Fira Code", "Consolas", monospace;
       `;
       break;
@@ -124,8 +147,8 @@ function getThemeVariables(
         --doc-cover-bg: #ffffff;
         --doc-cover-text: #18181b;
         --doc-cover-accent: #18181b;
-        --doc-font-sans: ${FONT_STACK_SERIF};
-        --doc-font-heading: "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
+        --doc-font-sans: ${fontSerif};
+        --doc-font-heading: ${fontMinimalHeading};
         --doc-font-mono: "JetBrains Mono", "Consolas", monospace;
       `;
       break;
@@ -142,8 +165,8 @@ function getThemeVariables(
         --doc-cover-bg: #1e3a5f;
         --doc-cover-text: #ffffff;
         --doc-cover-accent: #60a5fa;
-        --doc-font-sans: ${FONT_STACK_SANS};
-        --doc-font-heading: ${FONT_STACK_SANS};
+        --doc-font-sans: ${fontSans};
+        --doc-font-heading: ${fontSans};
         --doc-font-mono: "JetBrains Mono", "Consolas", monospace;
       `;
       break;
@@ -166,11 +189,11 @@ function getThemeVariables(
   }
 
   if (fontFamilyOverride === "sans") {
-    overrides.push(`--doc-font-sans: ${FONT_STACK_SANS};`);
-    overrides.push(`--doc-font-heading: ${FONT_STACK_SANS};`);
+    overrides.push(`--doc-font-sans: ${fontSans};`);
+    overrides.push(`--doc-font-heading: ${fontSans};`);
   } else if (fontFamilyOverride === "serif") {
-    overrides.push(`--doc-font-sans: ${FONT_STACK_SERIF};`);
-    overrides.push(`--doc-font-heading: ${FONT_STACK_SERIF};`);
+    overrides.push(`--doc-font-sans: ${fontSerif};`);
+    overrides.push(`--doc-font-heading: ${fontSerif};`);
   }
 
   return `${baseVars}\n${overrides.join("\n")}`;
@@ -182,10 +205,18 @@ export interface PagedMediaImageAssets {
   backCoverImageUrl?: string;
 }
 
+export interface BuildPagedMediaCssOptions {
+  locale?: Locale;
+}
+
 export function buildPagedMediaCss(
   fm: DocumentFrontmatter,
-  imageAssets: PagedMediaImageAssets = {}
+  imageAssets: PagedMediaImageAssets = {},
+  options: BuildPagedMediaCssOptions = {}
 ): string {
+  const docLang = resolveDocumentLang(fm.lang, options.locale ?? "ja");
+  const coverLineBreak = docLang === "en" ? "auto" : "strict";
+  const coverWordBreak = docLang === "en" ? "normal" : "auto-phrase";
   const { cssSize, pageHeight } = getPageDimensions(
     fm.page_size,
     fm.orientation
@@ -407,7 +438,8 @@ export function buildPagedMediaCss(
         fm.theme,
         fm.primary_color,
         fm.accent_color,
-        fm.font_family
+        fm.font_family,
+        docLang
       )}
     }
 
@@ -595,8 +627,8 @@ export function buildPagedMediaCss(
       margin: 0;
       color: var(--doc-cover-text);
       overflow-wrap: break-word;
-      line-break: strict;
-      word-break: auto-phrase;
+      line-break: ${coverLineBreak};
+      word-break: ${coverWordBreak};
     }
 
     .cover-subtitle {
@@ -605,8 +637,8 @@ export function buildPagedMediaCss(
       margin: 0;
       opacity: 0.86;
       overflow-wrap: break-word;
-      line-break: strict;
-      word-break: auto-phrase;
+      line-break: ${coverLineBreak};
+      word-break: ${coverWordBreak};
     }
 
     .cover-recipient {
