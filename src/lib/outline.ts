@@ -171,3 +171,69 @@ export function findActiveOutlineHeadingId(
   }
   return activeId;
 }
+
+export interface OutlineSectionRange {
+  /** 1-based inclusive start line number in the full Markdown document (including frontmatter). */
+  startLine: number;
+  /** 1-based inclusive end line number in the full Markdown document (including frontmatter). */
+  endLine: number;
+}
+
+/**
+ * Finds the 1-based inclusive line range of the section belonging to `targetHeading`,
+ * from the heading line through the line immediately before the next heading of the
+ * same or higher rank (`level <= targetHeading.level`), or the last line of the document.
+ *
+ * Descendant headings (`level > targetHeading.level`) are included in the section.
+ * Heading detection reuses `extractOutlineHeadings`, so headings inside YAML frontmatter,
+ * fenced code blocks, and multi-line HTML comments are ignored.
+ *
+ * Returns `null` if the document is empty or `targetHeading` does not match an extracted
+ * heading at the specified line and level in `markdown`.
+ */
+export function findOutlineSectionRange(
+  markdown: string,
+  targetHeading: OutlineHeading
+): OutlineSectionRange | null {
+  if (typeof markdown !== "string" || !markdown || !targetHeading) {
+    return null;
+  }
+
+  if (
+    !Number.isInteger(targetHeading.line) ||
+    targetHeading.line < 1 ||
+    !Number.isInteger(targetHeading.level) ||
+    targetHeading.level < 1 ||
+    targetHeading.level > 6
+  ) {
+    return null;
+  }
+
+  const lines = markdown.split(/\r?\n/);
+  if (targetHeading.line > lines.length) {
+    return null;
+  }
+
+  const headings = extractOutlineHeadings(markdown);
+  const targetIndex = headings.findIndex(
+    (heading) =>
+      heading.line === targetHeading.line &&
+      heading.level === targetHeading.level
+  );
+  if (targetIndex === -1) {
+    return null;
+  }
+
+  const startLine = headings[targetIndex].line;
+  const targetLevel = headings[targetIndex].level;
+
+  let endLine = lines.length;
+  for (let i = targetIndex + 1; i < headings.length; i++) {
+    if (headings[i].level <= targetLevel) {
+      endLine = headings[i].line - 1;
+      break;
+    }
+  }
+
+  return { startLine, endLine };
+}
