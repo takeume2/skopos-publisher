@@ -12,6 +12,8 @@ import {
   HeadingHighlightMode,
   HeadingNumberingMode,
   LogoPosition,
+  PageNumberMode,
+  PageNumberStyle,
   PageOrientation,
   PageSize,
   ParsedDocument,
@@ -53,6 +55,8 @@ const VALID_LOGO_POSITIONS: LogoPosition[] = [
   "header-only",
   "cover-and-header",
 ];
+const VALID_PAGE_NUMBER_STYLES: readonly PageNumberStyle[] = ["none", "decimal", "lower-roman", "upper-roman"];
+const VALID_PAGE_NUMBER_MODES: readonly PageNumberMode[] = ["body-reset", "continuous"];
 
 function asString(value: unknown, fallback: string): string {
   if (typeof value === "string") return value;
@@ -113,6 +117,32 @@ function asHeadingNumberingMode(value: unknown): HeadingNumberingMode {
     }
   }
   return DEFAULT_FRONTMATTER.heading_numbering;
+}
+
+function asPageNumberStyle(value: unknown): PageNumberStyle {
+  if (value === false) return "none";
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (v === "false") return "none";
+    if (v === "roman") return "lower-roman";
+    if (v === "arabic") return "decimal";
+    if (VALID_PAGE_NUMBER_STYLES.includes(v as PageNumberStyle)) return v as PageNumberStyle;
+  }
+  return DEFAULT_FRONTMATTER.frontmatter_page_number;
+}
+
+function asPageNumberMode(value: unknown): PageNumberMode {
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (VALID_PAGE_NUMBER_MODES.includes(v as PageNumberMode)) return v as PageNumberMode;
+  }
+  return DEFAULT_FRONTMATTER.page_number_mode;
+}
+
+function asClampedInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (value === undefined || value === null || value === "") return fallback;
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.min(max, Math.max(min, Math.trunc(num))) : fallback;
 }
 
 export interface ParseMarkdownDocumentOptions {
@@ -237,6 +267,9 @@ function normalizeFrontmatter(
     header_right: asString(raw.header_right, DEFAULT_FRONTMATTER.header_right),
     footer_left: asString(raw.footer_left, DEFAULT_FRONTMATTER.footer_left),
     footer_right: asString(raw.footer_right, DEFAULT_FRONTMATTER.footer_right),
+    frontmatter_page_number: asPageNumberStyle(raw.frontmatter_page_number),
+    page_number_mode: asPageNumberMode(raw.page_number_mode),
+    body_page_start: asClampedInt(raw.body_page_start, 1, 9999, DEFAULT_FRONTMATTER.body_page_start),
   };
 }
 
@@ -316,6 +349,9 @@ export function serializeFrontmatter(frontmatter: DocumentFrontmatter): string {
     header_right: frontmatter.header_right,
     footer_left: frontmatter.footer_left,
     footer_right: frontmatter.footer_right,
+    frontmatter_page_number: frontmatter.frontmatter_page_number,
+    page_number_mode: frontmatter.page_number_mode,
+    body_page_start: frontmatter.body_page_start,
   };
 
   const dumped = yaml.dump(ordered, {

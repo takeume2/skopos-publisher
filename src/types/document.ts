@@ -13,6 +13,8 @@ export type HeadingNumberingMode =
   | "decimal"
   | "chapter"
   | "chapter-section";
+export type PageNumberStyle = "none" | "decimal" | "lower-roman" | "upper-roman";
+export type PageNumberMode = "body-reset" | "continuous";
 
 export const DEFAULT_LINE_HEIGHT_JA = 1.7;
 export const DEFAULT_LINE_HEIGHT_EN = 1.5;
@@ -61,6 +63,9 @@ export interface DocumentFrontmatter {
   header_right: string;
   footer_left: string;
   footer_right: string;
+  frontmatter_page_number: PageNumberStyle;
+  page_number_mode: PageNumberMode;
+  body_page_start: number;
 }
 
 export const DEFAULT_FRONTMATTER: DocumentFrontmatter = {
@@ -95,6 +100,9 @@ export const DEFAULT_FRONTMATTER: DocumentFrontmatter = {
   header_right: "{date}",
   footer_left: "{author}",
   footer_right: "{page} / {pages}",
+  frontmatter_page_number: "none",
+  page_number_mode: "body-reset",
+  body_page_start: 1,
 };
 
 export interface TocEntry {
