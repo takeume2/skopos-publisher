@@ -12,20 +12,18 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # 差分比較のために全履歴を取得
+          fetch-depth: 0
 
       - name: Verify Paths and PR Size
         run: |
           BASE_SHA=${{ github.event.pull_request.base.sha }}
           HEAD_SHA=${{ github.event.pull_request.head.sha }}
-          
+
           echo "Comparing $BASE_SHA to $HEAD_SHA"
 
-          # 1. 変更ファイルのパス検知
           CHANGED_FILES=$(git diff --name-only $BASE_SHA $HEAD_SHA)
           echo -e "Changed files:\n$CHANGED_FILES"
 
-          # 制限対象の正規表現（依存関係、ワークフロー、テストコード）
           RESTRICTED_PATTERN="^(package\.json|package-lock\.json|\.github/.*|.*\.test\..*|.*\.spec\..*|__tests__/.*)$"
 
           for FILE in $CHANGED_FILES; do
@@ -35,7 +33,6 @@ jobs:
             fi
           done
 
-          # 2. 変更規模の検知（追加行 ＋ 削除行）
           INSERTIONS=$(git diff --shortstat $BASE_SHA $HEAD_SHA | grep -oE '[0-9]+ insertion' | awk '{print $1}' || echo 0)
           DELETIONS=$(git diff --shortstat $BASE_SHA $HEAD_SHA | grep -oE '[0-9]+ deletion' | awk '{print $1}' || echo 0)
           TOTAL_CHANGES=$((INSERTIONS + DELETIONS))
@@ -48,4 +45,3 @@ jobs:
           fi
 
           echo "Guardrail checks passed."
-
