@@ -237,3 +237,160 @@ export function findOutlineSectionRange(
 
   return { startLine, endLine };
 }
+
+export type OutlineHeadingLevelDelta = 1 | -1;
+
+export interface OutlineLineReplacement {
+  /** 1-based line number in the full Markdown document (including frontmatter). */
+  line: number;
+  /** 0-based inclusive UTF-16 start offset of the line in the source Markdown string. */
+  from: number;
+  /** 0-based exclusive UTF-16 end offset of the line (excluding trailing line break). */
+  to: number;
+  /** Replacement line text with the shifted ATX heading marker. */
+  insert: string;
+  previousLevel: OutlineHeadingLevel;
+  nextLevel: OutlineHeadingLevel;
+}
+
+export interface OutlineHeadingLevelShiftResult {
+  /** Full Markdown document after applying all heading level shifts. */
+  nextMarkdown: string;
+  /** Ordered line-level replacements for modified heading lines (compatible with CodeMirror ChangeSpec[]). */
+  replacements: OutlineLineReplacement[];
+  /** Whether at least one heading line was modified. */
+  changed: boolean;
+}
+
+const ATX_HEADING_PREFIX_REGEX = /^([ ]{0,3})(#{1,6})(?=[ \t]|$)/;
+
+function clampOutlineHeadingLevel(level: number): OutlineHeadingLevel {
+  if (level <= 1) return 1;
+  if (level >= 6) return 6;
+  return level as OutlineHeadingLevel;
+}
+
+function findLineSpans(
+  markdown: string,
+  targetLines: ReadonlySet<number>
+): Map<number, { from: number; to: number }> {
+  const spans = new Map<number, { from: number; to: number }>();
+  if (targetLines.size === 0) return spans;
+
+  let lineNumber = 1;
+  let pos = 0;
+  const len = markdown.length;
+
+  while (pos <= len && spans.size < targetLines.size) {
+    const nl = markdown.indexOf("\n", pos);
+    const rawEnd = nl === -1 ? len : nl;
+    const to =
+      nl !== -1 && nl > pos && markdown[nl - 1] === "\r" ? nl - 1 : rawEnd;
+
+    if (targetLines.has(lineNumber)) {
+      spans.set(lineNumber, { from: pos, to });
+    }
+
+    if (nl === -1) break;
+    pos = nl + 1;
+    lineNumber++;
+  }
+
+  return spans;
+}
+
+/**
+ * Shifts the ATX heading level of `targetHeading` and all of its descendant headings
+ * within the section by `delta` (`+1` or `-1`), clamping each resulting level to `1..6`.
+ *
+ * Preserves each heading line's body text, leading indentation, spacing, optional closing
+ * hashes, and inline HTML comments (e.g., `<!-- hl:... -->`), while leaving all non-heading
+ * lines and line endings untouched.
+ *
+ * Returns `null` if inputs are invalid or `targetHeading` does not match an extracted
+ * heading in `markdown`.
+ */
+export function shiftOutlineHeadingLevels(
+  markdown: string,
+  targetHeading: OutlineHeading,
+  delta: OutlineHeadingLevelDelta
+): OutlineHeadingLevelShiftResult | null {
+  if (delta !== 1 && delta !== -1) {
+    return null;
+  }
+
+  const sectionRange = findOutlineSectionRange(markdown, targetHeading);
+  if (!sectionRange) {
+    return null;
+  }
+
+  const headingsInSection = extractOutlineHeadings(markdown).filter(
+    (heading) =>
+      heading.line >= sectionRange.startLine &&
+      heading.line <= sectionRange.endLine
+  );
+
+  const headingsToUpdate = headingsInSection.filter((heading) => {
+    const nextLevel = clampOutlineHeadingLevel(heading.level + delta);
+    return nextLevel !== heading.level;
+  });
+
+  if (headingsToUpdate.length === 0) {
+    return {
+      nextMarkdown: markdown,
+      replacements: [],
+      changed: false,
+    };
+  }
+
+  const lineSpans = findLineSpans(
+    markdown,
+    new Set(headingsToUpdate.map((heading) => heading.line))
+  );
+
+  const replacements: OutlineLineReplacement[] = [];
+  for (const heading of headingsToUpdate) {
+    const span = lineSpans.get(heading.line);
+    if (!span) continue;
+
+    const lineText = markdown.slice(span.from, span.to);
+    const prefixMatch = lineText.match(ATX_HEADING_PREFIX_REGEX);
+    if (!prefixMatch || prefixMatch[2].length !== heading.level) continue;
+
+    const nextLevel = clampOutlineHeadingLevel(heading.level + delta);
+    const leadingSpaces = prefixMatch[1];
+    const rest = lineText.slice(leadingSpaces.length + prefixMatch[2].length);
+    const insert = `${leadingSpaces}${"#".repeat(nextLevel)}${rest}`;
+
+    replacements.push({
+      line: heading.line,
+      from: span.from,
+      to: span.to,
+      insert,
+      previousLevel: heading.level,
+      nextLevel,
+    });
+  }
+
+  if (replacements.length === 0) {
+    return {
+      nextMarkdown: markdown,
+      replacements: [],
+      changed: false,
+    };
+  }
+
+  let nextMarkdown = "";
+  let cursor = 0;
+  for (const replacement of replacements) {
+    nextMarkdown += markdown.slice(cursor, replacement.from) + replacement.insert;
+    cursor = replacement.to;
+  }
+  nextMarkdown += markdown.slice(cursor);
+
+  return {
+    nextMarkdown,
+    replacements,
+    changed: true,
+  };
+}
