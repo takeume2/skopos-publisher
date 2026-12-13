@@ -20,6 +20,7 @@ import {
   MAX_FOLDER_TOTAL_IMAGE_BYTES,
   processUploadedImageFile,
 } from "@/lib/image-processing";
+import { extractBase64Images } from "@/lib/extract-base64-images";
 import {
   formatMessage,
   getDictionary,
@@ -570,6 +571,27 @@ export function Workspace() {
       return assetId;
     },
     [activeLocale, saveAsset]
+  );
+
+  const handleExtractBase64Images = useCallback(
+    async (sourceMarkdown: string) => {
+      const result = await extractBase64Images(sourceMarkdown, { existingAssets: assets, locale: activeLocale });
+      if (Object.keys(result.newAssets).length > 0) await saveAssetsBatch(result.newAssets);
+      const ed = dict.editor;
+      let notice: string | undefined;
+      if (result.errors.length > 0) {
+        const reason = result.errors.slice(0, 2).join(" / ");
+        notice = result.replacedCount > 0
+          ? formatMessage(ed.extractBase64PartialError, { replaced: result.replacedCount, failed: result.errors.length, reason })
+          : formatMessage(ed.extractBase64Failed, { reason });
+      } else if (result.replacedCount > 0) {
+        notice = result.deduplicatedCount > 0
+          ? formatMessage(ed.extractBase64SuccessDedup, { replaced: result.replacedCount, registered: result.registeredAssetCount, deduplicated: result.deduplicatedCount })
+          : formatMessage(ed.extractBase64Success, { replaced: result.replacedCount, registered: result.registeredAssetCount });
+      }
+      return { replacements: result.replacements, nextMarkdown: result.nextMarkdown, notice };
+    },
+    [activeLocale, assets, dict.editor, saveAssetsBatch]
   );
 
   const handleDropFileOnPlaceholder = useCallback(
@@ -1210,6 +1232,7 @@ export function Workspace() {
                 value={markdown}
                 onChange={setMarkdown}
                 onUploadImage={handleUploadInlineImage}
+                onExtractBase64Images={handleExtractBase64Images}
                 jumpRequest={jumpRequest}
                 onCursorLineChange={setCursorLine}
               />

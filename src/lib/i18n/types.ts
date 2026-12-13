@@ -174,6 +174,10 @@ export interface LocaleDictionary {
   editor: {
     unsupportedDropMessage: string;
     imageUploadFailed: string;
+    extractBase64Success: string;
+    extractBase64SuccessDedup: string;
+    extractBase64PartialError: string;
+    extractBase64Failed: string;
     dismissNoticeAria: string;
     charCount: string;
     lineCount: string;
@@ -228,6 +232,9 @@ export interface LocaleDictionary {
     codeTitle: string;
     codeLabel: string;
     insertImageTitle: string;
+    extractBase64Button: string;
+    extractBase64ActiveTitle: string;
+    extractBase64InactiveTitle: string;
     colWidthsButton: string;
     colWidthsActiveTitle: string;
     colWidthsInactiveTitle: string;
