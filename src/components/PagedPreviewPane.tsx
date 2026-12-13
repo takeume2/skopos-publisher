@@ -261,6 +261,93 @@ function findDirectColgroup(tableEl: Element): Element | null {
   return null;
 }
 
+function findDirectThead(tableEl: Element): Element | null {
+  for (const child of Array.from(tableEl.children)) {
+    if (child.tagName === "THEAD") {
+      return child;
+    }
+  }
+  return null;
+}
+
+function hasDirectTableRow(sectionEl: Element): boolean {
+  for (const child of Array.from(sectionEl.children)) {
+    if (child.tagName === "TR") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasDirectNonHeaderRow(tableEl: Element): boolean {
+  for (const child of Array.from(tableEl.children)) {
+    if (child.tagName === "TBODY" || child.tagName === "TFOOT") {
+      if (hasDirectTableRow(child)) {
+        return true;
+      }
+    } else if (child.tagName === "TR") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findMatchingSourceTable(
+  sourceEl: Element | null,
+  splitFromRef: string | null
+): Element | null {
+  const firstCandidate = sourceEl?.closest("table") ?? null;
+  if (!firstCandidate) return null;
+
+  const trimmedRef = splitFromRef?.trim() || "";
+  if (!trimmedRef) return firstCandidate;
+
+  let candidate: Element | null = firstCandidate;
+  while (candidate) {
+    if (candidate.getAttribute("data-ref") === trimmedRef) {
+      return candidate;
+    }
+    candidate = candidate.parentElement?.closest("table") ?? null;
+  }
+
+  return firstCandidate.hasAttribute("data-ref") ? null : firstCandidate;
+}
+
+const REPEATED_THEAD_STRIP_ATTRS = [
+  "data-ref",
+  "id",
+  "data-split-from",
+  "data-split-to",
+  "data-split-original",
+  "data-break-before",
+  "data-break-after",
+  "data-previous-break-after",
+  "data-next-break-before",
+  "data-last-split-element",
+] as const;
+
+function stripRepeatedHeaderAttributes(rootEl: Element) {
+  for (const attr of REPEATED_THEAD_STRIP_ATTRS) {
+    rootEl.removeAttribute(attr);
+  }
+  rootEl.querySelectorAll("*").forEach((el) => {
+    for (const attr of REPEATED_THEAD_STRIP_ATTRS) {
+      el.removeAttribute(attr);
+    }
+  });
+}
+
+function insertTheadIntoTable(tableEl: Element, theadEl: Element) {
+  let insertBeforeNode: Element | null = null;
+  for (const child of Array.from(tableEl.children)) {
+    if (child.tagName !== "CAPTION" && child.tagName !== "COLGROUP") {
+      insertBeforeNode = child;
+      break;
+    }
+  }
+  tableEl.insertBefore(theadEl, insertBeforeNode);
+}
+
 function getDirectTableRows(tableEl: Element): Element[] {
   const rows: Element[] = [];
   for (const child of Array.from(tableEl.children)) {
@@ -371,7 +458,10 @@ function syncSplitTableColgroup(
 
   const sourceEl =
     sourceNode instanceof Element ? sourceNode : sourceNode.parentElement;
-  const sourceTable = sourceEl?.closest("table");
+  const sourceTable = findMatchingSourceTable(
+    sourceEl,
+    renderedTable.getAttribute("data-split-from")
+  );
   const sourceColgroup = sourceTable ? findDirectColgroup(sourceTable) : null;
 
   if (sourceColgroup) {
@@ -402,6 +492,64 @@ function syncSplitTableColgroup(
   if (renderedTable instanceof HTMLElement) {
     renderedTable.style.tableLayout = "fixed";
   }
+}
+
+function syncSplitTableThead(clone: Node, sourceNode: Node) {
+  const renderedEl = clone instanceof Element ? clone : clone.parentElement;
+  const sourceEl =
+    sourceNode instanceof Element ? sourceNode : sourceNode.parentElement;
+  if (!renderedEl || !sourceEl) return;
+
+  let cursorEl: Element | null = renderedEl;
+  let renderedTable: Element | null = cursorEl.closest(
+    "table[data-split-from]"
+  );
+
+  while (renderedTable && cursorEl) {
+    if (!findDirectThead(renderedTable)) {
+      const renderedRow = cursorEl.closest("tr");
+      const hasRenderedBodyRow =
+        Boolean(renderedRow && renderedRow.closest("table") === renderedTable) ||
+        hasDirectNonHeaderRow(renderedTable);
+
+      if (hasRenderedBodyRow) {
+        const sourceTable = findMatchingSourceTable(
+          sourceEl,
+          renderedTable.getAttribute("data-split-from")
+        );
+        const sourceThead = sourceTable ? findDirectThead(sourceTable) : null;
+
+        if (
+          sourceThead &&
+          hasDirectTableRow(sourceThead) &&
+          !sourceThead.contains(sourceNode)
+        ) {
+          const theadClone = sourceThead.cloneNode(true) as Element;
+          stripRepeatedHeaderAttributes(theadClone);
+          theadClone.setAttribute("data-repeated-thead", "true");
+          insertTheadIntoTable(renderedTable, theadClone);
+        }
+      }
+    }
+
+    cursorEl = renderedTable.parentElement;
+    renderedTable = cursorEl?.closest("table[data-split-from]") ?? null;
+  }
+}
+
+function cleanupOrphanedRepeatedTableHeaders(
+  pageElement: Element | null | undefined
+) {
+  if (!pageElement) return;
+  const repeatedTheads = pageElement.querySelectorAll(
+    'table[data-split-from] > thead[data-repeated-thead="true"]'
+  );
+  repeatedTheads.forEach((thead) => {
+    const tableEl = thead.parentElement;
+    if (tableEl && !hasDirectNonHeaderRow(tableEl)) {
+      thead.remove();
+    }
+  });
 }
 
 function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
@@ -440,6 +588,7 @@ function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
   hooks.renderNode?.register?.(
     (clone: Node, sourceNode: Node, layout: PagedLayoutInstance) => {
       syncSplitTableColgroup(clone, sourceNode, capturedSplitTableWidths);
+      syncSplitTableThead(clone, sourceNode);
       if (
         sourceNode instanceof Element &&
         sourceNode.hasAttribute("data-page")
@@ -455,6 +604,7 @@ function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
       _page: PagedPageInstance,
       breakToken: PagedBreakTokenLike
     ) => {
+      cleanupOrphanedRepeatedTableHeaders(pageElement);
       captureSplitTableColumnWidths(
         pageElement,
         breakToken,

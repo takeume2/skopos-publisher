@@ -1573,6 +1573,10 @@ export function buildPagedMediaCss(
 
     .doc-body thead {
       display: table-header-group;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      break-after: avoid;
+      page-break-after: avoid;
     }
 
     .doc-body tr {
