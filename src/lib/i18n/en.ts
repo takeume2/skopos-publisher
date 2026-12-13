@@ -60,7 +60,8 @@ export const EN_DICTIONARY: LocaleDictionary = {
     deleteAllDocs: "Delete & Reset All Documents",
     outlineTitle: "Outline",
     outlineCount: "{count}",
-    outlineHint: "Click a heading to jump to that line in the editor.",
+    outlineHint:
+      "Click to jump (Ctrl/Cmd or Shift+click to select multiple).",
     outlineEmpty:
       "No headings (# – ######) found. Add headings to your document to see them here.",
     outlineNavAria: "Document heading outline",
@@ -71,7 +72,12 @@ export const EN_DICTIONARY: LocaleDictionary = {
     outlineLevelIncreaseAria: "Increase heading level by +1 (including subheadings)",
     outlineLevelDecreaseTitle: 'Shift "{text}" and subheadings by -1 (clamped to 1–6)',
     outlineLevelIncreaseTitle: 'Shift "{text}" and subheadings by +1 (clamped to 1–6)',
+    outlineLevelDecreaseMultiTitle: "Shift {count} selected headings and subheadings by -1 (clamped to 1–6)",
+    outlineLevelIncreaseMultiTitle: "Shift {count} selected headings and subheadings by +1 (clamped to 1–6)",
     outlineLevelDisabledTitle: "Select a heading to shift its level",
+    outlineSelectedCount: "{count} selected",
+    outlineClearSelection: "Clear",
+    outlineClearSelectionAria: "Clear heading multi-selection",
     addSharedAsset: "Add Shared Image",
     sharedAssetHint:
       "Shared images can be reused across all documents. Use the buttons below to apply to the current document.",
