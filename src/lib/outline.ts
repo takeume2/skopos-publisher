@@ -394,3 +394,225 @@ export function shiftOutlineHeadingLevels(
     changed: true,
   };
 }
+
+export type OutlineSectionMoveTarget =
+  | { position: "before"; heading: OutlineHeading }
+  | { position: "after"; heading: OutlineHeading }
+  | { position: "end" };
+
+export interface OutlineTextReplacement {
+  /** 0-based inclusive UTF-16 start offset in the source Markdown string. */
+  from: number;
+  /** 0-based exclusive UTF-16 end offset in the source Markdown string. */
+  to: number;
+  /** Replacement text to apply in a single editor transaction. */
+  insert: string;
+}
+
+export interface OutlineSectionMoveResult {
+  /** Full Markdown document after moving the section. */
+  nextMarkdown: string;
+  /** Single contiguous replacement compatible with CodeMirror ChangeSpec for 1-transaction undo. */
+  replacement: OutlineTextReplacement;
+  /** Original 1-based inclusive line range of the moved section. */
+  previousRange: OutlineSectionRange;
+  /** New 1-based inclusive line range of the moved section after the move. */
+  nextRange: OutlineSectionRange;
+}
+
+interface OutlineLogicalLine {
+  text: string;
+  from: number;
+  to: number;
+  eol: "\r\n" | "\n" | "";
+}
+
+interface ResolvedOutlineSectionMove {
+  lines: OutlineLogicalLine[];
+  sourceRange: OutlineSectionRange;
+  insertBeforeLine: number;
+}
+
+function parseLogicalLines(markdown: string): OutlineLogicalLine[] {
+  const lines: OutlineLogicalLine[] = [];
+  const len = markdown.length;
+  let pos = 0;
+
+  while (pos < len) {
+    const nl = markdown.indexOf("\n", pos);
+    if (nl === -1) {
+      lines.push({
+        text: markdown.slice(pos, len),
+        from: pos,
+        to: len,
+        eol: "",
+      });
+      break;
+    }
+
+    const isCrlf = nl > pos && markdown[nl - 1] === "\r";
+    const to = isCrlf ? nl - 1 : nl;
+    lines.push({
+      text: markdown.slice(pos, to),
+      from: pos,
+      to,
+      eol: isCrlf ? "\r\n" : "\n",
+    });
+    pos = nl + 1;
+  }
+
+  return lines;
+}
+
+function clampSectionRange(
+  range: OutlineSectionRange,
+  logicalLineCount: number
+): OutlineSectionRange {
+  return {
+    startLine: range.startLine,
+    endLine: Math.min(range.endLine, logicalLineCount),
+  };
+}
+
+function resolveOutlineSectionMove(
+  markdown: string,
+  sourceHeading: OutlineHeading,
+  target: OutlineSectionMoveTarget
+): ResolvedOutlineSectionMove | null {
+  if (!target || typeof target !== "object") {
+    return null;
+  }
+
+  const rawSourceRange = findOutlineSectionRange(markdown, sourceHeading);
+  if (!rawSourceRange) {
+    return null;
+  }
+
+  const lines = parseLogicalLines(markdown);
+  const lineCount = lines.length;
+  if (lineCount === 0) {
+    return null;
+  }
+
+  const sourceRange = clampSectionRange(rawSourceRange, lineCount);
+  let insertBeforeLine: number;
+
+  if (target.position === "end") {
+    insertBeforeLine = lineCount + 1;
+  } else if (target.position === "before" || target.position === "after") {
+    const rawTargetRange = findOutlineSectionRange(markdown, target.heading);
+    if (!rawTargetRange) {
+      return null;
+    }
+
+    const targetRange = clampSectionRange(rawTargetRange, lineCount);
+    // Reject moving a section relative to itself or any of its descendant headings.
+    if (
+      targetRange.startLine >= sourceRange.startLine &&
+      targetRange.startLine <= sourceRange.endLine
+    ) {
+      return null;
+    }
+
+    insertBeforeLine =
+      target.position === "before"
+        ? targetRange.startLine
+        : targetRange.endLine + 1;
+  } else {
+    return null;
+  }
+
+  // Reject structural self-containment and no-op moves that leave the section in place.
+  if (
+    insertBeforeLine >= sourceRange.startLine &&
+    insertBeforeLine <= sourceRange.endLine + 1
+  ) {
+    return null;
+  }
+
+  return { lines, sourceRange, insertBeforeLine };
+}
+
+/**
+ * Returns whether moving `sourceHeading`'s section to `target` is structurally valid
+ * and changes the document order.
+ */
+export function canMoveOutlineSection(
+  markdown: string,
+  sourceHeading: OutlineHeading,
+  target: OutlineSectionMoveTarget
+): boolean {
+  return resolveOutlineSectionMove(markdown, sourceHeading, target) !== null;
+}
+
+/**
+ * Moves the section belonging to `sourceHeading` (its heading line and all body/descendant
+ * lines within its range) to `target` (`before` a heading, `after` a heading's section,
+ * or `end` of the document) without altering heading levels or unrelated lines.
+ *
+ * Returns `null` when inputs are invalid, when attempting to move a section into one of
+ * its own descendant headings, or when the move would leave the section in the same position.
+ */
+export function moveOutlineSection(
+  markdown: string,
+  sourceHeading: OutlineHeading,
+  target: OutlineSectionMoveTarget
+): OutlineSectionMoveResult | null {
+  const resolved = resolveOutlineSectionMove(markdown, sourceHeading, target);
+  if (!resolved) {
+    return null;
+  }
+
+  const { lines, sourceRange, insertBeforeLine } = resolved;
+  const { startLine: srcStart, endLine: srcEnd } = sourceRange;
+  const sectionLineCount = srcEnd - srcStart + 1;
+  const defaultEol = lines.find((line) => line.eol !== "")?.eol ?? "\n";
+
+  let affectedStart: number;
+  let affectedEnd: number;
+  let reorderedLines: OutlineLogicalLine[];
+  let nextRange: OutlineSectionRange;
+
+  if (insertBeforeLine < srcStart) {
+    affectedStart = insertBeforeLine;
+    affectedEnd = srcEnd;
+    reorderedLines = [
+      ...lines.slice(srcStart - 1, srcEnd),
+      ...lines.slice(insertBeforeLine - 1, srcStart - 1),
+    ];
+    nextRange = {
+      startLine: insertBeforeLine,
+      endLine: insertBeforeLine + sectionLineCount - 1,
+    };
+  } else {
+    affectedStart = srcStart;
+    affectedEnd = insertBeforeLine - 1;
+    reorderedLines = [
+      ...lines.slice(srcEnd, insertBeforeLine - 1),
+      ...lines.slice(srcStart - 1, srcEnd),
+    ];
+    nextRange = {
+      startLine: insertBeforeLine - sectionLineCount,
+      endLine: insertBeforeLine - 1,
+    };
+  }
+
+  let insert = "";
+  for (let i = 0; i < reorderedLines.length; i++) {
+    insert += reorderedLines[i].text;
+    if (i < reorderedLines.length - 1) {
+      insert += reorderedLines[i].eol || defaultEol;
+    }
+  }
+
+  const from = lines[affectedStart - 1].from;
+  const to = lines[affectedEnd - 1].to;
+  const nextMarkdown = markdown.slice(0, from) + insert + markdown.slice(to);
+
+  return {
+    nextMarkdown,
+    replacement: { from, to, insert },
+    previousRange: sourceRange,
+    nextRange,
+  };
+}
