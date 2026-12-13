@@ -88,6 +88,19 @@ export interface LocaleDictionary {
     roleBackCoverActive: string;
     sharedAssetsTotal: string;
     deleteAllSharedAssets: string;
+    assetScopeGroupAria: string;
+    assetScopeShared: string;
+    assetScopeDoc: string;
+    docAssetHint: string;
+    docAssetEmpty: string;
+    docAssetsTotal: string;
+    openDocAssetsTitle: string;
+    openDocAssetsAria: string;
+    previewAssetTitle: string;
+    previewAssetAria: string;
+    previewAssetDialogAria: string;
+    previewAssetKeyLabel: string;
+    previewAssetInvalid: string;
   };
   settings: {
     title: string;

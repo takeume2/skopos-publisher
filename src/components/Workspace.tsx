@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import {
+  DocumentAssetSummary,
   DocumentSummary,
   SharedAssetSummary,
   useIndexedDbStorage,
@@ -120,6 +121,7 @@ export function Workspace() {
     activeDocId,
     documentList,
     sharedAssetList,
+    docAssetList,
     assets,
     saveAsset,
     saveAssetsBatch,
@@ -245,6 +247,19 @@ export function Workspace() {
     () => extractUnresolvedAssetRefs(markdown, assets),
     [markdown, assets]
   );
+  const resolvedDocAssets = useMemo<DocumentAssetSummary[]>(() => {
+    if (Array.isArray(docAssetList)) return docAssetList;
+    const sharedIds = new Set(sharedAssetList.map((a) => a.assetId));
+    return Object.entries(assets)
+      .filter(([id, url]) => !sharedIds.has(id) && typeof url === "string")
+      .map(([assetId, dataUrl]) => ({
+        assetId,
+        label: assetId.replace(/^(?:asset|rel):/, ""),
+        dataUrl,
+        bytes: new Blob([dataUrl]).size,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [assets, docAssetList, sharedAssetList]);
 
   const showRestoreNotice = useCallback((message: string) => {
     if (restoreNoticeTimerRef.current) {
@@ -1279,6 +1294,7 @@ export function Workspace() {
           }}
           documents={documentList}
           sharedAssets={sharedAssetList}
+          docAssets={resolvedDocAssets}
           headings={outlineHeadings}
           activeHeadingId={activeOutlineHeadingId}
           onSelectHeading={handleSelectOutlineHeading}

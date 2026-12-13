@@ -76,6 +76,8 @@ export interface SharedAssetSummary {
   bytes: number;
 }
 
+export type DocumentAssetSummary = SharedAssetSummary;
+
 const DEFAULT_PREFS: UiPreferences = {
   locale: "ja",
   autoUpdate: true,
@@ -156,6 +158,12 @@ ${dict.storage.blankHeading}
 
 ${dict.storage.blankBody}
 `;
+}
+
+function getDocumentAssetLabel(assetId: string): string {
+  if (assetId.startsWith("asset:")) return assetId.slice(6);
+  if (assetId.startsWith("rel:")) return assetId.slice(4);
+  return assetId;
 }
 
 function getSharedAssetDefaultLabel(assetId: string, locale: Locale): string {
@@ -522,6 +530,18 @@ export function useIndexedDbStorage() {
       bytes: getByteSize(dataUrl),
     }));
   }, [prefs.locale, sharedAssets, sharedMeta]);
+
+  const docAssetList: DocumentAssetSummary[] = useMemo(() => {
+    const sizeMap = activeDocument?.assetSizes;
+    return Object.entries(activeDocAssets)
+      .map(([assetId, dataUrl]) => ({
+        assetId,
+        label: getDocumentAssetLabel(assetId),
+        dataUrl,
+        bytes: typeof sizeMap?.[assetId] === "number" ? sizeMap[assetId] : getByteSize(dataUrl),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [activeDocAssets, activeDocument?.assetSizes]);
 
   const setMarkdown = useCallback(
     (nextValue: string) => {
@@ -931,6 +951,7 @@ export function useIndexedDbStorage() {
     activeDocId,
     documentList,
     sharedAssetList,
+    docAssetList,
     assets,
     saveAsset,
     saveAssetsBatch: saveDocAssetsBatch,
