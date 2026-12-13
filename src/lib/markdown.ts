@@ -77,6 +77,7 @@ const SANITIZE_SCHEMA: NonNullable<Parameters<typeof rehypeSanitize>[0]> = {
       ...(defaultSchema.attributes?.div || []),
       ["className", "page-break"],
       ["dataChapterMarker", "start", "end"],
+      ["dataFrontmatterMarker", "start", "end"],
       ["dataCardsMarker", "start", "end"],
       ["dataCardsCols", "2", "3", "4"],
       ["dataChartKind", "pie", "donut"],
@@ -297,6 +298,8 @@ type MdastLikeNode = {
 const PAGEBREAK_COMMENT_REGEX = /<!--\s*pagebreak\s*-->/gi;
 const CHAPTER_START_COMMENT_REGEX = /<!--\s*chapter\s*-->/gi;
 const CHAPTER_END_COMMENT_REGEX = /<!--\s*\/chapter\s*-->/gi;
+const FRONTMATTER_START_COMMENT_REGEX = /<!--\s*frontmatter\s*-->/gi;
+const FRONTMATTER_END_COMMENT_REGEX = /<!--\s*\/frontmatter\s*-->/gi;
 const HL_COMMENT_REGEX = /<!--\s*hl:\s*([a-zA-Z0-9_-]+)\s*-->/gi;
 const NEWPAGE_LINE_REGEX = /^[ \t]*\\newpage[ \t]*$/;
 const PAGEBREAK_DIV_HTML = '<div class="page-break"></div>';
@@ -381,7 +384,9 @@ function transformMdastDirectives(
           .replace(
             CHAPTER_END_COMMENT_REGEX,
             '\n<div data-chapter-marker="end"></div>\n'
-          );
+          )
+          .replace(FRONTMATTER_START_COMMENT_REGEX, '\n<div data-frontmatter-marker="start"></div>\n')
+          .replace(FRONTMATTER_END_COMMENT_REGEX, '\n<div data-frontmatter-marker="end"></div>\n');
       }
       child.value = next;
       continue;
@@ -666,6 +671,36 @@ function rehypeChapterCovers() {
       };
 
       children.splice(i, replaceEndIdx - i + 1, chapterSection);
+    }
+  };
+}
+
+function rehypeFrontmatterSections() {
+  const isMarker = (n: RootContent | undefined, kind: "start" | "end") =>
+    Boolean(n && n.type === "element" && n.tagName === "div" && n.properties?.dataFrontmatterMarker === kind);
+
+  return (tree: Root) => {
+    const children = tree.children;
+    for (let i = 0; i < children.length; i++) {
+      if (isMarker(children[i], "end")) { children.splice(i--, 1); continue; }
+      if (!isMarker(children[i], "start")) continue;
+      let endIdx = children.length;
+      for (let j = i + 1; j < children.length; j++) {
+        if (isMarker(children[j], "end") || isMarker(children[j], "start")) { endIdx = j; break; }
+      }
+      const hasEnd = endIdx < children.length && isMarker(children[endIdx], "end");
+      const inner = children.slice(i + 1, endIdx).filter((n) => !isWhitespaceText(n));
+      const count = (hasEnd ? endIdx : endIdx - 1) - i + 1;
+      if (inner.length > 0) {
+        children.splice(i, count, {
+          type: "element",
+          tagName: "section",
+          properties: { className: ["doc-frontmatter"] },
+          children: inner as Element["children"],
+        });
+      } else {
+        children.splice(i--, count);
+      }
     }
   };
 }
@@ -2567,6 +2602,7 @@ export async function compileMarkdownToHtml(
     .use(rehypeSafeHeadingIds)
     .use(createTocCollector(frontmatter.toc_depth, tocEntries))
     .use(rehypeChapterCovers)
+    .use(rehypeFrontmatterSections)
     .use(rehypeResolveAssets(assets, locale))
     .use(rehypeCallouts)
     .use(rehypeBadges)

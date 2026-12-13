@@ -27,6 +27,7 @@ import {
 import { isFileDragEvent } from "@/lib/editor-drop";
 import { compileMarkdownToHtml, resolveAssetSrc } from "@/lib/markdown";
 import { buildPagedMediaCss } from "@/lib/paged-css";
+import { computePageNumbers, type PageKind, type PageNumberingConfig } from "@/lib/page-numbering";
 import {
   capturePreviewScrollSnapshot,
   detectCurrentPage,
@@ -649,9 +650,17 @@ async function yieldToMain(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
+function classifyPageKind(pageEl: HTMLElement): PageKind {
+  if (pageEl.classList.contains("pagedjs_cover_page") || pageEl.querySelector(".doc-cover")) return "cover";
+  if (pageEl.classList.contains("pagedjs_backcover_page") || pageEl.querySelector(".doc-backcover")) return "backcover";
+  if (pageEl.classList.contains("pagedjs_toc_page") || pageEl.classList.contains("pagedjs_frontmatter_page") || pageEl.querySelector(".doc-toc, .doc-frontmatter")) return "frontmatter";
+  return "body";
+}
+
 function applyBodyPageNumbers(
   rootContainer: HTMLElement,
-  renderId: number
+  renderId: number,
+  config: PageNumberingConfig
 ): HTMLStyleElement | null {
   const pages = Array.from(
     rootContainer.querySelectorAll<HTMLElement>(".pagedjs_page")
@@ -665,21 +674,8 @@ function applyBodyPageNumbers(
     renderScopeEl.setAttribute("data-paged-render", String(renderId));
   }
 
-  const bodyPageMap = new Map<HTMLElement, number>();
-  let bodyPageCounter = 0;
-
-  for (const pageEl of pages) {
-    const isCover = Boolean(pageEl.querySelector(".doc-cover"));
-    const isToc = Boolean(pageEl.querySelector(".doc-toc"));
-    const isBackCover = Boolean(pageEl.querySelector(".doc-backcover"));
-
-    if (!isCover && !isToc && !isBackCover) {
-      bodyPageCounter++;
-      bodyPageMap.set(pageEl, bodyPageCounter);
-    }
-  }
-
-  const totalBodyPages = bodyPageCounter;
+  const computed = computePageNumbers(pages.map(classifyPageKind), config);
+  const pageInfoMap = new Map(pages.map((el, i) => [el, computed[i]]));
 
   const tocNumNodes = rootContainer.querySelectorAll<HTMLElement>(
     ".toc-page-num[data-target-id]"
@@ -691,8 +687,9 @@ function applyBodyPageNumbers(
       `#${escapeCssId(targetId)}`
     );
     const targetPage = targetEl?.closest<HTMLElement>(".pagedjs_page");
-    if (targetPage && bodyPageMap.has(targetPage)) {
-      numEl.textContent = String(bodyPageMap.get(targetPage));
+    const info = targetPage ? pageInfoMap.get(targetPage) : undefined;
+    if (info?.label) {
+      numEl.textContent = info.label;
     } else if (targetPage) {
       const idx = pages.indexOf(targetPage);
       if (idx >= 0) numEl.textContent = String(idx + 1);
@@ -702,8 +699,10 @@ function applyBodyPageNumbers(
   const overrideRules: string[] = [];
   const scopePrefix = renderScopeEl ? `[data-paged-render="${renderId}"] ` : "";
 
-  bodyPageMap.forEach((pageNum, pageEl) => {
-    if (!pageEl.id) return;
+  pageInfoMap.forEach((info, pageEl) => {
+    if (!pageEl.id || !info.label) return;
+    const pageNum = info.label;
+    const totalBodyPages = info.totalLabel ?? "";
 
     const marginBoxes = pageEl.querySelectorAll<HTMLElement>(
       ".pagedjs_margin-content"
@@ -1043,7 +1042,7 @@ export function PagedPreviewPane({
             return { ok: false, cancelled: true };
           }
 
-          nextOverrideStyle = applyBodyPageNumbers(stagingEl, currentRenderId);
+          nextOverrideStyle = applyBodyPageNumbers(stagingEl, currentRenderId, fm);
 
           const scrollContainer = scrollContainerRef.current;
           const isDocumentChanged =
@@ -1241,6 +1240,9 @@ export function PagedPreviewPane({
     frontmatter.recipient,
     frontmatter.cover_image,
     frontmatter.back_cover_image,
+    frontmatter.frontmatter_page_number,
+    frontmatter.page_number_mode,
+    frontmatter.body_page_start,
     renderDocument,
   ]);
 

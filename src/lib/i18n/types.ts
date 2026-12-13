@@ -187,6 +187,16 @@ export interface LocaleDictionary {
     headerRight: string;
     footerLeft: string;
     footerRight: string;
+    pageNumberingHeading: string;
+    frontmatterPageNumber: string;
+    pageNumberStyleNone: string;
+    pageNumberStyleLowerRoman: string;
+    pageNumberStyleUpperRoman: string;
+    pageNumberStyleDecimal: string;
+    pageNumberMode: string;
+    pageNumberModeBodyReset: string;
+    pageNumberModeContinuous: string;
+    bodyPageStart: string;
     logoImageLabel: string;
     logoPosition: string;
     logoPosCoverAndHeader: string;
