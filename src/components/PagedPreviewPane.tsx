@@ -143,6 +143,26 @@ const SINGLE_PAGE_NAMED_CLASSES = [
   "pagedjs_backcover_page",
 ] as const;
 
+const PROGRAMMATIC_SCROLL_IDLE_MS = 150;
+
+const MANUAL_SCROLL_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  " ",
+]);
+
+function parsePageInputValue(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) return null;
+  return Math.trunc(num);
+}
+
 function isSinglePageNamedPage(pageEl: Element | null | undefined): boolean {
   if (!pageEl) return false;
   return SINGLE_PAGE_NAMED_CLASSES.some((cls) => pageEl.classList.contains(cls));
@@ -677,8 +697,30 @@ export function PagedPreviewPane({
   const activeDropTargetRef = useRef<HTMLElement | null>(null);
   const renderIdRef = useRef(0);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const programmaticScrollTargetRef = useRef<number | null>(null);
+  const programmaticScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const hasMountedRef = useRef<boolean>(false);
   const wasSuspendedRef = useRef<boolean>(suspendAutoRender);
+
+  const clearProgrammaticScroll = useCallback(() => {
+    programmaticScrollTargetRef.current = null;
+    if (programmaticScrollTimerRef.current) {
+      clearTimeout(programmaticScrollTimerRef.current);
+      programmaticScrollTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleProgrammaticScrollClear = useCallback(() => {
+    if (programmaticScrollTimerRef.current) {
+      clearTimeout(programmaticScrollTimerRef.current);
+    }
+    programmaticScrollTimerRef.current = setTimeout(() => {
+      programmaticScrollTargetRef.current = null;
+      programmaticScrollTimerRef.current = null;
+    }, PROGRAMMATIC_SCROLL_IDLE_MS);
+  }, []);
 
   const [zoom, setZoom] = useState<number>(85);
   const [totalPages, setTotalPages] = useState<number>(0);
@@ -905,6 +947,7 @@ export function PagedPreviewPane({
             Math.max(1, restoredPage),
             Math.max(1, pageCount)
           );
+          clearProgrammaticScroll();
           setCurrentPage(clampedPage);
           setPageInput(String(clampedPage));
           return { ok: true };
@@ -941,7 +984,13 @@ export function PagedPreviewPane({
       };
       return promise;
     },
-    [assets, locale, pv.notInitializedError, pv.renderErrorFallback]
+    [
+      assets,
+      clearProgrammaticScroll,
+      locale,
+      pv.notInitializedError,
+      pv.renderErrorFallback,
+    ]
   );
 
   useImperativeHandle(
@@ -1166,20 +1215,73 @@ export function PagedPreviewPane({
     renderDocument(markdown, documentId);
   }, [documentId, markdown, renderDocument]);
 
-  const scrollToPage = useCallback((targetPage: number) => {
-    const host = previewHostRef.current;
-    if (!host) return;
-    const pages = host.querySelectorAll<HTMLElement>(".pagedjs_page");
-    if (!pages.length) return;
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
 
-    const clamped = Math.min(Math.max(1, targetPage), pages.length);
-    const targetEl = pages[clamped - 1];
-    if (targetEl) {
-      targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
-      setCurrentPage(clamped);
-      setPageInput(String(clamped));
-    }
-  }, []);
+    const handleScrollEnd = () => {
+      clearProgrammaticScroll();
+    };
+
+    const handleUserScrollIntent = () => {
+      if (programmaticScrollTargetRef.current !== null) {
+        clearProgrammaticScroll();
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        programmaticScrollTargetRef.current !== null &&
+        MANUAL_SCROLL_KEYS.has(e.key)
+      ) {
+        clearProgrammaticScroll();
+      }
+    };
+
+    container.addEventListener("scrollend", handleScrollEnd);
+    container.addEventListener("wheel", handleUserScrollIntent, {
+      passive: true,
+    });
+    container.addEventListener("touchstart", handleUserScrollIntent, {
+      passive: true,
+    });
+    container.addEventListener("pointerdown", handleUserScrollIntent, {
+      passive: true,
+    });
+    container.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      container.removeEventListener("scrollend", handleScrollEnd);
+      container.removeEventListener("wheel", handleUserScrollIntent);
+      container.removeEventListener("touchstart", handleUserScrollIntent);
+      container.removeEventListener("pointerdown", handleUserScrollIntent);
+      container.removeEventListener("keydown", handleKeyDown);
+      clearProgrammaticScroll();
+    };
+  }, [clearProgrammaticScroll]);
+
+  const scrollToPage = useCallback(
+    (targetPage: number) => {
+      if (!Number.isFinite(targetPage)) return;
+      const host = previewHostRef.current;
+      if (!host) return;
+      const pages = host.querySelectorAll<HTMLElement>(".pagedjs_page");
+      if (!pages.length) return;
+
+      const clamped = Math.min(Math.max(1, Math.trunc(targetPage)), pages.length);
+      const targetEl = pages[clamped - 1];
+      if (targetEl) {
+        programmaticScrollTargetRef.current = clamped;
+        scheduleProgrammaticScrollClear();
+        if (typeof targetEl.scrollIntoView === "function") {
+          targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        setCurrentPage(clamped);
+        setPageInput(String(clamped));
+      }
+    },
+    [scheduleProgrammaticScrollClear]
+  );
 
   const handleScroll = useCallback(() => {
     const container = scrollContainerRef.current;
@@ -1190,9 +1292,26 @@ export function PagedPreviewPane({
     if (!pages.length) return;
 
     const detected = detectCurrentPage(container, host);
+    const pendingTarget = programmaticScrollTargetRef.current;
+    if (pendingTarget !== null) {
+      const targetEl = pages[pendingTarget - 1];
+      const containerHeight = container.getBoundingClientRect().height;
+      const targetHeight = targetEl ? targetEl.getBoundingClientRect().height : 0;
+      const canSettleOnTarget =
+        detected === pendingTarget &&
+        (containerHeight <= 0 || targetHeight >= containerHeight / 3);
+
+      if (canSettleOnTarget) {
+        clearProgrammaticScroll();
+      } else {
+        scheduleProgrammaticScrollClear();
+        return;
+      }
+    }
+
     setCurrentPage(detected);
     setPageInput(String(detected));
-  }, []);
+  }, [clearProgrammaticScroll, scheduleProgrammaticScrollClear]);
 
   const handleFitWidth = useCallback(() => {
     const container = scrollContainerRef.current;
@@ -1235,9 +1354,11 @@ export function PagedPreviewPane({
 
   const handlePageInputSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const num = Number(pageInput);
-    if (!Number.isNaN(num)) {
+    const num = parsePageInputValue(pageInput);
+    if (num !== null) {
       scrollToPage(num);
+    } else {
+      setPageInput(String(currentPage));
     }
   };
 
@@ -1364,9 +1485,13 @@ export function PagedPreviewPane({
               value={pageInput}
               onChange={(e) => setPageInput(e.target.value)}
               onBlur={() => {
-                const num = Number(pageInput);
-                if (!Number.isNaN(num) && num >= 1) {
-                  scrollToPage(num);
+                const num = parsePageInputValue(pageInput);
+                if (num !== null && num >= 1) {
+                  if (num !== currentPage) {
+                    scrollToPage(num);
+                  } else {
+                    setPageInput(String(currentPage));
+                  }
                 } else {
                   setPageInput(String(currentPage));
                 }
