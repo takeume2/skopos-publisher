@@ -60,7 +60,8 @@ export const JA_DICTIONARY: LocaleDictionary = {
     deleteAllDocs: "全ドキュメントを消去・初期化",
     outlineTitle: "アウトライン",
     outlineCount: "{count}件",
-    outlineHint: "見出しをクリックするとエディタの該当行へ移動します。",
+    outlineHint:
+      "クリックで該当行へ移動（Ctrl/Cmd・Shift+クリックで複数選択）。",
     outlineEmpty:
       "見出し（# 〜 ######）が見つかりません。本文に見出しを追加するとここに一覧表示されます。",
     outlineNavAria: "見出しアウトライン",
@@ -71,7 +72,12 @@ export const JA_DICTIONARY: LocaleDictionary = {
     outlineLevelIncreaseAria: "見出しレベルを +1（配下含む）",
     outlineLevelDecreaseTitle: "「{text}」と配下見出しのレベルを -1（1〜6にクランプ）",
     outlineLevelIncreaseTitle: "「{text}」と配下見出しのレベルを +1（1〜6にクランプ）",
+    outlineLevelDecreaseMultiTitle: "選択中の {count} 件と配下見出しのレベルを -1（1〜6にクランプ）",
+    outlineLevelIncreaseMultiTitle: "選択中の {count} 件と配下見出しのレベルを +1（1〜6にクランプ）",
     outlineLevelDisabledTitle: "レベルを変更する見出しを選択してください",
+    outlineSelectedCount: "{count}件選択中",
+    outlineClearSelection: "解除",
+    outlineClearSelectionAria: "見出しの複数選択を解除",
     addSharedAsset: "共通画像を追加",
     sharedAssetHint:
       "登録した画像は全文書で使いまわせます。ボタンから編集中の文書へ適用できます。",

@@ -395,6 +395,58 @@ export function shiftOutlineHeadingLevels(
   };
 }
 
+/**
+ * Shifts multiple selected `targetHeadings` and their descendants by `delta` (`+1` or `-1`),
+ * deduplicating any selected descendants of another selected heading so each line shifts once.
+ * Reuses `findOutlineSectionRange` and `shiftOutlineHeadingLevels` for a single transaction.
+ */
+export function shiftMultipleOutlineHeadingLevels(
+  markdown: string,
+  targetHeadings: readonly OutlineHeading[],
+  delta: OutlineHeadingLevelDelta
+): OutlineHeadingLevelShiftResult | null {
+  if (typeof markdown !== "string" || !markdown || !Array.isArray(targetHeadings) || targetHeadings.length === 0 || (delta !== 1 && delta !== -1)) {
+    return null;
+  }
+
+  const resolvedByStartLine = new Map<number, { heading: OutlineHeading; range: OutlineSectionRange }>();
+  for (const heading of targetHeadings) {
+    const range = findOutlineSectionRange(markdown, heading);
+    if (range && !resolvedByStartLine.has(range.startLine)) {
+      resolvedByStartLine.set(range.startLine, { heading, range });
+    }
+  }
+  if (resolvedByStartLine.size === 0) return null;
+
+  const sortedTargets = Array.from(resolvedByStartLine.values()).sort(
+    (a, b) => a.range.startLine - b.range.startLine
+  );
+
+  // Skip descendants already covered by an earlier selected ancestor's section range.
+  const replacements: OutlineLineReplacement[] = [];
+  let coveredUntilLine = -1;
+  for (const { heading, range } of sortedTargets) {
+    if (range.startLine <= coveredUntilLine) continue;
+    coveredUntilLine = range.endLine;
+    const shiftResult = shiftOutlineHeadingLevels(markdown, heading, delta);
+    if (shiftResult?.changed) replacements.push(...shiftResult.replacements);
+  }
+
+  if (replacements.length === 0) {
+    return { nextMarkdown: markdown, replacements: [], changed: false };
+  }
+
+  let nextMarkdown = "";
+  let cursor = 0;
+  for (const replacement of replacements) {
+    nextMarkdown += markdown.slice(cursor, replacement.from) + replacement.insert;
+    cursor = replacement.to;
+  }
+  nextMarkdown += markdown.slice(cursor);
+
+  return { nextMarkdown, replacements, changed: true };
+}
+
 export type OutlineSectionMoveTarget =
   | { position: "before"; heading: OutlineHeading }
   | { position: "after"; heading: OutlineHeading }

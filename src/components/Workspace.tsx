@@ -29,7 +29,7 @@ import {
 import {
   extractOutlineHeadings,
   findActiveOutlineHeadingId,
-  shiftOutlineHeadingLevels,
+  shiftMultipleOutlineHeadingLevels,
   type OutlineHeading,
   type OutlineHeadingLevelDelta,
 } from "@/lib/outline";
@@ -562,10 +562,14 @@ export function Workspace() {
     [isPreviewPoppedOut, viewMode]
   );
 
-  const handleShiftOutlineHeadingLevel = useCallback(
-    (heading: OutlineHeading, delta: OutlineHeadingLevelDelta) => {
-      if (delta !== 1 && delta !== -1) return;
-      const previewResult = shiftOutlineHeadingLevels(markdown, heading, delta);
+  const handleShiftOutlineHeadingLevels = useCallback(
+    (targetHeadings: OutlineHeading[], delta: OutlineHeadingLevelDelta) => {
+      if ((delta !== 1 && delta !== -1) || targetHeadings.length === 0) return;
+      const previewResult = shiftMultipleOutlineHeadingLevels(
+        markdown,
+        targetHeadings,
+        delta
+      );
       if (
         !previewResult ||
         !previewResult.changed ||
@@ -575,6 +579,7 @@ export function Workspace() {
       }
 
       const sourceSnapshot = markdown;
+      const targetsSnapshot = [...targetHeadings];
       const requestId = ++editRequestSeqRef.current;
       setEditRequest({
         requestId,
@@ -583,7 +588,11 @@ export function Workspace() {
           const result =
             docText === sourceSnapshot
               ? previewResult
-              : shiftOutlineHeadingLevels(docText, heading, delta);
+              : shiftMultipleOutlineHeadingLevels(
+                  docText,
+                  targetsSnapshot,
+                  delta
+                );
           if (!result || !result.changed || result.replacements.length === 0) {
             return null;
           }
@@ -1228,7 +1237,7 @@ export function Workspace() {
           headings={outlineHeadings}
           activeHeadingId={activeOutlineHeadingId}
           onSelectHeading={handleSelectOutlineHeading}
-          onShiftHeadingLevel={handleShiftOutlineHeadingLevel}
+          onShiftHeadingLevels={handleShiftOutlineHeadingLevels}
           onSelectDocument={(docId) => void switchDocument(docId)}
           onCreateDocument={() => void createDocument()}
           onExportDocument={(docId) => void handleExportDocumentById(docId)}

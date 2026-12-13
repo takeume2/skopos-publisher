@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Download,
   FileText,
@@ -44,6 +44,10 @@ interface DocumentSidebarProps {
     heading: OutlineHeading,
     delta: OutlineHeadingLevelDelta
   ) => void;
+  onShiftHeadingLevels?: (
+    headings: OutlineHeading[],
+    delta: OutlineHeadingLevelDelta
+  ) => void;
   onSelectDocument: (docId: string) => void;
   onCreateDocument: () => void;
   onExportDocument: (docId: string) => void;
@@ -80,6 +84,7 @@ export function DocumentSidebar({
   activeHeadingId = null,
   onSelectHeading,
   onShiftHeadingLevel,
+  onShiftHeadingLevels,
   onSelectDocument,
   onCreateDocument,
   onExportDocument,
@@ -95,12 +100,19 @@ export function DocumentSidebar({
   const sb = dict.sidebar;
 
   const [activeTab, setActiveTab] = useState<SidebarTab>("docs");
+  const [selectedHeadingIds, setSelectedHeadingIds] = useState<string[]>([]);
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   const sharedInputRef = useRef<HTMLInputElement>(null);
   const tabRefs = useRef<Record<SidebarTab, HTMLButtonElement | null>>({
     docs: null,
     outline: null,
     assets: null,
   });
+
+  useEffect(() => {
+    setSelectedHeadingIds([]);
+    setSelectionAnchorId(null);
+  }, [activeDocId]);
 
   if (!isOpen) return null;
 
@@ -128,11 +140,88 @@ export function DocumentSidebar({
 
   const totalDocsBytes = documents.reduce((sum, d) => sum + d.totalBytes, 0);
   const totalSharedBytes = sharedAssets.reduce((sum, a) => sum + a.bytes, 0);
+  const headingIdSet = new Set(headings.map((h) => h.id));
+  const validSelectedHeadingIds = selectedHeadingIds.filter((id) => headingIdSet.has(id));
+  const validSelectedIdSet = new Set(validSelectedHeadingIds);
+  const hasMultiSelection = validSelectedHeadingIds.length > 0;
   const activeHeading =
     activeHeadingId !== null
       ? headings.find((h) => h.id === activeHeadingId) ?? null
       : null;
-  const canShiftHeadingLevel = Boolean(activeHeading && onShiftHeadingLevel);
+  const targetHeadings = hasMultiSelection
+    ? headings.filter((h) => validSelectedIdSet.has(h.id))
+    : activeHeading ? [activeHeading] : [];
+  const canShiftHeadingLevel = Boolean(
+    targetHeadings.length > 0 &&
+      (onShiftHeadingLevels || (targetHeadings.length === 1 && onShiftHeadingLevel))
+  );
+
+  const handleShiftLevel = (delta: OutlineHeadingLevelDelta) => {
+    if (targetHeadings.length === 0) return;
+    if (onShiftHeadingLevels) onShiftHeadingLevels(targetHeadings, delta);
+    else if (targetHeadings.length === 1 && onShiftHeadingLevel) onShiftHeadingLevel(targetHeadings[0], delta);
+  };
+
+  const getShiftButtonTitle = (delta: OutlineHeadingLevelDelta) => {
+    if (targetHeadings.length === 0) return sb.outlineLevelDisabledTitle;
+    if (targetHeadings.length > 1) {
+      return format(delta === -1 ? sb.outlineLevelDecreaseMultiTitle : sb.outlineLevelIncreaseMultiTitle, {
+        count: targetHeadings.length,
+      });
+    }
+    return format(delta === -1 ? sb.outlineLevelDecreaseTitle : sb.outlineLevelIncreaseTitle, {
+      text: targetHeadings[0].text,
+    });
+  };
+
+  const handleHeadingClick = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    heading: OutlineHeading
+  ) => {
+    const isToggle = e.ctrlKey || e.metaKey;
+    const isRange = e.shiftKey;
+    if (!isToggle && !isRange) {
+      setSelectedHeadingIds([]);
+      setSelectionAnchorId(heading.id);
+      onSelectHeading?.(heading);
+      return;
+    }
+
+    e.preventDefault();
+    const baseIds = hasMultiSelection
+      ? validSelectedHeadingIds
+      : activeHeading ? [activeHeading.id] : [];
+
+    if (isRange) {
+      const anchorId =
+        selectionAnchorId && headingIdSet.has(selectionAnchorId)
+          ? selectionAnchorId
+          : activeHeading?.id ?? null;
+      const targetIndex = headings.findIndex((h) => h.id === heading.id);
+      const anchorIndex = anchorId ? headings.findIndex((h) => h.id === anchorId) : -1;
+      if (targetIndex === -1) return;
+      if (anchorIndex === -1) {
+        setSelectedHeadingIds([heading.id]);
+        setSelectionAnchorId(heading.id);
+        return;
+      }
+      const rangeIds = headings
+        .slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1)
+        .map((h) => h.id);
+      const nextSet = isToggle ? new Set([...baseIds, ...rangeIds]) : new Set(rangeIds);
+      setSelectedHeadingIds(headings.filter((h) => nextSet.has(h.id)).map((h) => h.id));
+      if (!selectionAnchorId || !headingIdSet.has(selectionAnchorId)) {
+        setSelectionAnchorId(anchorId);
+      }
+      return;
+    }
+
+    const nextSet = new Set(baseIds);
+    if (nextSet.has(heading.id)) nextSet.delete(heading.id);
+    else nextSet.add(heading.id);
+    setSelectedHeadingIds(headings.filter((h) => nextSet.has(h.id)).map((h) => h.id));
+    setSelectionAnchorId(heading.id);
+  };
 
   return (
     <aside
@@ -341,6 +430,11 @@ export function DocumentSidebar({
           id="sidebar-tabpanel-outline"
           role="tabpanel"
           aria-labelledby="sidebar-tab-outline"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && hasMultiSelection) {
+              setSelectedHeadingIds([]);
+            }
+          }}
           className="flex min-h-0 flex-1 flex-col"
         >
           <div className="border-b border-slate-800 px-2.5 py-2">
@@ -360,25 +454,31 @@ export function DocumentSidebar({
               aria-label={sb.outlineLevelGroupAria}
               className="mt-2 flex items-center justify-between gap-1.5 border-t border-slate-800/80 pt-2"
             >
-              <span className="text-[10px] text-slate-400">
-                {sb.outlineLevelLabel}
-              </span>
-              <div className="flex items-center gap-1">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate text-[10px] text-slate-400">
+                  {targetHeadings.length > 1
+                    ? format(sb.outlineSelectedCount, {
+                        count: targetHeadings.length,
+                      })
+                    : sb.outlineLevelLabel}
+                </span>
+                {hasMultiSelection && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedHeadingIds([])}
+                    aria-label={sb.outlineClearSelectionAria}
+                    className={`shrink-0 rounded px-1 py-0.5 text-[10px] text-slate-400 transition hover:bg-slate-800 hover:text-slate-200 ${FOCUS_RING}`}
+                  >
+                    {sb.outlineClearSelection}
+                  </button>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   disabled={!canShiftHeadingLevel}
-                  onClick={() => {
-                    if (activeHeading && onShiftHeadingLevel) {
-                      onShiftHeadingLevel(activeHeading, -1);
-                    }
-                  }}
-                  title={
-                    activeHeading
-                      ? format(sb.outlineLevelDecreaseTitle, {
-                          text: activeHeading.text,
-                        })
-                      : sb.outlineLevelDisabledTitle
-                  }
+                  onClick={() => handleShiftLevel(-1)}
+                  title={getShiftButtonTitle(-1)}
                   aria-label={sb.outlineLevelDecreaseAria}
                   className={`inline-flex items-center justify-center rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-200 transition hover:border-sky-500/60 hover:bg-slate-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
                 >
@@ -387,18 +487,8 @@ export function DocumentSidebar({
                 <button
                   type="button"
                   disabled={!canShiftHeadingLevel}
-                  onClick={() => {
-                    if (activeHeading && onShiftHeadingLevel) {
-                      onShiftHeadingLevel(activeHeading, 1);
-                    }
-                  }}
-                  title={
-                    activeHeading
-                      ? format(sb.outlineLevelIncreaseTitle, {
-                          text: activeHeading.text,
-                        })
-                      : sb.outlineLevelDisabledTitle
-                  }
+                  onClick={() => handleShiftLevel(1)}
+                  title={getShiftButtonTitle(1)}
                   aria-label={sb.outlineLevelIncreaseAria}
                   className={`inline-flex items-center justify-center rounded border border-slate-700 bg-slate-800/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-200 transition hover:border-sky-500/60 hover:bg-slate-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
                 >
@@ -415,9 +505,14 @@ export function DocumentSidebar({
               </p>
             ) : (
               <nav aria-label={sb.outlineNavAria}>
-                <ul className="space-y-0.5">
+                <ul className="select-none space-y-0.5">
                   {headings.map((heading) => {
                     const isActive = heading.id === activeHeadingId;
+                    const isMultiSelected =
+                      hasMultiSelection && validSelectedIdSet.has(heading.id);
+                    const isSelected = hasMultiSelection
+                      ? isMultiSelected
+                      : isActive;
                     const indentPx = 8 + (heading.level - 1) * 10;
                     const levelTextClass =
                       heading.level === 1
@@ -432,8 +527,12 @@ export function DocumentSidebar({
                       <li key={heading.id}>
                         <button
                           type="button"
-                          onClick={() => onSelectHeading?.(heading)}
+                          onClick={(e) => handleHeadingClick(e, heading)}
                           aria-current={isActive ? "location" : undefined}
+                          aria-pressed={
+                            hasMultiSelection ? isMultiSelected : undefined
+                          }
+                          data-selected={isSelected ? "true" : undefined}
                           data-heading-level={heading.level}
                           data-heading-line={heading.line}
                           title={format(sb.outlineHeadingTitle, {
@@ -443,14 +542,18 @@ export function DocumentSidebar({
                           })}
                           style={{ paddingLeft: `${indentPx}px` }}
                           className={`group flex w-full items-center gap-1.5 rounded-md border py-1.5 pr-2 text-left transition ${FOCUS_RING} ${
-                            isActive
-                              ? "border-sky-500/60 bg-sky-950/45 text-sky-200"
-                              : "border-transparent hover:border-slate-800 hover:bg-slate-800/60"
+                            isMultiSelected
+                              ? "border-sky-400/80 bg-sky-900/55 text-sky-100"
+                              : isActive && !hasMultiSelection
+                                ? "border-sky-500/60 bg-sky-950/45 text-sky-200"
+                                : isActive
+                                  ? "border-slate-700 bg-slate-800/50 text-slate-200"
+                                  : "border-transparent hover:border-slate-800 hover:bg-slate-800/60"
                           }`}
                         >
                           <span
                             className={`shrink-0 font-mono text-[9px] uppercase ${
-                              isActive
+                              isSelected
                                 ? "text-sky-400"
                                 : "text-slate-500 group-hover:text-slate-400"
                             }`}
@@ -459,7 +562,7 @@ export function DocumentSidebar({
                           </span>
                           <span
                             className={`min-w-0 flex-1 truncate ${
-                              isActive
+                              isSelected
                                 ? "font-semibold text-sky-100"
                                 : levelTextClass
                             }`}
@@ -468,7 +571,7 @@ export function DocumentSidebar({
                           </span>
                           <span
                             className={`shrink-0 font-mono text-[10px] ${
-                              isActive
+                              isSelected
                                 ? "text-sky-400/90"
                                 : "text-slate-600 group-hover:text-slate-400"
                             }`}

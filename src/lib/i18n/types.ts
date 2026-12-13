@@ -69,7 +69,12 @@ export interface LocaleDictionary {
     outlineLevelIncreaseAria: string;
     outlineLevelDecreaseTitle: string;
     outlineLevelIncreaseTitle: string;
+    outlineLevelDecreaseMultiTitle: string;
+    outlineLevelIncreaseMultiTitle: string;
     outlineLevelDisabledTitle: string;
+    outlineSelectedCount: string;
+    outlineClearSelection: string;
+    outlineClearSelectionAria: string;
     addSharedAsset: string;
     sharedAssetHint: string;
     sharedAssetEmpty: string;
