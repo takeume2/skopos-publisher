@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Download,
+  Eye,
   FileText,
   Image as ImageIcon,
   ListTree,
@@ -10,8 +11,10 @@ import {
   RotateCcw,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import type {
+  DocumentAssetSummary,
   DocumentSummary,
   SharedAssetSummary,
 } from "@/hooks/useIndexedDbStorage";
@@ -21,8 +24,13 @@ import { useI18n } from "./I18nProvider";
 export type SharedAssetRole = "logo" | "cover_image" | "back_cover_image";
 
 type SidebarTab = "docs" | "outline" | "assets";
+type AssetScope = "shared" | "doc";
 
 const SIDEBAR_TABS: readonly SidebarTab[] = ["docs", "outline", "assets"] as const;
+const SAFE_IMAGE_DATA_URL_RE =
+  /^data:image\/[a-zA-Z0-9.+-]+(?:;[a-zA-Z0-9._-]+=[a-zA-Z0-9._-]+)*(?:;base64)?,/i;
+const isSafeImageDataUrl = (value: string): boolean =>
+  typeof value === "string" && SAFE_IMAGE_DATA_URL_RE.test(value.trim());
 
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
@@ -44,6 +52,7 @@ interface DocumentSidebarProps {
   };
   documents: DocumentSummary[];
   sharedAssets: SharedAssetSummary[];
+  docAssets?: DocumentAssetSummary[];
   headings?: OutlineHeading[];
   activeHeadingId?: string | null;
   onSelectHeading?: (heading: OutlineHeading) => void;
@@ -89,6 +98,7 @@ export function DocumentSidebar({
   activeFrontmatterAssets,
   documents,
   sharedAssets,
+  docAssets = [],
   headings = [],
   activeHeadingId = null,
   onSelectHeading,
@@ -111,11 +121,15 @@ export function DocumentSidebar({
   const sb = dict.sidebar;
 
   const [activeTab, setActiveTab] = useState<SidebarTab>("docs");
+  const [assetScope, setAssetScope] = useState<AssetScope>("shared");
+  const [previewAsset, setPreviewAsset] = useState<DocumentAssetSummary | null>(null);
+  const [previewDimensions, setPreviewDimensions] = useState<{ width: number; height: number } | null>(null);
   const [selectedHeadingIds, setSelectedHeadingIds] = useState<string[]>([]);
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   const [draggedHeadingId, setDraggedHeadingId] = useState<string | null>(null);
   const [dropPreview, setDropPreview] = useState<OutlineDropPreview | null>(null);
   const sharedInputRef = useRef<HTMLInputElement>(null);
+  const previewDialogRef = useRef<HTMLDialogElement>(null);
   const tabRefs = useRef<Record<SidebarTab, HTMLButtonElement | null>>({
     docs: null,
     outline: null,
@@ -127,7 +141,28 @@ export function DocumentSidebar({
     setSelectionAnchorId(null);
     setDraggedHeadingId(null);
     setDropPreview(null);
+    setPreviewAsset(null);
+    setPreviewDimensions(null);
   }, [activeDocId]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setPreviewAsset(null);
+      setPreviewDimensions(null);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    const el = previewDialogRef.current;
+    if (!el) return;
+    if (previewAsset && !el.open) {
+      if (typeof el.showModal === "function") el.showModal();
+      else el.setAttribute("open", "");
+    } else if (!previewAsset && el.open) {
+      if (typeof el.close === "function") el.close();
+      else el.removeAttribute("open");
+    }
+  }, [previewAsset]);
 
   if (!isOpen) return null;
 
@@ -155,6 +190,36 @@ export function DocumentSidebar({
 
   const totalDocsBytes = documents.reduce((sum, d) => sum + d.totalBytes, 0);
   const totalSharedBytes = sharedAssets.reduce((sum, a) => sum + a.bytes, 0);
+  const totalDocAssetsBytes = docAssets.reduce((sum, a) => sum + a.bytes, 0);
+  const openAssetPreview = (asset: DocumentAssetSummary) => {
+    setPreviewDimensions(null);
+    setPreviewAsset(asset);
+  };
+  const closeAssetPreview = () => {
+    setPreviewAsset(null);
+    setPreviewDimensions(null);
+  };
+  const renderAssetThumbnail = (asset: DocumentAssetSummary) => (
+    <button
+      type="button"
+      onClick={() => openAssetPreview(asset)}
+      title={sb.previewAssetTitle}
+      aria-label={format(sb.previewAssetAria, { label: asset.label })}
+      className={`group/thumb relative flex h-10 w-12 shrink-0 items-center justify-center overflow-hidden rounded border border-slate-800 bg-white p-0.5 transition hover:border-sky-500/80 ${FOCUS_RING}`}
+    >
+      {isSafeImageDataUrl(asset.dataUrl) ? (
+        <img src={asset.dataUrl} alt={asset.label} className="h-full w-full object-contain" />
+      ) : (
+        <ImageIcon className="h-4 w-4 text-slate-400" aria-hidden="true" />
+      )}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/55 text-white opacity-0 transition group-hover/thumb:opacity-100"
+      >
+        <Eye className="h-3.5 w-3.5" />
+      </span>
+    </button>
+  );
   const headingIdSet = new Set(headings.map((h) => h.id));
   const validSelectedHeadingIds = selectedHeadingIds.filter((id) => headingIdSet.has(id));
   const validSelectedIdSet = new Set(validSelectedHeadingIds);
@@ -470,11 +535,26 @@ export function DocumentSidebar({
                   </button>
 
                   <div className="mt-1.5 flex items-center justify-between border-t border-slate-800/80 pt-1.5 text-[10px] text-slate-400">
-                    <span>
-                      {doc.assetCount > 0
-                        ? format(sb.imageCount, { count: doc.assetCount })
-                        : sb.noImages}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isActive) onSelectDocument(doc.id);
+                        setAssetScope("doc");
+                        setActiveTab("assets");
+                      }}
+                      title={sb.openDocAssetsTitle}
+                      aria-label={format(sb.openDocAssetsAria, { title: doc.title })}
+                      className={`inline-flex items-center gap-1 rounded px-1 py-0.5 text-left transition hover:bg-slate-800 hover:text-sky-300 ${FOCUS_RING} ${
+                        doc.assetCount > 0 ? "text-sky-300/90" : "text-slate-400"
+                      }`}
+                    >
+                      <ImageIcon className="h-2.5 w-2.5 shrink-0" />
+                      <span>
+                        {doc.assetCount > 0
+                          ? format(sb.imageCount, { count: doc.assetCount })
+                          : sb.noImages}
+                      </span>
+                    </button>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
@@ -743,6 +823,59 @@ export function DocumentSidebar({
           aria-labelledby="sidebar-tab-assets"
           className="flex min-h-0 flex-1 flex-col"
         >
+          <div
+            role="group"
+            aria-label={sb.assetScopeGroupAria}
+            className="grid grid-cols-2 gap-1 border-b border-slate-800 bg-slate-950/40 p-1.5 text-[11px]"
+          >
+            {(["shared", "doc"] as const).map((scope) => (
+              <button
+                key={scope}
+                type="button"
+                aria-pressed={assetScope === scope}
+                onClick={() => setAssetScope(scope)}
+                className={`rounded px-2 py-1 font-medium transition ${FOCUS_RING} ${
+                  assetScope === scope
+                    ? "bg-slate-800 text-white"
+                    : "text-slate-400 hover:bg-slate-900 hover:text-slate-200"
+                }`}
+              >
+                {format(scope === "shared" ? sb.assetScopeShared : sb.assetScopeDoc, {
+                  count: scope === "shared" ? sharedAssets.length : docAssets.length,
+                })}
+              </button>
+            ))}
+          </div>
+
+          {assetScope === "doc" ? (
+            <>
+              <p className="border-b border-slate-800 px-2.5 py-2 text-[10px] leading-relaxed text-slate-400">
+                {sb.docAssetHint}
+              </p>
+              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto [scrollbar-gutter:stable] p-2">
+                {docAssets.length === 0 ? (
+                  <p className="px-2 py-6 text-center text-xs leading-relaxed text-slate-500">
+                    {sb.docAssetEmpty}
+                  </p>
+                ) : (
+                  docAssets.map((asset) => (
+                    <div key={asset.assetId} className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-950/60 p-2">
+                      {renderAssetThumbnail(asset)}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-white" title={asset.label}>{asset.label}</div>
+                        <div className="truncate font-mono text-[10px] text-slate-500" title={asset.assetId}>{asset.assetId}</div>
+                        <div className="font-mono text-[10px] text-slate-400">{formatBytes(asset.bytes)}</div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="flex items-center justify-between border-t border-slate-800 p-2.5 text-[11px] text-slate-400">
+                <span>{format(sb.docAssetsTotal, { count: docAssets.length })}</span>
+                <span className="font-mono text-slate-300">{formatBytes(totalDocAssetsBytes)}</span>
+              </div>
+            </>
+          ) : (<>
           <div className="space-y-2 border-b border-slate-800 p-2.5">
             <input
               ref={sharedInputRef}
@@ -787,11 +920,7 @@ export function DocumentSidebar({
                     className="rounded-md border border-slate-800 bg-slate-950/60 p-2"
                   >
                     <div className="flex items-center gap-2">
-                      <img
-                        src={asset.dataUrl}
-                        alt={asset.label}
-                        className="h-10 w-12 shrink-0 rounded border border-slate-800 bg-white object-contain p-0.5"
-                      />
+                      {renderAssetThumbnail(asset)}
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-medium text-white">
                           {asset.label}
@@ -880,8 +1009,75 @@ export function DocumentSidebar({
               <span>{sb.deleteAllSharedAssets}</span>
             </button>
           </div>
+          </>)}
         </div>
       )}
+
+      <dialog
+        ref={previewDialogRef}
+        {...({ closedby: "any" } as Record<string, string>)}
+        onClose={closeAssetPreview}
+        onClick={(e) => {
+          if (e.target === previewDialogRef.current) closeAssetPreview();
+        }}
+        className="mdpub-dialog no-print !max-w-[min(92vw,680px)]"
+        aria-labelledby={previewAsset ? "sidebar-asset-preview-title" : undefined}
+        aria-label={previewAsset ? undefined : sb.previewAssetDialogAria}
+      >
+        {previewAsset && (
+          <div className="p-4">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+              <h2 id="sidebar-asset-preview-title" title={previewAsset.label} className="min-w-0 truncate text-sm font-semibold text-white">
+                {previewAsset.label}
+              </h2>
+              <button
+                type="button"
+                onClick={closeAssetPreview}
+                aria-label={dict.common.close}
+                className={`shrink-0 rounded p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white ${FOCUS_RING}`}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 flex max-h-[65vh] min-h-[160px] items-center justify-center overflow-auto rounded-md border border-slate-800 bg-slate-950/90 p-3">
+              {isSafeImageDataUrl(previewAsset.dataUrl) ? (
+                <img
+                  src={previewAsset.dataUrl}
+                  alt={previewAsset.label}
+                  onLoad={(e) => {
+                    const { naturalWidth: width, naturalHeight: height } = e.currentTarget;
+                    if (width > 0 && height > 0) setPreviewDimensions({ width, height });
+                  }}
+                  className="max-h-[60vh] max-w-full rounded bg-white object-contain shadow"
+                />
+              ) : (
+                <p className="text-xs text-slate-400">{sb.previewAssetInvalid}</p>
+              )}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="text-slate-500">{sb.previewAssetKeyLabel}:</span>
+                <code title={previewAsset.assetId} className="max-w-[320px] truncate rounded border border-slate-800 bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] text-slate-200">
+                  {previewAsset.assetId}
+                </code>
+                {previewDimensions && (
+                  <span className="font-mono text-[10px] text-slate-300">
+                    {previewDimensions.width} × {previewDimensions.height} px
+                  </span>
+                )}
+                <span className="font-mono text-[10px] text-slate-300">{formatBytes(previewAsset.bytes)}</span>
+              </div>
+              <button
+                type="button"
+                onClick={closeAssetPreview}
+                className={`rounded-md bg-sky-600 px-3 py-1 text-xs font-medium text-white transition hover:bg-sky-500 ${FOCUS_RING}`}
+              >
+                {dict.common.close}
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
     </aside>
   );
 }
