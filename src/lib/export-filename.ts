@@ -53,6 +53,53 @@ const WINDOWS_RESERVED_NAME_REGEX = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 const SEPARATOR_ONLY_REGEX = /^[_\-\s.]+$/;
 const VARIABLE_TOKEN_REGEX = /\{(date|title|confidential|author|recipient)\}/gi;
 
+const ENGLISH_MONTH_MAP: ReadonlyMap<string, number> = new Map([
+  ["jan", 1],
+  ["january", 1],
+  ["feb", 2],
+  ["february", 2],
+  ["mar", 3],
+  ["march", 3],
+  ["apr", 4],
+  ["april", 4],
+  ["may", 5],
+  ["jun", 6],
+  ["june", 6],
+  ["jul", 7],
+  ["july", 7],
+  ["aug", 8],
+  ["august", 8],
+  ["sep", 9],
+  ["sept", 9],
+  ["september", 9],
+  ["oct", 10],
+  ["october", 10],
+  ["nov", 11],
+  ["november", 11],
+  ["dec", 12],
+  ["december", 12],
+]);
+
+const ENGLISH_WEEKDAY_PREFIX_REGEX =
+  /^(?:mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday|sun|sunday)\.?,?\s+/i;
+const ENGLISH_TIME_SUFFIX_REGEX =
+  /\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:AM|PM))?(?:\s*(?:Z|GMT|UTC|[+-]\d{2}:?\d{2}))?$/i;
+const ENGLISH_DMY_SPACE_REGEX =
+  /^(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+([a-z]{3,9})\.?(?:,\s*|\s+)(\d{4})$/i;
+const ENGLISH_MDY_SPACE_REGEX =
+  /^([a-z]{3,9})(?:\.\s*|\s+)(\d{1,2})(?:st|nd|rd|th)?(?:,\s*|\s+)(\d{4})$/i;
+const ENGLISH_YMD_SPACE_REGEX =
+  /^(\d{4})\s+([a-z]{3,9})(?:\.\s*|\s+)(\d{1,2})(?:st|nd|rd|th)?$/i;
+const ENGLISH_DMY_DELIMITED_REGEX = /^(\d{1,2})([-/])([a-z]{3,9})\2(\d{4})$/i;
+const ENGLISH_MDY_DELIMITED_REGEX = /^([a-z]{3,9})([-/])(\d{1,2})\2(\d{4})$/i;
+const ENGLISH_YMD_DELIMITED_REGEX = /^(\d{4})([-/])([a-z]{3,9})\2(\d{1,2})$/i;
+
+interface ParsedDateParts {
+  year: number;
+  month: number;
+  day: number;
+}
+
 type TemplateToken =
   | { type: "literal"; text: string }
   | { type: "value"; text: string }
@@ -72,6 +119,72 @@ function isValidCalendarDate(year: number, month: number, day: number): boolean 
     candidate.getUTCMonth() === month - 1 &&
     candidate.getUTCDate() === day
   );
+}
+
+function extractEnglishDateParts(
+  core: string
+): { rawYear: string; rawMonth: string; rawDay: string } | null {
+  const dmySpace = core.match(ENGLISH_DMY_SPACE_REGEX);
+  if (dmySpace) {
+    return { rawDay: dmySpace[1], rawMonth: dmySpace[2], rawYear: dmySpace[3] };
+  }
+
+  const mdySpace = core.match(ENGLISH_MDY_SPACE_REGEX);
+  if (mdySpace) {
+    return { rawMonth: mdySpace[1], rawDay: mdySpace[2], rawYear: mdySpace[3] };
+  }
+
+  const ymdSpace = core.match(ENGLISH_YMD_SPACE_REGEX);
+  if (ymdSpace) {
+    return { rawYear: ymdSpace[1], rawMonth: ymdSpace[2], rawDay: ymdSpace[3] };
+  }
+
+  const dmyDelimited = core.match(ENGLISH_DMY_DELIMITED_REGEX);
+  if (dmyDelimited) {
+    return {
+      rawDay: dmyDelimited[1],
+      rawMonth: dmyDelimited[3],
+      rawYear: dmyDelimited[4],
+    };
+  }
+
+  const mdyDelimited = core.match(ENGLISH_MDY_DELIMITED_REGEX);
+  if (mdyDelimited) {
+    return {
+      rawMonth: mdyDelimited[1],
+      rawDay: mdyDelimited[3],
+      rawYear: mdyDelimited[4],
+    };
+  }
+
+  const ymdDelimited = core.match(ENGLISH_YMD_DELIMITED_REGEX);
+  if (ymdDelimited) {
+    return {
+      rawYear: ymdDelimited[1],
+      rawMonth: ymdDelimited[3],
+      rawDay: ymdDelimited[4],
+    };
+  }
+
+  return null;
+}
+
+function parseEnglishMonthDate(trimmed: string): ParsedDateParts | null {
+  const core = trimmed
+    .replace(ENGLISH_WEEKDAY_PREFIX_REGEX, "")
+    .replace(ENGLISH_TIME_SUFFIX_REGEX, "");
+
+  const parts = extractEnglishDateParts(core);
+  if (!parts) return null;
+
+  const month = ENGLISH_MONTH_MAP.get(parts.rawMonth.toLowerCase());
+  if (month === undefined) return null;
+
+  const year = Number(parts.rawYear);
+  const day = Number(parts.rawDay);
+  if (!isValidCalendarDate(year, month, day)) return null;
+
+  return { year, month, day };
 }
 
 export function formatDateYYYYMMDD(date: Date): string {
@@ -123,6 +236,11 @@ export function normalizeDateForFilename(
         if (isValidCalendarDate(y, m, d)) {
           return `${y}${pad2(m)}${pad2(d)}`;
         }
+      }
+
+      const english = parseEnglishMonthDate(trimmed);
+      if (english) {
+        return `${english.year}${pad2(english.month)}${pad2(english.day)}`;
       }
     }
   }
