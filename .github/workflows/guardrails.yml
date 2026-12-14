@@ -51,7 +51,7 @@ jobs:
           fi
 
           # 4. プロダクションコードのみの変更行数制限（上限 300行）
-          PROD_CHANGES=$(git diff --numstat "$BASE_SHA" "$HEAD_SHA" -- ':!*.test.*' ':!*.spec.*' ':!__tests__/*' | awk '{add+=$1; del+=$2} END {print add+del+0}')
+          PROD_CHANGES=$(git diff --numstat "$BASE_SHA" "$HEAD_SHA" -- ':(exclude)*.test.*' ':(exclude)*.spec.*' ':(exclude)*__tests__/*' | awk '{add+=$1; del+=$2} END {print add+del+0}')
           echo "Production code changed lines: $PROD_CHANGES"
           if [ "$PROD_CHANGES" -gt 300 ]; then
             echo "::error::Guardrail Violation: プロダクションコードの変更行数 ($PROD_CHANGES) が上限300行を超えています。"
