@@ -2,6 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { DocumentSidebar } from "@/components/DocumentSidebar";
+import { I18nProvider } from "@/components/I18nProvider";
 import type {
   DocumentSummary,
   SharedAssetSummary,
@@ -137,7 +138,7 @@ describe("DocumentSidebar", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: /共通画像/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^画像/ }));
     expect(screen.getByText("company-logo.png")).toBeTruthy();
 
     fireEvent.click(screen.getByText("表紙"));
@@ -267,7 +268,7 @@ describe("DocumentSidebar", () => {
 
     const docsTab = screen.getByRole("tab", { name: /文書/ });
     const outlineTab = screen.getByRole("tab", { name: /見出し/ });
-    const assetsTab = screen.getByRole("tab", { name: /共通画像/ });
+    const assetsTab = screen.getByRole("tab", { name: /^画像/ });
 
     // Initial roving tabIndex: docs=0, others=-1
     expect(docsTab.getAttribute("tabindex")).toBe("0");
@@ -337,5 +338,68 @@ describe("DocumentSidebar", () => {
     expect(resetBtn.className).toContain("text-amber-300");
     fireEvent.click(resetBtn);
     expect(onRequestResetSample).toHaveBeenCalledTimes(1);
+  });
+
+  it("displays parent '画像' tab with child '共通画像' and '文書内画像' scopes in JA and consistent hierarchy in EN (#149)", () => {
+    const docAsset = {
+      assetId: "asset:doc_fig_1",
+      label: "diagram.png",
+      dataUrl: "data:image/png;base64,FIG",
+      bytes: 256,
+    };
+
+    const sidebarProps = {
+      isOpen: true,
+      activeDocId: "doc_1",
+      activeFrontmatterAssets: {
+        logo: "",
+        cover_image: "",
+        back_cover_image: "",
+      },
+      documents: [DOC_1],
+      sharedAssets: [SHARED_1],
+      docAssets: [docAsset],
+      onSelectDocument: vi.fn(),
+      onCreateDocument: vi.fn(),
+      onExportDocument: vi.fn(),
+      onRequestDeleteDocument: vi.fn(),
+      onRequestDeleteAllDocuments: vi.fn(),
+      onAddSharedAsset: vi.fn(),
+      onApplySharedAsset: vi.fn(),
+      onRequestDeleteSharedAsset: vi.fn(),
+      onRequestDeleteAllSharedAssets: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <I18nProvider locale="ja">
+        <DocumentSidebar {...sidebarProps} />
+      </I18nProvider>
+    );
+
+    const jaImagesTab = screen.getByRole("tab", { name: "画像 (1)" });
+    expect(screen.queryByRole("tab", { name: /共通画像/ })).toBeNull();
+    fireEvent.click(jaImagesTab);
+
+    const sharedScopeBtn = screen.getByRole("button", { name: "共通画像 (1)" });
+    const docScopeBtn = screen.getByRole("button", { name: "文書内画像 (1)" });
+    expect(sharedScopeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(docScopeBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "共通画像を全削除" })).toBeTruthy();
+
+    fireEvent.click(docScopeBtn);
+    expect(docScopeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("diagram.png")).toBeTruthy();
+
+    rerender(
+      <I18nProvider locale="en">
+        <DocumentSidebar {...sidebarProps} />
+      </I18nProvider>
+    );
+
+    expect(screen.getByRole("tab", { name: "Images (1)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Shared (1)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Document (1)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Shared (1)" }));
+    expect(screen.getByRole("button", { name: "Delete All Shared Images" })).toBeTruthy();
   });
 });

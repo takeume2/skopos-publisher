@@ -13,7 +13,7 @@ export const EN_DICTIONARY: LocaleDictionary = {
     saveMdFirst: "Save .md First",
   },
   toolbar: {
-    toggleSidebarAria: "Toggle sidebar (Documents, Outline, Shared Assets)",
+    toggleSidebarAria: "Toggle sidebar (Documents, Outline, Images)",
     editingStatus: "Saving...",
     savedStatus: "Saved",
     popoutActiveLabel: "Detached",
@@ -39,12 +39,12 @@ export const EN_DICTIONARY: LocaleDictionary = {
     languageEnTitle: "Switch to English",
   },
   sidebar: {
-    asideAria: "Documents, outline, and shared assets",
+    asideAria: "Documents, outline, and images",
     tabListAria: "Sidebar categories",
     tabDocs: "Docs ({count})",
     tabOutline: "Outline ({count})",
     tabOutlineTitle: "Document Outline",
-    tabAssets: "Assets ({count})",
+    tabAssets: "Images ({count})",
     createNewDoc: "New Document",
     imageCount: "{count} image(s)",
     noImages: "No images",
