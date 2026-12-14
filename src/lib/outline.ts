@@ -472,6 +472,17 @@ export interface OutlineSectionMoveResult {
   nextRange: OutlineSectionRange;
 }
 
+export interface OutlineMultipleSectionMoveResult {
+  /** Full Markdown document after moving all selected sections. */
+  nextMarkdown: string;
+  /** Single contiguous replacement compatible with CodeMirror ChangeSpec for 1-transaction undo. */
+  replacement: OutlineTextReplacement;
+  /** Original 1-based inclusive line ranges of the deduplicated moved sections in document order. */
+  previousRanges: OutlineSectionRange[];
+  /** New 1-based inclusive line ranges of the moved sections after the move, in document order. */
+  nextRanges: OutlineSectionRange[];
+}
+
 interface OutlineLogicalLine {
   text: string;
   from: number;
@@ -666,5 +677,155 @@ export function moveOutlineSection(
     replacement: { from, to, insert },
     previousRange: sourceRange,
     nextRange,
+  };
+}
+
+interface ResolvedMultipleOutlineSectionMove {
+  lines: OutlineLogicalLine[];
+  sourceRanges: OutlineSectionRange[];
+  newOrder: number[];
+  affectedStart: number;
+  affectedEnd: number;
+  nextRanges: OutlineSectionRange[];
+}
+
+function resolveMultipleOutlineSectionMove(
+  markdown: string,
+  sourceHeadings: readonly OutlineHeading[],
+  target: OutlineSectionMoveTarget
+): ResolvedMultipleOutlineSectionMove | null {
+  if (
+    typeof markdown !== "string" ||
+    !markdown ||
+    !Array.isArray(sourceHeadings) ||
+    sourceHeadings.length === 0 ||
+    !target ||
+    typeof target !== "object"
+  ) {
+    return null;
+  }
+
+  const lines = parseLogicalLines(markdown);
+  const lineCount = lines.length;
+  if (lineCount === 0) return null;
+
+  const resolvedByStartLine = new Map<number, OutlineSectionRange>();
+  for (const heading of sourceHeadings) {
+    const rawRange = findOutlineSectionRange(markdown, heading);
+    if (!rawRange) return null;
+    const range = clampSectionRange(rawRange, lineCount);
+    if (!resolvedByStartLine.has(range.startLine)) {
+      resolvedByStartLine.set(range.startLine, range);
+    }
+  }
+
+  // Sort in document order and deduplicate descendants covered by an earlier selected ancestor.
+  const sourceRanges: OutlineSectionRange[] = [];
+  let coveredUntilLine = -1;
+  for (const range of Array.from(resolvedByStartLine.values()).sort((a, b) => a.startLine - b.startLine)) {
+    if (range.startLine <= coveredUntilLine) continue;
+    coveredUntilLine = range.endLine;
+    sourceRanges.push(range);
+  }
+
+  let insertBeforeLine: number;
+  if (target.position === "end") {
+    insertBeforeLine = lineCount + 1;
+  } else if (target.position === "before" || target.position === "after") {
+    const rawTargetRange = findOutlineSectionRange(markdown, target.heading);
+    if (!rawTargetRange) return null;
+    const targetRange = clampSectionRange(rawTargetRange, lineCount);
+    // Reject dropping relative to any selected section or its descendants.
+    if (sourceRanges.some((r) => targetRange.startLine >= r.startLine && targetRange.startLine <= r.endLine)) {
+      return null;
+    }
+    insertBeforeLine = target.position === "before" ? targetRange.startLine : targetRange.endLine + 1;
+  } else {
+    return null;
+  }
+
+  if (sourceRanges.some((r) => insertBeforeLine > r.startLine && insertBeforeLine <= r.endLine)) {
+    return null;
+  }
+
+  const isMovedLine = new Uint8Array(lineCount + 1);
+  const movedLines: number[] = [];
+  for (const range of sourceRanges) {
+    for (let line = range.startLine; line <= range.endLine; line++) {
+      isMovedLine[line] = 1;
+      movedLines.push(line);
+    }
+  }
+
+  const keptBefore: number[] = [];
+  const keptAfter: number[] = [];
+  for (let line = 1; line <= lineCount; line++) {
+    if (isMovedLine[line]) continue;
+    (line < insertBeforeLine ? keptBefore : keptAfter).push(line);
+  }
+
+  const newOrder = [...keptBefore, ...movedLines, ...keptAfter];
+  let affectedStart = -1;
+  let affectedEnd = -1;
+  for (let i = 0; i < lineCount; i++) {
+    if (newOrder[i] !== i + 1) {
+      if (affectedStart === -1) affectedStart = i + 1;
+      affectedEnd = i + 1;
+    }
+  }
+  if (affectedStart === -1) return null;
+
+  const nextRanges: OutlineSectionRange[] = [];
+  let cursorLine = keptBefore.length + 1;
+  for (const range of sourceRanges) {
+    const len = range.endLine - range.startLine + 1;
+    nextRanges.push({ startLine: cursorLine, endLine: cursorLine + len - 1 });
+    cursorLine += len;
+  }
+
+  return { lines, sourceRanges, newOrder, affectedStart, affectedEnd, nextRanges };
+}
+
+/** Returns whether moving `sourceHeadings` to `target` is valid and changes document order. */
+export function canMoveMultipleOutlineSections(
+  markdown: string,
+  sourceHeadings: readonly OutlineHeading[],
+  target: OutlineSectionMoveTarget
+): boolean {
+  return resolveMultipleOutlineSectionMove(markdown, sourceHeadings, target) !== null;
+}
+
+/**
+ * Moves multiple selected sections (`sourceHeadings`) in document order to `target`,
+ * deduplicating descendants covered by another selected ancestor, as a single contiguous
+ * replacement (1 Undo unit). Returns `null` when invalid or unchanged.
+ */
+export function moveMultipleOutlineSections(
+  markdown: string,
+  sourceHeadings: readonly OutlineHeading[],
+  target: OutlineSectionMoveTarget
+): OutlineMultipleSectionMoveResult | null {
+  const resolved = resolveMultipleOutlineSectionMove(markdown, sourceHeadings, target);
+  if (!resolved) return null;
+
+  const { lines, sourceRanges, newOrder, affectedStart, affectedEnd, nextRanges } = resolved;
+  const defaultEol = lines.find((line) => line.eol !== "")?.eol ?? "\n";
+
+  let insert = "";
+  for (let line = affectedStart; line <= affectedEnd; line++) {
+    const logicalLine = lines[newOrder[line - 1] - 1];
+    insert += logicalLine.text;
+    if (line < affectedEnd) {
+      insert += logicalLine.eol || defaultEol;
+    }
+  }
+
+  const from = lines[affectedStart - 1].from;
+  const to = lines[affectedEnd - 1].to;
+  return {
+    nextMarkdown: markdown.slice(0, from) + insert + markdown.slice(to),
+    replacement: { from, to, insert },
+    previousRanges: sourceRanges,
+    nextRanges,
   };
 }
