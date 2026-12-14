@@ -790,7 +790,7 @@ function extractDroppedFiles(dataTransfer: DataTransfer | null): File[] {
   return [];
 }
 
-export function PagedPreviewPane({
+export const PagedPreviewPane = React.memo(function PagedPreviewPane({
   ref,
   documentId,
   markdown,
@@ -1842,4 +1842,4 @@ export function PagedPreviewPane({
       </div>
     </div>
   );
-}
+});
