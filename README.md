@@ -75,9 +75,11 @@ npm test
 
 ### Docker での起動（standalone）
 
+ローカルループバック（`127.0.0.1`）にのみバインドして起動する例です。VPS やクラウド上で外部公開する場合は、アプリ本体を直接インターネットに露出させず、必ず次節のアクセス制限を前段に配置してください。
+
 ```bash
 docker build -t skopos-publisher .
-docker run -d -p 3000:3000 --name skopos-publisher skopos-publisher
+docker run -d -p 127.0.0.1:3000:3000 --name skopos-publisher skopos-publisher
 ```
 
 ### VPS／クラウド公開時のアクセス制限とデータ保護設計
