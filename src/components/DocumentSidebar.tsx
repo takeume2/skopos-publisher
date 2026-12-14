@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Download,
   Eye,
@@ -36,6 +36,8 @@ const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
 
 const OUTLINE_DRAG_MIME = "application/x-skopos-outline-heading";
+const EMPTY_DOC_ASSETS: DocumentAssetSummary[] = [];
+const EMPTY_HEADINGS: OutlineHeading[] = [];
 
 type OutlineDropPreview =
   | { position: "before"; headingId: string }
@@ -94,70 +96,7 @@ function formatDateTime(ts: number): string {
   )}:${pad(d.getMinutes())}`;
 }
 
-export function DocumentSidebar({
-  isOpen,
-  activeDocId,
-  activeFrontmatterAssets,
-  documents,
-  sharedAssets,
-  docAssets = [],
-  headings = [],
-  activeHeadingId = null,
-  onSelectHeading,
-  onShiftHeadingLevel,
-  onShiftHeadingLevels,
-  canMoveSection,
-  canMoveSections,
-  onMoveSection,
-  onMoveSections,
-  onSelectDocument,
-  onCreateDocument,
-  onExportDocument,
-  onRequestResetSample,
-  onRequestDeleteDocument,
-  onRequestDeleteAllDocuments,
-  onAddSharedAsset,
-  onApplySharedAsset,
-  onRequestDeleteSharedAsset,
-  onRequestDeleteAllSharedAssets,
-}: DocumentSidebarProps) {
-  const { dict, format } = useI18n();
-  const sb = dict.sidebar;
-
-  const [activeTab, setActiveTab] = useState<SidebarTab>("docs");
-  const [assetScope, setAssetScope] = useState<AssetScope>("shared");
-  const [previewAsset, setPreviewAsset] = useState<DocumentAssetSummary | null>(null);
-  const [previewDimensions, setPreviewDimensions] = useState<{ width: number; height: number } | null>(null);
-  const [selectedHeadingIds, setSelectedHeadingIds] = useState<string[]>([]);
-  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
-  const [draggedHeadingId, setDraggedHeadingId] = useState<string | null>(null);
-  const [draggedHeadingIds, setDraggedHeadingIds] = useState<string[]>([]);
-  const [dropPreview, setDropPreview] = useState<OutlineDropPreview | null>(null);
-  const sharedInputRef = useRef<HTMLInputElement>(null);
-  const previewDialogRef = useRef<HTMLDialogElement>(null);
-  const tabRefs = useRef<Record<SidebarTab, HTMLButtonElement | null>>({
-    docs: null,
-    outline: null,
-    assets: null,
-  });
-
-  useEffect(() => {
-    setSelectedHeadingIds([]);
-    setSelectionAnchorId(null);
-    setDraggedHeadingId(null);
-    setDraggedHeadingIds([]);
-    setDropPreview(null);
-    setPreviewAsset(null);
-    setPreviewDimensions(null);
-  }, [activeDocId]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      setPreviewAsset(null);
-      setPreviewDimensions(null);
-    }
-  }, [isOpen]);
-
+function usePreviewDialog(previewDialogRef: React.RefObject<HTMLDialogElement | null>, previewAsset: DocumentAssetSummary | null) {
   useEffect(() => {
     const el = previewDialogRef.current;
     if (!el) return;
@@ -168,11 +107,9 @@ export function DocumentSidebar({
       if (typeof el.close === "function") el.close();
       else el.removeAttribute("open");
     }
-  }, [previewAsset]);
-
-  if (!isOpen) return null;
-
-  const handleTabKeyDown = (
+  }, [previewDialogRef, previewAsset]);
+}
+const createTabKeyDownHandler = (setActiveTab: (tab: SidebarTab) => void, tabRefs: React.RefObject<Record<SidebarTab, HTMLButtonElement | null>>) => (
     e: React.KeyboardEvent<HTMLButtonElement>,
     currentIndex: number
   ) => {
@@ -193,19 +130,10 @@ export function DocumentSidebar({
     setActiveTab(nextTab);
     tabRefs.current[nextTab]?.focus();
   };
-
-  const totalDocsBytes = documents.reduce((sum, d) => sum + d.totalBytes, 0);
-  const totalSharedBytes = sharedAssets.reduce((sum, a) => sum + a.bytes, 0);
-  const totalDocAssetsBytes = docAssets.reduce((sum, a) => sum + a.bytes, 0);
-  const openAssetPreview = (asset: DocumentAssetSummary) => {
-    setPreviewDimensions(null);
-    setPreviewAsset(asset);
-  };
-  const closeAssetPreview = () => {
-    setPreviewAsset(null);
-    setPreviewDimensions(null);
-  };
-  const renderAssetThumbnail = (asset: DocumentAssetSummary) => (
+function AssetThumbnailButton({ asset, openAssetPreview }: { asset: DocumentAssetSummary; openAssetPreview: (asset: DocumentAssetSummary) => void }) {
+  const { dict, format } = useI18n();
+  const sb = dict.sidebar;
+  return (
     <button
       type="button"
       onClick={() => openAssetPreview(asset)}
@@ -226,6 +154,16 @@ export function DocumentSidebar({
       </span>
     </button>
   );
+}
+function useSidebarOutline({ activeDocId, headings = EMPTY_HEADINGS, activeHeadingId = null, onSelectHeading, onShiftHeadingLevel, onShiftHeadingLevels, canMoveSection, canMoveSections, onMoveSection, onMoveSections }: DocumentSidebarProps) {
+  const { dict, format } = useI18n();
+  const sb = dict.sidebar;
+  const [selectedHeadingIds, setSelectedHeadingIds] = useState<string[]>([]);
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
+  const [draggedHeadingId, setDraggedHeadingId] = useState<string | null>(null);
+  const [draggedHeadingIds, setDraggedHeadingIds] = useState<string[]>([]);
+  const [dropPreview, setDropPreview] = useState<OutlineDropPreview | null>(null);
+  useEffect(() => { setSelectedHeadingIds([]); setSelectionAnchorId(null); setDraggedHeadingId(null); setDraggedHeadingIds([]); setDropPreview(null); }, [activeDocId]);
   const headingIdSet = new Set(headings.map((h) => h.id));
   const validSelectedHeadingIds = selectedHeadingIds.filter((id) => headingIdSet.has(id));
   const validSelectedIdSet = new Set(validSelectedHeadingIds);
@@ -432,7 +370,25 @@ export function DocumentSidebar({
       <span className="h-0.5 flex-1 rounded-full bg-sky-400" />
     </div>
   );
+  return { sb, format, hasMultiSelection, validSelectedIdSet, targetHeadings, canShiftHeadingLevel, canDragSections, draggedHeadingIdSet, resolvedDropPreview, setSelectedHeadingIds, setDropPreview, handleShiftLevel, getShiftButtonTitle, handleHeadingClick, handleHeadingDragStart, resetDragState, handleHeadingDragOver, handleHeadingDrop, applyDragOverTarget, applyDropTarget, renderDropIndicator };
+}
 
+export function DocumentSidebar(props: DocumentSidebarProps) {
+  const { isOpen, activeDocId, documents, sharedAssets, headings = EMPTY_HEADINGS, onSelectDocument } = props;
+  const { dict, format } = useI18n();
+  const sb = dict.sidebar;
+  const [activeTab, setActiveTab] = useState<SidebarTab>("docs");
+  const [assetScope, setAssetScope] = useState<AssetScope>("shared");
+  const tabRefs = useRef<Record<SidebarTab, HTMLButtonElement | null>>({ docs: null, outline: null, assets: null });
+  const openDocAssetsRef = useRef({ activeDocId, onSelectDocument });
+  openDocAssetsRef.current = { activeDocId, onSelectDocument };
+  const handleOpenDocAssets = useCallback((docId: string) => {
+    if (docId !== openDocAssetsRef.current.activeDocId) openDocAssetsRef.current.onSelectDocument(docId);
+    setAssetScope("doc");
+    setActiveTab("assets");
+  }, []);
+  if (!isOpen) return null;
+  const handleTabKeyDown = createTabKeyDownHandler(setActiveTab, tabRefs);
   return (
     <aside
       aria-label={sb.asideAria}
@@ -516,6 +472,22 @@ export function DocumentSidebar({
       </div>
 
       {activeTab === "docs" ? (
+        <SidebarDocumentsPanel activeDocId={activeDocId} documents={documents} onSelectDocument={onSelectDocument} onCreateDocument={props.onCreateDocument} onExportDocument={props.onExportDocument} onRequestResetSample={props.onRequestResetSample} onRequestDeleteDocument={props.onRequestDeleteDocument} onRequestDeleteAllDocuments={props.onRequestDeleteAllDocuments} onOpenDocAssets={handleOpenDocAssets} />
+      ) : activeTab === "outline" ? (
+        <SidebarOutlinePanel {...props} />
+      ) : (
+        <SidebarAssetsPanel activeDocId={activeDocId} assetScope={assetScope} onAssetScopeChange={setAssetScope} activeFrontmatterAssets={props.activeFrontmatterAssets} sharedAssets={sharedAssets} docAssets={props.docAssets ?? EMPTY_DOC_ASSETS} onAddSharedAsset={props.onAddSharedAsset} onApplySharedAsset={props.onApplySharedAsset} onRequestDeleteSharedAsset={props.onRequestDeleteSharedAsset} onRequestDeleteAllSharedAssets={props.onRequestDeleteAllSharedAssets} />
+      )}
+    </aside>
+  );
+}
+
+type SidebarDocumentsPanelProps = Pick<DocumentSidebarProps, "activeDocId" | "documents" | "onSelectDocument" | "onCreateDocument" | "onExportDocument" | "onRequestResetSample" | "onRequestDeleteDocument" | "onRequestDeleteAllDocuments"> & { onOpenDocAssets: (docId: string) => void };
+const SidebarDocumentsPanel = React.memo(function SidebarDocumentsPanel({ activeDocId, documents, onSelectDocument, onCreateDocument, onExportDocument, onRequestResetSample, onRequestDeleteDocument, onRequestDeleteAllDocuments, onOpenDocAssets }: SidebarDocumentsPanelProps) {
+  const { dict, format } = useI18n();
+  const sb = dict.sidebar;
+  const totalDocsBytes = documents.reduce((sum, d) => sum + d.totalBytes, 0);
+  return (
         <div
           id="sidebar-tabpanel-docs"
           role="tabpanel"
@@ -565,11 +537,7 @@ export function DocumentSidebar({
                   <div className="mt-1.5 flex items-center justify-between border-t border-slate-800/80 pt-1.5 text-[10px] text-slate-400">
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!isActive) onSelectDocument(doc.id);
-                        setAssetScope("doc");
-                        setActiveTab("assets");
-                      }}
+                      onClick={() => onOpenDocAssets(doc.id)}
                       title={sb.openDocAssetsTitle}
                       aria-label={format(sb.openDocAssetsAria, { title: doc.title })}
                       className={`inline-flex items-center gap-1 rounded px-1 py-0.5 text-left transition hover:bg-slate-800 hover:text-sky-300 ${FOCUS_RING} ${
@@ -650,7 +618,13 @@ export function DocumentSidebar({
             </div>
           </div>
         </div>
-      ) : activeTab === "outline" ? (
+  );
+});
+
+function SidebarOutlinePanel(props: DocumentSidebarProps) {
+  const { headings = EMPTY_HEADINGS, activeHeadingId = null } = props;
+  const { sb, format, hasMultiSelection, validSelectedIdSet, targetHeadings, canShiftHeadingLevel, canDragSections, draggedHeadingIdSet, resolvedDropPreview, setSelectedHeadingIds, setDropPreview, handleShiftLevel, getShiftButtonTitle, handleHeadingClick, handleHeadingDragStart, resetDragState, handleHeadingDragOver, handleHeadingDrop, applyDragOverTarget, applyDropTarget, renderDropIndicator } = useSidebarOutline(props);
+  return (
         <div
           id="sidebar-tabpanel-outline"
           role="tabpanel"
@@ -844,7 +818,25 @@ export function DocumentSidebar({
             )}
           </div>
         </div>
-      ) : (
+  );
+}
+
+type SidebarAssetsPanelProps = Pick<DocumentSidebarProps, "activeDocId" | "activeFrontmatterAssets" | "sharedAssets" | "docAssets" | "onAddSharedAsset" | "onApplySharedAsset" | "onRequestDeleteSharedAsset" | "onRequestDeleteAllSharedAssets"> & { assetScope: AssetScope; onAssetScopeChange: (scope: AssetScope) => void };
+const SidebarAssetsPanel = React.memo(function SidebarAssetsPanel({ activeDocId, assetScope, onAssetScopeChange, activeFrontmatterAssets, sharedAssets, docAssets = EMPTY_DOC_ASSETS, onAddSharedAsset, onApplySharedAsset, onRequestDeleteSharedAsset, onRequestDeleteAllSharedAssets }: SidebarAssetsPanelProps) {
+  const { dict, format } = useI18n();
+  const sb = dict.sidebar;
+  const [previewAsset, setPreviewAsset] = useState<DocumentAssetSummary | null>(null);
+  const [previewDimensions, setPreviewDimensions] = useState<{ width: number; height: number } | null>(null);
+  const sharedInputRef = useRef<HTMLInputElement>(null);
+  const previewDialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => { setPreviewAsset(null); setPreviewDimensions(null); }, [activeDocId]);
+  usePreviewDialog(previewDialogRef, previewAsset);
+  const totalSharedBytes = sharedAssets.reduce((sum, a) => sum + a.bytes, 0);
+  const totalDocAssetsBytes = docAssets.reduce((sum, a) => sum + a.bytes, 0);
+  const openAssetPreview = (asset: DocumentAssetSummary) => { setPreviewDimensions(null); setPreviewAsset(asset); };
+  const closeAssetPreview = () => { setPreviewAsset(null); setPreviewDimensions(null); };
+  return (
+    <>
         <div
           id="sidebar-tabpanel-assets"
           role="tabpanel"
@@ -861,7 +853,7 @@ export function DocumentSidebar({
                 key={scope}
                 type="button"
                 aria-pressed={assetScope === scope}
-                onClick={() => setAssetScope(scope)}
+                onClick={() => onAssetScopeChange(scope)}
                 className={`rounded px-2 py-1 font-medium transition ${FOCUS_RING} ${
                   assetScope === scope
                     ? "bg-slate-800 text-white"
@@ -888,7 +880,7 @@ export function DocumentSidebar({
                 ) : (
                   docAssets.map((asset) => (
                     <div key={asset.assetId} className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-950/60 p-2">
-                      {renderAssetThumbnail(asset)}
+                      <AssetThumbnailButton asset={asset} openAssetPreview={openAssetPreview} />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-medium text-white" title={asset.label}>{asset.label}</div>
                         <div className="truncate font-mono text-[10px] text-slate-500" title={asset.assetId}>{asset.assetId}</div>
@@ -948,7 +940,7 @@ export function DocumentSidebar({
                     className="rounded-md border border-slate-800 bg-slate-950/60 p-2"
                   >
                     <div className="flex items-center gap-2">
-                      {renderAssetThumbnail(asset)}
+                      <AssetThumbnailButton asset={asset} openAssetPreview={openAssetPreview} />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-medium text-white">
                           {asset.label}
@@ -1039,7 +1031,6 @@ export function DocumentSidebar({
           </div>
           </>)}
         </div>
-      )}
 
       <dialog
         ref={previewDialogRef}
@@ -1106,6 +1097,6 @@ export function DocumentSidebar({
           </div>
         )}
       </dialog>
-    </aside>
+    </>
   );
-}
+});

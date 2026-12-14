@@ -123,6 +123,21 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function isDocumentListDisplayEqual(a: DocumentSummary[], b: DocumentSummary[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  let totalA = 0;
+  let totalB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const da = a[i];
+    const db = b[i];
+    if (da.id !== db.id || da.title !== db.title || da.assetCount !== db.assetCount || da.assetsBytes !== db.assetsBytes || Math.floor(da.updatedAt / 60000) !== Math.floor(db.updatedAt / 60000) || formatBytes(da.totalBytes) !== formatBytes(db.totalBytes)) return false;
+    totalA += da.totalBytes;
+    totalB += db.totalBytes;
+  }
+  return formatBytes(totalA) === formatBytes(totalB);
+}
+
 function downloadMarkdownFile(filename: string, content: string) {
   const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -259,6 +274,13 @@ export function Workspace() {
     stableFrontmatterRef.current = parsed.frontmatter;
   }
   const stableFrontmatter = stableFrontmatterRef.current;
+  const activeFrontmatterAssets = useMemo(
+    () => ({ logo: stableFrontmatter.logo, cover_image: stableFrontmatter.cover_image, back_cover_image: stableFrontmatter.back_cover_image }),
+    [stableFrontmatter.logo, stableFrontmatter.cover_image, stableFrontmatter.back_cover_image]
+  );
+  const stableDocumentListRef = useRef<DocumentSummary[]>(documentList);
+  if (!isDocumentListDisplayEqual(stableDocumentListRef.current, documentList)) stableDocumentListRef.current = documentList;
+  const stableDocumentList = stableDocumentListRef.current;
   const markdownRef = useRef<string>(markdown);
   markdownRef.current = markdown;
   const outlineHeadings = useMemo(
@@ -1080,7 +1102,7 @@ export function Workspace() {
   const handleApplySharedAsset = useCallback(
     (role: SharedAssetRole, assetId: string) => {
       const nextFm: DocumentFrontmatter = {
-        ...parsed.frontmatter,
+        ...stableFrontmatterRef.current,
         [role]: assetId,
       };
       if (role === "cover_image") {
@@ -1090,7 +1112,7 @@ export function Workspace() {
       }
       handleFrontmatterChange(nextFm);
     },
-    [handleFrontmatterChange, parsed.frontmatter]
+    [handleFrontmatterChange]
   );
 
   const setPreviewWrapperPrintAccessibility = useCallback(
@@ -1277,6 +1299,26 @@ export function Workspace() {
     setModalState({ kind: "notice", title, message });
   }, []);
 
+  const sidebarAction = {
+    activeDocId,
+    docTitle: stableFrontmatter.title.trim() || dict.common.untitledDocument,
+    docCount: documentList.length,
+    totalDocsBytes: documentList.reduce((sum, d) => sum + d.totalBytes, 0),
+    sharedAssetCount: sharedAssetList.length,
+    switchDocument, createDocument, handleExportDocumentById, handleAddSharedAsset,
+  };
+  const sidebarActionRef = useRef(sidebarAction);
+  sidebarActionRef.current = sidebarAction;
+  const handleSelectDocument = useCallback((docId: string) => { void sidebarActionRef.current.switchDocument(docId); }, []);
+  const handleCreateDocument = useCallback(() => { void sidebarActionRef.current.createDocument(); }, []);
+  const handleExportDocument = useCallback((docId: string) => { void sidebarActionRef.current.handleExportDocumentById(docId); }, []);
+  const handleRequestResetSample = useCallback(() => { setModalState({ kind: "reset-sample", docId: sidebarActionRef.current.activeDocId, title: sidebarActionRef.current.docTitle }); }, []);
+  const handleRequestDeleteDocument = useCallback((doc: DocumentSummary) => { setModalState({ kind: "delete-doc", doc }); }, []);
+  const handleRequestDeleteAllDocuments = useCallback(() => { setModalState({ kind: "delete-all-docs", count: sidebarActionRef.current.docCount, totalBytes: sidebarActionRef.current.totalDocsBytes }); }, []);
+  const handleSidebarAddSharedAsset = useCallback((file: File) => { void sidebarActionRef.current.handleAddSharedAsset(file); }, []);
+  const handleRequestDeleteSharedAsset = useCallback((asset: SharedAssetSummary) => { setModalState({ kind: "delete-shared-asset", asset }); }, []);
+  const handleRequestDeleteAllSharedAssets = useCallback(() => { setModalState({ kind: "delete-all-shared-assets", count: sidebarActionRef.current.sharedAssetCount }); }, []);
+
   const handleJumpToPreflightLine = useCallback(
     (line: number) => {
       closeModal();
@@ -1342,8 +1384,6 @@ export function Workspace() {
     );
   }
 
-  const totalDocsBytes = documentList.reduce((sum, d) => sum + d.totalBytes, 0);
-
   return (
     <I18nProvider locale={activeLocale}>
       <div className="print-workspace-shell flex h-dvh flex-col overflow-hidden bg-slate-950">
@@ -1373,12 +1413,8 @@ export function Workspace() {
         <DocumentSidebar
           isOpen={prefs.isSidebarOpen}
           activeDocId={activeDocId}
-          activeFrontmatterAssets={{
-            logo: parsed.frontmatter.logo,
-            cover_image: parsed.frontmatter.cover_image,
-            back_cover_image: parsed.frontmatter.back_cover_image,
-          }}
-          documents={documentList}
+          activeFrontmatterAssets={activeFrontmatterAssets}
+          documents={stableDocumentList}
           sharedAssets={sharedAssetList}
           docAssets={resolvedDocAssets}
           headings={outlineHeadings}
@@ -1387,38 +1423,16 @@ export function Workspace() {
           onShiftHeadingLevels={handleShiftOutlineHeadingLevels}
           canMoveSections={handleCanMoveOutlineSections}
           onMoveSections={handleMoveOutlineSections}
-          onSelectDocument={(docId) => void switchDocument(docId)}
-          onCreateDocument={() => void createDocument()}
-          onExportDocument={(docId) => void handleExportDocumentById(docId)}
-          onRequestResetSample={() =>
-            setModalState({
-              kind: "reset-sample",
-              docId: activeDocId,
-              title:
-                parsed.frontmatter.title.trim() || dict.common.untitledDocument,
-            })
-          }
-          onRequestDeleteDocument={(doc) =>
-            setModalState({ kind: "delete-doc", doc })
-          }
-          onRequestDeleteAllDocuments={() =>
-            setModalState({
-              kind: "delete-all-docs",
-              count: documentList.length,
-              totalBytes: totalDocsBytes,
-            })
-          }
-          onAddSharedAsset={(file) => void handleAddSharedAsset(file)}
+          onSelectDocument={handleSelectDocument}
+          onCreateDocument={handleCreateDocument}
+          onExportDocument={handleExportDocument}
+          onRequestResetSample={handleRequestResetSample}
+          onRequestDeleteDocument={handleRequestDeleteDocument}
+          onRequestDeleteAllDocuments={handleRequestDeleteAllDocuments}
+          onAddSharedAsset={handleSidebarAddSharedAsset}
           onApplySharedAsset={handleApplySharedAsset}
-          onRequestDeleteSharedAsset={(asset) =>
-            setModalState({ kind: "delete-shared-asset", asset })
-          }
-          onRequestDeleteAllSharedAssets={() =>
-            setModalState({
-              kind: "delete-all-shared-assets",
-              count: sharedAssetList.length,
-            })
-          }
+          onRequestDeleteSharedAsset={handleRequestDeleteSharedAsset}
+          onRequestDeleteAllSharedAssets={handleRequestDeleteAllSharedAssets}
         />
 
         <div
