@@ -718,4 +718,60 @@ back_cover: false
     expect(compiled.html).toContain('<td align="left" style="width: 30%;">監査</td>');
     expect(compiled.html).toContain('<td align="right" style="width: 55%;">3行目の説明</td>');
   });
+
+  it("keeps HTML unchanged without .doc-zone wrappers when no zone directives are present (#160)", async () => {
+    const md = `---
+title: "通常文書"
+cover: false
+toc: false
+back_cover: false
+---
+
+# 第1章
+
+本文です。
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    expect(compiled.html).not.toContain("doc-zone");
+    expect(compiled.zones).toHaveLength(1);
+    expect(compiled.zones?.[0].zone).toBe("main");
+    expect(compiled.zones?.[0].directiveLine).toBeNull();
+  });
+
+  it("wraps front/main/back zones in named section containers, deduplicates heading IDs, and collects TOC in order (#160)", async () => {
+    const md = `---
+title: "ゾーン文書"
+cover: false
+toc: true
+back_cover: false
+---
+
+<!-- frontmatter -->
+# 概要
+
+<!-- frontmatter -->
+序文テキスト。
+
+<!-- mainmatter -->
+# 概要
+
+本文テキスト。
+
+<!-- backmatter -->
+# 付録A
+
+付録テキスト。
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    expect(compiled.zones?.map((z) => z.zone)).toEqual(["front", "main", "back"]);
+    expect(compiled.html).toContain('<section class="doc-zone doc-zone-front" data-doc-zone="front">');
+    expect(compiled.html).toContain('<section class="doc-zone doc-zone-main" data-doc-zone="main">');
+    expect(compiled.html).toContain('<section class="doc-zone doc-zone-back" data-doc-zone="back">');
+    expect(compiled.html).not.toContain("doc-frontmatter");
+    expect(compiled.html).not.toContain("<!-- mainmatter -->");
+    expect(compiled.tocEntries.map((e) => e.text)).toEqual(["概要", "概要", "付録A"]);
+    expect(compiled.tocEntries[0].id).not.toBe(compiled.tocEntries[1].id);
+  });
 });

@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { buildPagedMediaCss } from "@/lib/paged-css";
+import {
+  buildPagedMediaCss,
+  buildZonePageCounterContent,
+  buildZonePagedCss,
+} from "@/lib/paged-css";
+import { parseDocumentZones } from "@/lib/document-zones";
 import { DEFAULT_FRONTMATTER } from "@/types/document";
 
 describe("buildPagedMediaCss", () => {
@@ -218,5 +223,155 @@ describe("buildPagedMediaCss", () => {
     expect(preRule).toContain("page-break-inside: auto;");
     expect(preRule).not.toContain("break-inside: avoid;");
     expect(preRule).not.toContain("page-break-inside: avoid;");
+  });
+
+  it("produces byte-for-byte identical CSS for documents without zone directives (#160)", () => {
+    const baselineCss = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+    const implicitZones = parseDocumentZones("# Title\n\nPlain body text.");
+    const cssWithImplicitZones = buildPagedMediaCss(
+      DEFAULT_FRONTMATTER,
+      {},
+      { zones: implicitZones }
+    );
+
+    expect(cssWithImplicitZones).toBe(baselineCss);
+    expect(cssWithImplicitZones).not.toContain("@page zone-");
+    expect(cssWithImplicitZones).not.toContain(".doc-zone-");
+  });
+
+  it("generates named @page rules and counter resets for front/main/back zones with default numbering (#160)", () => {
+    const zones = parseDocumentZones(
+      [
+        "<!-- frontmatter -->",
+        "# 序文",
+        "<!-- mainmatter -->",
+        "# 第1章",
+        "<!-- backmatter -->",
+        "# 付録A",
+      ].join("\n")
+    );
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER, {}, { zones });
+
+    const frontPageMatch = css.match(/@page zone-front \{[\s\S]*?\n    \}/);
+    const mainPageMatch = css.match(/@page zone-main \{[\s\S]*?\n    \}/);
+    const backPageMatch = css.match(/@page zone-back \{[\s\S]*?\n    \}/);
+    expect(frontPageMatch).not.toBeNull();
+    expect(mainPageMatch).not.toBeNull();
+    expect(backPageMatch).not.toBeNull();
+
+    expect(frontPageMatch![0]).toContain("content: counter(page, lower-roman);");
+    expect(mainPageMatch![0]).toContain("content: counter(page, decimal);");
+    expect(backPageMatch![0]).toContain("content: counter(page, decimal);");
+
+    const frontRuleMatch = css.match(/\.doc-zone-front \{[\s\S]*?\n    \}/);
+    const mainRuleMatch = css.match(/\.doc-zone-main \{[\s\S]*?\n    \}/);
+    const backRuleMatch = css.match(/\.doc-zone-back \{[\s\S]*?\n    \}/);
+    expect(frontRuleMatch).not.toBeNull();
+    expect(mainRuleMatch).not.toBeNull();
+    expect(backRuleMatch).not.toBeNull();
+
+    expect(frontRuleMatch![0]).toContain("page: zone-front;");
+    expect(frontRuleMatch![0]).toContain("counter-reset: page 1;");
+    expect(mainRuleMatch![0]).toContain("page: zone-main;");
+    expect(mainRuleMatch![0]).toContain("counter-reset: page 1;");
+    expect(backRuleMatch![0]).toContain("page: zone-back;");
+    expect(backRuleMatch![0]).not.toContain("counter-reset:");
+  });
+});
+
+describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
+  it("formats counter expressions for decimal, lower-roman, upper-roman, none, and escaped prefixes", () => {
+    expect(
+      buildZonePageCounterContent({
+        style: "decimal",
+        startMode: "restart",
+        start: 1,
+        prefix: "",
+      })
+    ).toBe("counter(page, decimal)");
+    expect(
+      buildZonePageCounterContent({
+        style: "lower-roman",
+        startMode: "restart",
+        start: 1,
+        prefix: "",
+      })
+    ).toBe("counter(page, lower-roman)");
+    expect(
+      buildZonePageCounterContent({
+        style: "decimal",
+        startMode: "restart",
+        start: 1,
+        prefix: "A-",
+      })
+    ).toBe('"A-" counter(page, decimal)');
+    expect(
+      buildZonePageCounterContent({
+        style: "lower-roman",
+        startMode: "restart",
+        start: 1,
+        prefix: "p.",
+      })
+    ).toBe('"p." counter(page, lower-roman)');
+    expect(
+      buildZonePageCounterContent({
+        style: "none",
+        startMode: "restart",
+        start: 1,
+        prefix: "A-",
+      })
+    ).toBe("none");
+
+    const escaped = buildZonePageCounterContent({
+      style: "decimal",
+      startMode: "restart",
+      start: 1,
+      prefix: 'A-"</style>\n',
+    });
+    expect(escaped).not.toContain("</style>");
+    expect(escaped).toBe('"A-\\"<\\/style> " counter(page, decimal)');
+  });
+
+  it("returns empty string for missing, empty, implicit-only, or bodyless zones", () => {
+    expect(buildZonePagedCss(undefined)).toBe("");
+    expect(buildZonePagedCss([])).toBe("");
+    expect(buildZonePagedCss(parseDocumentZones("通常の本文のみ"))).toBe("");
+    expect(
+      buildZonePagedCss(
+        parseDocumentZones("<!-- frontmatter -->\n<!-- mainmatter -->\n")
+      )
+    ).toBe("");
+  });
+
+  it("supports custom zone numbering overrides including prefix, restart, start value, and none style", () => {
+    const zones = parseDocumentZones(
+      [
+        "<!-- frontmatter -->",
+        "序文",
+        "<!-- mainmatter -->",
+        "本文",
+        "<!-- backmatter -->",
+        "付録",
+      ].join("\n")
+    );
+    const css = buildZonePagedCss(zones, {
+      front: { style: "none" },
+      main: { style: "decimal", startMode: "restart", start: 5 },
+      back: { style: "decimal", startMode: "restart", start: 1, prefix: "A-" },
+    });
+
+    expect(css).toContain("@page zone-front {\n      @bottom-right {\n        content: none;\n      }\n    }");
+    expect(css).toContain(".doc-zone-main {\n      page: zone-main;\n      counter-reset: page 5;\n    }");
+    expect(css).toContain('content: "A-" counter(page, decimal);');
+    expect(css).toContain(".doc-zone-back {\n      page: zone-back;\n      counter-reset: page 1;\n    }");
+  });
+
+  it("resets page counter on the first active zone even if configured as continue, and skips empty zones", () => {
+    const backOnly = parseDocumentZones("<!-- frontmatter -->\n<!-- backmatter -->\n# 付録");
+    const css = buildZonePagedCss(backOnly);
+
+    expect(css).not.toContain("@page zone-front");
+    expect(css).toContain("@page zone-back");
+    expect(css).toContain(".doc-zone-back {\n      page: zone-back;\n      counter-reset: page 1;\n    }");
   });
 });

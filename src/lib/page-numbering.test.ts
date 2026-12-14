@@ -1,12 +1,20 @@
 import { describe, it, expect } from "vitest";
 import {
   computePageNumbers,
+  computeZonePageNumbers,
+  DEFAULT_ZONE_PAGE_NUMBERING,
   formatPageNumber,
+  hasExplicitDocumentZones,
+  normalizeZonePageNumberingRule,
+  resolveZonePageNumberingConfig,
   toRomanNumeral,
   type ComputedPageNumber,
   type PageKind,
   type PageNumberingConfig,
+  type ZonePageKind,
+  type ZonePageNumberingRule,
 } from "@/lib/page-numbering";
+import type { DocumentZone } from "@/lib/document-zones";
 import type { PageNumberStyle } from "@/types/document";
 
 describe("toRomanNumeral", () => {
@@ -497,5 +505,189 @@ describe("computePageNumbers", () => {
         { kind: "backcover", label: null, totalLabel: null },
       ]);
     });
+  });
+});
+
+describe("formatPageNumber with prefix (#160)", () => {
+  it("prepends prefix for decimal, lower-roman, and upper-roman styles", () => {
+    expect(formatPageNumber(1, "decimal", "A-")).toBe("A-1");
+    expect(formatPageNumber(12, "decimal", "付録-")).toBe("付録-12");
+    expect(formatPageNumber(1, "lower-roman", "p.")).toBe("p.i");
+    expect(formatPageNumber(4, "lower-roman", "f-")).toBe("f-iv");
+    expect(formatPageNumber(9, "upper-roman", "P-")).toBe("P-IX");
+  });
+
+  it("handles empty, undefined, and non-string prefixes safely", () => {
+    expect(formatPageNumber(1, "decimal", "")).toBe("1");
+    expect(formatPageNumber(3, "lower-roman", "")).toBe("iii");
+    expect(formatPageNumber(2, "decimal", undefined)).toBe("2");
+    expect(formatPageNumber(2, "decimal", null as unknown as string)).toBe("2");
+    expect(formatPageNumber(2, "decimal", 123 as unknown as string)).toBe("2");
+  });
+
+  it("returns null for none style and invalid boundary numbers even when prefix is specified", () => {
+    expect(formatPageNumber(1, "none", "A-")).toBeNull();
+    expect(formatPageNumber(0, "decimal", "A-")).toBeNull();
+    expect(formatPageNumber(0, "lower-roman", "f-")).toBeNull();
+    expect(formatPageNumber(-5, "decimal", "A-")).toBeNull();
+    expect(formatPageNumber(1.5, "decimal", "A-")).toBeNull();
+    expect(formatPageNumber(Number.NaN, "decimal", "A-")).toBeNull();
+    expect(formatPageNumber(Number.POSITIVE_INFINITY, "decimal", "A-")).toBeNull();
+  });
+
+  it("handles large numbers including Roman numeral boundary 3999 and fallback 4000+", () => {
+    expect(formatPageNumber(3999, "lower-roman", "f-")).toBe("f-mmmcmxcix");
+    expect(formatPageNumber(4000, "lower-roman", "f-")).toBe("f-4000");
+    expect(formatPageNumber(99999, "decimal", "A-")).toBe("A-99999");
+    expect(formatPageNumber(Number.MAX_SAFE_INTEGER, "decimal", "P-")).toBe(
+      `P-${Number.MAX_SAFE_INTEGER}`
+    );
+  });
+});
+
+describe("hasExplicitDocumentZones (#160)", () => {
+  it("returns false for undefined, empty array, or single implicit main zone", () => {
+    expect(hasExplicitDocumentZones(undefined)).toBe(false);
+    expect(hasExplicitDocumentZones([])).toBe(false);
+    const implicitMain: DocumentZone[] = [
+      { zone: "main", startLine: 1, endLine: 3, directiveLine: null, content: "# Hello" },
+    ];
+    expect(hasExplicitDocumentZones(implicitMain)).toBe(false);
+  });
+
+  it("returns true when directives or non-main/multiple zones are present", () => {
+    expect(
+      hasExplicitDocumentZones([
+        { zone: "main", startLine: 2, endLine: 3, directiveLine: 1, content: "# Body" },
+      ])
+    ).toBe(true);
+    expect(
+      hasExplicitDocumentZones([
+        { zone: "front", startLine: 2, endLine: 2, directiveLine: 1, content: "Preface" },
+      ])
+    ).toBe(true);
+    expect(
+      hasExplicitDocumentZones([
+        { zone: "main", startLine: 1, endLine: 1, directiveLine: null, content: "Body" },
+        { zone: "back", startLine: 3, endLine: 3, directiveLine: 2, content: "Appendix" },
+      ])
+    ).toBe(true);
+  });
+});
+
+describe("zone page numbering config and computation (#160)", () => {
+  it("normalizes invalid styles, startModes, out-of-range starts, and non-string prefixes", () => {
+    const fallback: ZonePageNumberingRule = {
+      style: "lower-roman",
+      startMode: "restart",
+      start: 1,
+      prefix: "",
+    };
+
+    expect(
+      normalizeZonePageNumberingRule(
+        {
+          style: "invalid" as PageNumberStyle,
+          startMode: "bad" as "restart",
+          start: 0,
+          prefix: null as unknown as string,
+        },
+        fallback
+      )
+    ).toEqual({
+      style: "lower-roman",
+      startMode: "restart",
+      start: 1,
+      prefix: "",
+    });
+
+    expect(
+      normalizeZonePageNumberingRule({ start: -10 }, fallback).start
+    ).toBe(1);
+    expect(
+      normalizeZonePageNumberingRule({ start: 4.9 }, fallback).start
+    ).toBe(4);
+    expect(
+      normalizeZonePageNumberingRule({ start: 50000 }, fallback).start
+    ).toBe(9999);
+    expect(
+      normalizeZonePageNumberingRule({ start: Number.NaN }, fallback).start
+    ).toBe(1);
+
+    expect(resolveZonePageNumberingConfig()).toEqual(DEFAULT_ZONE_PAGE_NUMBERING);
+  });
+
+  it("numbers front as lower-roman from i, main as decimal from 1, and back continuing from main by default", () => {
+    const pages: readonly ZonePageKind[] = [
+      "cover",
+      "front",
+      "front",
+      "front",
+      "main",
+      "main",
+      "back",
+      "back",
+      "backcover",
+    ];
+
+    expect(computeZonePageNumbers(pages)).toEqual([
+      { kind: "cover", pageNumber: null, label: null },
+      { kind: "front", pageNumber: 1, label: "i" },
+      { kind: "front", pageNumber: 2, label: "ii" },
+      { kind: "front", pageNumber: 3, label: "iii" },
+      { kind: "main", pageNumber: 1, label: "1" },
+      { kind: "main", pageNumber: 2, label: "2" },
+      { kind: "back", pageNumber: 3, label: "3" },
+      { kind: "back", pageNumber: 4, label: "4" },
+      { kind: "backcover", pageNumber: null, label: null },
+    ]);
+  });
+
+  it("supports custom restart, start offset, none style, and prefix per zone", () => {
+    const pages: readonly ZonePageKind[] = [
+      "front",
+      "front",
+      "main",
+      "main",
+      "back",
+      "back",
+    ];
+
+    expect(
+      computeZonePageNumbers(pages, {
+        front: { style: "none" },
+        main: { start: 5 },
+        back: { startMode: "restart", start: 1, prefix: "A-" },
+      })
+    ).toEqual([
+      { kind: "front", pageNumber: null, label: null },
+      { kind: "front", pageNumber: null, label: null },
+      { kind: "main", pageNumber: 5, label: "5" },
+      { kind: "main", pageNumber: 6, label: "6" },
+      { kind: "back", pageNumber: 1, label: "A-1" },
+      { kind: "back", pageNumber: 2, label: "A-2" },
+    ]);
+  });
+
+  it("handles empty pages, back-only continue mode, and large page numbers without mutating input", () => {
+    expect(computeZonePageNumbers([])).toEqual([]);
+
+    const backOnly: ZonePageKind[] = ["cover", "back", "back"];
+    const snapshot = [...backOnly];
+    expect(computeZonePageNumbers(backOnly)).toEqual([
+      { kind: "cover", pageNumber: null, label: null },
+      { kind: "back", pageNumber: 1, label: "1" },
+      { kind: "back", pageNumber: 2, label: "2" },
+    ]);
+    expect(backOnly).toEqual(snapshot);
+
+    expect(
+      computeZonePageNumbers(["front", "front"], {
+        front: { style: "lower-roman", start: 3999, prefix: "F-" },
+      })
+    ).toEqual([
+      { kind: "front", pageNumber: 3999, label: "F-mmmcmxcix" },
+      { kind: "front", pageNumber: 4000, label: "F-4000" },
+    ]);
   });
 });

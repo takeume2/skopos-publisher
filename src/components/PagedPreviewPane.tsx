@@ -27,7 +27,13 @@ import {
 import { isFileDragEvent } from "@/lib/editor-drop";
 import { compileMarkdownToHtml, resolveAssetSrc } from "@/lib/markdown";
 import { buildPagedMediaCss } from "@/lib/paged-css";
-import { computePageNumbers, type PageKind, type PageNumberingConfig } from "@/lib/page-numbering";
+import {
+  computePageNumbers,
+  computeZonePageNumbers,
+  type PageKind,
+  type PageNumberingConfig,
+  type ZonePageKind,
+} from "@/lib/page-numbering";
 import {
   capturePreviewScrollSnapshot,
   detectCurrentPage,
@@ -196,11 +202,15 @@ function applyInitialNamedPageClass(
   // ルート要素直下に名前付きページ要素がある場合、Paged.js の beforePageLayout は
   // 1 ページ目で data-page を見落とすため事前にクラスを付与する
   const rootEl = "firstElementChild" in content ? content.firstElementChild : null;
-  const firstNamedEl = rootEl?.hasAttribute("data-page")
-    ? rootEl
-    : rootEl?.firstElementChild?.hasAttribute("data-page")
-      ? rootEl.firstElementChild
-      : null;
+  let candidate: Element | null = rootEl;
+  let firstNamedEl: Element | null = null;
+  for (let depth = 0; depth < 3 && candidate; depth++) {
+    if (candidate.hasAttribute("data-page")) {
+      firstNamedEl = candidate;
+      break;
+    }
+    candidate = candidate.firstElementChild;
+  }
   const named = firstNamedEl?.getAttribute("data-page")?.trim();
   if (!named) return;
 
@@ -657,6 +667,14 @@ function classifyPageKind(pageEl: HTMLElement): PageKind {
   return "body";
 }
 
+function classifyZonePageKind(pageEl: HTMLElement): ZonePageKind {
+  if (pageEl.classList.contains("pagedjs_cover_page") || pageEl.classList.contains("pagedjs_toc_page") || pageEl.querySelector(".doc-cover, .doc-toc")) return "cover";
+  if (pageEl.classList.contains("pagedjs_backcover_page") || pageEl.querySelector(".doc-backcover")) return "backcover";
+  if (pageEl.classList.contains("pagedjs_zone-front_page") || pageEl.querySelector(".doc-zone-front")) return "front";
+  if (pageEl.classList.contains("pagedjs_zone-back_page") || pageEl.querySelector(".doc-zone-back")) return "back";
+  return "main";
+}
+
 function applyBodyPageNumbers(
   rootContainer: HTMLElement,
   renderId: number,
@@ -674,8 +692,26 @@ function applyBodyPageNumbers(
     renderScopeEl.setAttribute("data-paged-render", String(renderId));
   }
 
-  const computed = computePageNumbers(pages.map(classifyPageKind), config);
-  const pageInfoMap = new Map(pages.map((el, i) => [el, computed[i]]));
+  const hasZonePages = pages.some(
+    (p) =>
+      p.classList.contains("pagedjs_zone-front_page") ||
+      p.classList.contains("pagedjs_zone-main_page") ||
+      p.classList.contains("pagedjs_zone-back_page") ||
+      Boolean(p.querySelector(".doc-zone"))
+  );
+  const pageInfoMap = hasZonePages
+    ? new Map(
+        computeZonePageNumbers(pages.map(classifyZonePageKind)).map((info, i) => [
+          pages[i],
+          { label: info.label, totalLabel: null as string | null },
+        ])
+      )
+    : new Map(
+        computePageNumbers(pages.map(classifyPageKind), config).map((info, i) => [
+          pages[i],
+          info,
+        ])
+      );
 
   const tocNumNodes = rootContainer.querySelectorAll<HTMLElement>(
     ".toc-page-num[data-target-id]"
@@ -1002,7 +1038,7 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
             logoUrl: resolvedLogo || undefined,
             coverImageUrl: resolvedCover || undefined,
             backCoverImageUrl: resolvedBackCover || undefined,
-          }, { locale });
+          }, { locale, zones: compiled.zones });
 
           const { Previewer } = await import("pagedjs");
 

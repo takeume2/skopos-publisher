@@ -11,6 +11,13 @@ import type {
 } from "@/types/document";
 import type { Locale } from "./i18n";
 import { sanitizeImageUrl } from "./markdown";
+import type { DocumentZone, DocumentZoneKind } from "./document-zones";
+import {
+  hasExplicitDocumentZones,
+  resolveZonePageNumberingConfig,
+  type ZonePageNumberingOverrides,
+  type ZonePageNumberingRule,
+} from "./page-numbering";
 
 const PAGE_SIZE_METRICS: Record<PageSize, { width: string; height: string }> = {
   A4: { width: "210mm", height: "297mm" },
@@ -407,8 +414,68 @@ export interface PagedMediaImageAssets {
   backCoverImageUrl?: string;
 }
 
+const VALID_ZONE_KINDS: ReadonlySet<DocumentZoneKind> = new Set([
+  "front",
+  "main",
+  "back",
+]);
+
+export function buildZonePageCounterContent(
+  rule: ZonePageNumberingRule
+): string {
+  if (rule.style === "none") return "none";
+  const counterExpr = `counter(page, ${rule.style})`;
+  if (!rule.prefix) return counterExpr;
+  return `"${escapeCssString(rule.prefix)}" ${counterExpr}`;
+}
+
+export function buildZonePagedCss(
+  zones: readonly DocumentZone[] | undefined,
+  config?: ZonePageNumberingOverrides
+): string {
+  if (!hasExplicitDocumentZones(zones)) return "";
+  const resolved = resolveZonePageNumberingConfig(config);
+  const seen = new Set<DocumentZoneKind>();
+  const activeZones: DocumentZoneKind[] = [];
+  for (const item of zones ?? []) {
+    if (
+      !VALID_ZONE_KINDS.has(item.zone) ||
+      seen.has(item.zone) ||
+      item.content.trim().length === 0
+    ) {
+      continue;
+    }
+    seen.add(item.zone);
+    activeZones.push(item.zone);
+  }
+  if (activeZones.length === 0) return "";
+
+  return activeZones
+    .map((zone, idx) => {
+      const rule = resolved[zone];
+      const pageName = `zone-${zone}`;
+      const counterContent = buildZonePageCounterContent(rule);
+      const shouldReset = idx === 0 || rule.startMode === "restart";
+      const resetLine = shouldReset
+        ? `\n      counter-reset: page ${rule.start};`
+        : "";
+      return `    @page ${pageName} {
+      @bottom-right {
+        content: ${counterContent};
+      }
+    }
+
+    .doc-zone-${zone} {
+      page: ${pageName};${resetLine}
+    }`;
+    })
+    .join("\n\n");
+}
+
 export interface BuildPagedMediaCssOptions {
   locale?: Locale;
+  zones?: readonly DocumentZone[];
+  zoneNumbering?: ZonePageNumberingOverrides;
 }
 
 export function buildPagedMediaCss(
@@ -507,6 +574,8 @@ export function buildPagedMediaCss(
         background-size: contain;
       `
       : "";
+
+  const zonePagedCss = buildZonePagedCss(options.zones, options.zoneNumbering);
 
   const coverImageCss = `
       .doc-cover.has-cover-image {
@@ -762,7 +831,7 @@ export function buildPagedMediaCss(
       @bottom-left { content: none; }
       @bottom-center { content: none; }
       @bottom-right { content: none; }
-    }
+    }${zonePagedCss ? `\n\n${zonePagedCss}` : ""}
 
     /* Blink 系ブラウザで --pagedjs-margin-* の変更が .pagedjs_pagebox の CSS Grid トラックへ即反映されない不具合を回避 */
     .pagedjs_cover_page .pagedjs_pagebox,

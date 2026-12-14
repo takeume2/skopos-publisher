@@ -52,6 +52,8 @@ import {
   COL_WIDTHS_COMMENT_REGEX,
   resolveTableColumnWidths,
 } from "./table-col-widths";
+import { parseDocumentZones } from "./document-zones";
+import { hasExplicitDocumentZones } from "./page-numbering";
 
 type CalloutType =
   | "note"
@@ -355,7 +357,8 @@ function trimMdastParagraphChildren(
 
 function transformMdastDirectives(
   node: MdastLikeNode,
-  insideBlockquote: boolean
+  insideBlockquote: boolean,
+  skipFrontmatterMarkers = false
 ) {
   if (!Array.isArray(node.children)) return;
 
@@ -387,9 +390,12 @@ function transformMdastDirectives(
           .replace(
             CHAPTER_END_COMMENT_REGEX,
             '\n<div data-chapter-marker="end"></div>\n'
-          )
-          .replace(FRONTMATTER_START_COMMENT_REGEX, '\n<div data-frontmatter-marker="start"></div>\n')
-          .replace(FRONTMATTER_END_COMMENT_REGEX, '\n<div data-frontmatter-marker="end"></div>\n');
+          );
+        if (!skipFrontmatterMarkers) {
+          next = next
+            .replace(FRONTMATTER_START_COMMENT_REGEX, '\n<div data-frontmatter-marker="start"></div>\n')
+            .replace(FRONTMATTER_END_COMMENT_REGEX, '\n<div data-frontmatter-marker="end"></div>\n');
+        }
       }
       child.value = next;
       continue;
@@ -503,13 +509,13 @@ function transformMdastDirectives(
       continue;
     }
 
-    transformMdastDirectives(child, nextInsideBlockquote);
+    transformMdastDirectives(child, nextInsideBlockquote, skipFrontmatterMarkers);
   }
 }
 
-function remarkDirectives() {
-  return (tree: unknown) => {
-    transformMdastDirectives(tree as MdastLikeNode, false);
+function remarkDirectives(skipFrontmatterMarkers = false) {
+  return () => (tree: unknown) => {
+    transformMdastDirectives(tree as MdastLikeNode, false, skipFrontmatterMarkers);
   };
 }
 
@@ -517,10 +523,10 @@ function remarkDirectives() {
  * rehype-slug が生成した見出し ID を Paged.js の querySelector("#id") で
  * 確実に SyntaxError にならない有効な CSS セレクタ ID へ正規化する
  */
-function rehypeSafeHeadingIds() {
-  return (tree: Root) => {
-    const usedIds = new Set<string>();
-    let fallbackIndex = 1;
+function rehypeSafeHeadingIds(sharedUsedIds?: Set<string>) {
+  return () => (tree: Root) => {
+    const usedIds = sharedUsedIds ?? new Set<string>();
+    let fallbackIndex = usedIds.size + 1;
 
     visit(tree, "element", (node: Element) => {
       if (!/^h[1-6]$/.test(node.tagName)) return;
@@ -2590,13 +2596,16 @@ export async function compileMarkdownToHtml(
   });
   const docLang = resolveDocumentLang(frontmatter.lang, locale);
   const tocEntries: TocEntry[] = [];
+  const zones = parseDocumentZones(body);
+  const hasZones = hasExplicitDocumentZones(zones);
+  const usedHeadingIds = new Set<string>();
 
   const processor = unified()
     .use(remarkParse)
     .use(remarkFrontmatter, ["yaml"])
     .use(remarkGfm)
     .use(remarkMath)
-    .use(remarkDirectives)
+    .use(remarkDirectives(hasZones))
     .use(remarkColorBarMarkers)
     .use(remarkChartMarkers)
     .use(remarkCardBlockMarkers)
@@ -2606,7 +2615,7 @@ export async function compileMarkdownToHtml(
     .use(rehypeSanitize, SANITIZE_SCHEMA)
     .use(rehypeNormalizeClobberPrefix)
     .use(rehypeSlug)
-    .use(rehypeSafeHeadingIds)
+    .use(rehypeSafeHeadingIds(usedHeadingIds))
     .use(createTocCollector(frontmatter.toc_depth, tocEntries))
     .use(rehypeChapterCovers)
     .use(rehypeFrontmatterSections)
@@ -2623,8 +2632,21 @@ export async function compileMarkdownToHtml(
     .use(rehypeHighlight)
     .use(rehypeStringify);
 
-  const file = await processor.process(body);
-  const bodyHtml = String(file);
+  let bodyHtml: string;
+  if (!hasZones) {
+    bodyHtml = String(await processor.process(body));
+  } else {
+    const zoneHtmlParts: string[] = [];
+    for (const z of zones) {
+      if (z.content.trim().length === 0) continue;
+      const compiledZone = String(await processor.process(z.content));
+      if (!compiledZone.trim()) continue;
+      zoneHtmlParts.push(
+        `<section class="doc-zone doc-zone-${z.zone}" data-doc-zone="${z.zone}">${compiledZone}</section>`
+      );
+    }
+    bodyHtml = zoneHtmlParts.join("");
+  }
 
   const logoSrc = resolveLogoUrl(frontmatter.logo, assets);
   const coverImageSrc = frontmatter.cover_image
@@ -2647,5 +2669,6 @@ export async function compileMarkdownToHtml(
     frontmatter,
     html: fullHtml,
     tocEntries,
+    zones,
   };
 }

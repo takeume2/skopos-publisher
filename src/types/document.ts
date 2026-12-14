@@ -1,3 +1,5 @@
+import type { DocumentZone } from "@/lib/document-zones";
+
 export type DocumentLang = "ja" | "en";
 export type PageSize = "A4" | "A5" | "B5" | "Letter";
 export type PageOrientation = "portrait" | "landscape";
@@ -122,4 +124,5 @@ export interface CompiledDocument {
   frontmatter: DocumentFrontmatter;
   html: string;
   tocEntries: TocEntry[];
+  zones?: DocumentZone[];
 }
