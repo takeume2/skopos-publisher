@@ -2126,6 +2126,11 @@ export function buildPagedMediaCss(
       display: none;
     }
 
+    .doc-body pre[data-split-to]:has(> code:empty),
+    .doc-body pre[data-split-from]:has(> code:empty) {
+      display: none;
+    }
+
     .code-block-wrapper[data-split-to] {
       margin-bottom: 0;
       border-bottom: none;
@@ -2187,6 +2192,11 @@ export function buildPagedMediaCss(
       border-bottom-right-radius: calc(1.5mm - 0.5pt);
     }
 
+    .code-block-wrapper > pre > code {
+      break-before: avoid;
+      page-break-before: avoid;
+    }
+
     .code-block-wrapper[data-split-to] > pre,
     .doc-body pre[data-split-to] {
       margin-bottom: 0;
@@ -2202,12 +2212,22 @@ export function buildPagedMediaCss(
       border-top-right-radius: 0;
     }
 
-    .doc-body pre code {
+    /* highlight.js/styles/github.css の pre code.hljs { overflow-x: auto } は
+       Blink のマルチカラム組版で code を分割不可（monolithic）にし、
+       ヘッダーのみの空枠ページを生むため overflow: visible で明示的に上書きする */
+    .doc-body pre code,
+    .doc-body pre code.hljs {
+      display: block;
+      overflow: visible;
+      overflow-x: visible;
+      overflow-y: visible;
       background: transparent;
       border: none;
       padding: 0;
       font-size: 8.2pt;
       line-height: 1.55;
+      break-inside: auto;
+      page-break-inside: auto;
     }
 
     .katex-display {
