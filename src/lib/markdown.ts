@@ -15,6 +15,7 @@ import type { Element, Parent, Root, RootContent, Text } from "hast";
 import { resolveDocumentLang } from "@/types/document";
 import type {
   CompiledDocument,
+  CoverOverlayMode,
   DocumentFrontmatter,
   DocumentLang,
   TocEntry,
@@ -1675,11 +1676,29 @@ function buildBackCoverHtml(
     .map((line) => escapeHtml(line))
     .join("<br />");
 
+  const overlayMode: CoverOverlayMode =
+    fm.cover_overlay === "dark-fade" || fm.cover_overlay === "none"
+      ? fm.cover_overlay
+      : "light-fade";
+  const overlayColor =
+    overlayMode === "light-fade"
+      ? "rgba(255,255,255,0.82)"
+      : overlayMode === "dark-fade"
+        ? "rgba(15,23,42,0.82)"
+        : "";
+
+  const overlayHtml =
+    backCoverImageSrc && overlayColor
+      ? `<div class="backcover-bg-overlay" style="position:absolute;top:0;left:0;width:100%;height:100%;background-color:${overlayColor};z-index:1;pointer-events:none;"></div>`
+      : "";
+
   const bgHtml = backCoverImageSrc
-    ? `<img class="backcover-bg-img" src="${escapeHtml(backCoverImageSrc)}" alt="" style="position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;z-index:0;" /><div class="backcover-bg-overlay" style="position:absolute;top:0;left:0;width:100%;height:100%;background-color:rgba(255,255,255,0.82);z-index:1;"></div>`
+    ? `<img class="backcover-bg-img" src="${escapeHtml(backCoverImageSrc)}" alt="" style="position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;z-index:0;" />${overlayHtml}`
     : "";
 
-  const extraClass = backCoverImageSrc ? " has-backcover-image" : "";
+  const extraClass = backCoverImageSrc
+    ? ` has-backcover-image backcover-overlay-${overlayMode}`
+    : "";
   const sectionStyle = backCoverImageSrc
     ? ` style="position:relative;background-color:transparent;"`
     : "";

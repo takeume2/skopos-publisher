@@ -625,12 +625,42 @@ export function buildPagedMediaCss(
         left: 0;
         width: 100%;
         height: 100%;
-        background-color: rgba(255, 255, 255, 0.82);
         z-index: 1;
+        pointer-events: none;
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-bg-overlay {
+        background-color: rgba(255, 255, 255, 0.82);
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-dark-fade .backcover-bg-overlay {
+        background-color: rgba(15, 23, 42, 0.82);
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-none .backcover-bg-overlay {
+        display: none;
       }
       .doc-backcover.has-backcover-image .backcover-inner {
         position: absolute;
         z-index: 2;
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-dark-fade .backcover-inner,
+      .doc-backcover.has-backcover-image.backcover-overlay-none .backcover-inner {
+        border-top: 1pt solid rgba(255, 255, 255, 0.26);
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-dark-fade .backcover-title,
+      .doc-backcover.has-backcover-image.backcover-overlay-none .backcover-title {
+        color: #ffffff;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-dark-fade .backcover-divider,
+      .doc-backcover.has-backcover-image.backcover-overlay-none .backcover-divider {
+        background-color: rgba(255, 255, 255, 0.55);
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-dark-fade .backcover-text,
+      .doc-backcover.has-backcover-image.backcover-overlay-dark-fade .backcover-meta,
+      .doc-backcover.has-backcover-image.backcover-overlay-none .backcover-text,
+      .doc-backcover.has-backcover-image.backcover-overlay-none .backcover-meta {
+        color: #f8fafc;
+        opacity: 0.95;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.30);
       }
     `;
 
