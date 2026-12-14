@@ -2084,9 +2084,31 @@ export function buildPagedMediaCss(
       margin: 4.5mm 0;
       border: 0.5pt solid var(--doc-border);
       border-radius: 1.5mm;
-      overflow: hidden;
+      background-color: #f8fafc;
+      overflow: visible;
+      box-decoration-break: slice;
+      -webkit-box-decoration-break: slice;
       break-inside: auto;
       page-break-inside: auto;
+    }
+
+    .code-block-wrapper:empty,
+    .doc-body pre:empty {
+      display: none;
+    }
+
+    .code-block-wrapper[data-split-to] {
+      margin-bottom: 0;
+      border-bottom: none;
+      border-bottom-left-radius: 0;
+      border-bottom-right-radius: 0;
+    }
+
+    .code-block-wrapper[data-split-from]:not(:has(> .code-block-header)) {
+      margin-top: 0;
+      border-top: none;
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
     }
 
     .code-block-header {
@@ -2099,6 +2121,8 @@ export function buildPagedMediaCss(
       font-family: var(--doc-font-mono);
       font-size: 7.5pt;
       border-bottom: 0.5pt solid var(--doc-border);
+      border-top-left-radius: calc(1.5mm - 0.5pt);
+      border-top-right-radius: calc(1.5mm - 0.5pt);
       break-inside: avoid;
       page-break-inside: avoid;
       break-after: avoid;
@@ -2117,11 +2141,36 @@ export function buildPagedMediaCss(
       margin: 0;
       padding: 3mm 3.5mm;
       background-color: #f8fafc;
-      overflow-x: auto;
+      overflow: visible;
       white-space: pre-wrap;
+      overflow-wrap: break-word;
       word-break: break-word;
+      orphans: 3;
+      widows: 3;
+      box-decoration-break: slice;
+      -webkit-box-decoration-break: slice;
       break-inside: auto;
       page-break-inside: auto;
+    }
+
+    .code-block-wrapper > pre {
+      border-bottom-left-radius: calc(1.5mm - 0.5pt);
+      border-bottom-right-radius: calc(1.5mm - 0.5pt);
+    }
+
+    .code-block-wrapper[data-split-to] > pre,
+    .doc-body pre[data-split-to] {
+      margin-bottom: 0;
+      padding-bottom: 3mm !important;
+      border-bottom-left-radius: 0;
+      border-bottom-right-radius: 0;
+    }
+
+    .doc-body pre[data-split-from] {
+      margin-top: 0;
+      padding-top: 3mm !important;
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
     }
 
     .doc-body pre code {

@@ -225,6 +225,98 @@ describe("buildPagedMediaCss", () => {
     expect(preRule).not.toContain("page-break-inside: avoid;");
   });
 
+  it("styles split code block borders, corners, padding, and empty shells cleanly across page boundaries (#158)", () => {
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const wrapperMatch = css.match(/\.code-block-wrapper \{[\s\S]*?\n    \}/);
+    expect(wrapperMatch).not.toBeNull();
+    const wrapperRule = wrapperMatch![0];
+    expect(wrapperRule).toContain("margin: 4.5mm 0;");
+    expect(wrapperRule).toContain("border: 0.5pt solid var(--doc-border);");
+    expect(wrapperRule).toContain("border-radius: 1.5mm;");
+    expect(wrapperRule).toContain("background-color: #f8fafc;");
+    expect(wrapperRule).toContain("overflow: visible;");
+    expect(wrapperRule).not.toContain("overflow: hidden;");
+    expect(wrapperRule).toContain("box-decoration-break: slice;");
+    expect(wrapperRule).toContain("-webkit-box-decoration-break: slice;");
+
+    const emptyMatch = css.match(
+      /\.code-block-wrapper:empty,\s*\.doc-body pre:empty \{[\s\S]*?\n    \}/
+    );
+    expect(emptyMatch).not.toBeNull();
+    expect(emptyMatch![0]).toContain("display: none;");
+
+    const splitToWrapperMatch = css.match(
+      /\.code-block-wrapper\[data-split-to\] \{[\s\S]*?\n    \}/
+    );
+    expect(splitToWrapperMatch).not.toBeNull();
+    const splitToWrapperRule = splitToWrapperMatch![0];
+    expect(splitToWrapperRule).toContain("margin-bottom: 0;");
+    expect(splitToWrapperRule).toContain("border-bottom: none;");
+    expect(splitToWrapperRule).toContain("border-bottom-left-radius: 0;");
+    expect(splitToWrapperRule).toContain("border-bottom-right-radius: 0;");
+
+    const splitFromWrapperMatch = css.match(
+      /\.code-block-wrapper\[data-split-from\]:not\(:has\(> \.code-block-header\)\) \{[\s\S]*?\n    \}/
+    );
+    expect(splitFromWrapperMatch).not.toBeNull();
+    const splitFromWrapperRule = splitFromWrapperMatch![0];
+    expect(splitFromWrapperRule).toContain("margin-top: 0;");
+    expect(splitFromWrapperRule).toContain("border-top: none;");
+    expect(splitFromWrapperRule).toContain("border-top-left-radius: 0;");
+    expect(splitFromWrapperRule).toContain("border-top-right-radius: 0;");
+
+    const headerMatch = css.match(/\.code-block-header \{[\s\S]*?\n    \}/);
+    expect(headerMatch).not.toBeNull();
+    expect(headerMatch![0]).toContain(
+      "border-top-left-radius: calc(1.5mm - 0.5pt);"
+    );
+    expect(headerMatch![0]).toContain(
+      "border-top-right-radius: calc(1.5mm - 0.5pt);"
+    );
+
+    const preMatch = css.match(/\.doc-body pre \{[\s\S]*?\n    \}/);
+    expect(preMatch).not.toBeNull();
+    const preRule = preMatch![0];
+    expect(preRule).toContain("overflow: visible;");
+    expect(preRule).not.toContain("overflow-x: auto;");
+    expect(preRule).toContain("overflow-wrap: break-word;");
+    expect(preRule).toContain("orphans: 3;");
+    expect(preRule).toContain("widows: 3;");
+    expect(preRule).toContain("box-decoration-break: slice;");
+
+    const wrappedPreMatch = css.match(
+      /\.code-block-wrapper > pre \{[\s\S]*?\n    \}/
+    );
+    expect(wrappedPreMatch).not.toBeNull();
+    expect(wrappedPreMatch![0]).toContain(
+      "border-bottom-left-radius: calc(1.5mm - 0.5pt);"
+    );
+    expect(wrappedPreMatch![0]).toContain(
+      "border-bottom-right-radius: calc(1.5mm - 0.5pt);"
+    );
+
+    const splitToPreMatch = css.match(
+      /\.code-block-wrapper\[data-split-to\] > pre,\s*\.doc-body pre\[data-split-to\] \{[\s\S]*?\n    \}/
+    );
+    expect(splitToPreMatch).not.toBeNull();
+    const splitToPreRule = splitToPreMatch![0];
+    expect(splitToPreRule).toContain("margin-bottom: 0;");
+    expect(splitToPreRule).toContain("padding-bottom: 3mm !important;");
+    expect(splitToPreRule).toContain("border-bottom-left-radius: 0;");
+    expect(splitToPreRule).toContain("border-bottom-right-radius: 0;");
+
+    const splitFromPreMatch = css.match(
+      /\.doc-body pre\[data-split-from\] \{[\s\S]*?\n    \}/
+    );
+    expect(splitFromPreMatch).not.toBeNull();
+    const splitFromPreRule = splitFromPreMatch![0];
+    expect(splitFromPreRule).toContain("margin-top: 0;");
+    expect(splitFromPreRule).toContain("padding-top: 3mm !important;");
+    expect(splitFromPreRule).toContain("border-top-left-radius: 0;");
+    expect(splitFromPreRule).toContain("border-top-right-radius: 0;");
+  });
+
   it("produces byte-for-byte identical CSS for documents without zone directives (#160)", () => {
     const baselineCss = buildPagedMediaCss(DEFAULT_FRONTMATTER);
     const implicitZones = parseDocumentZones("# Title\n\nPlain body text.");
