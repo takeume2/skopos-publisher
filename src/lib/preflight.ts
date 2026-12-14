@@ -3,6 +3,7 @@ import { formatMessage, getDictionary, type Locale } from "./i18n";
 import {
   extractUnresolvedAssetRefs,
   isAssetKeyResolved,
+  toUnresolvedAssetKey,
 } from "./unresolved-assets";
 import type { DocumentFrontmatter } from "@/types/document";
 
@@ -277,7 +278,8 @@ function resolveAssetStatus(
 ): "none" | "configured" | "missing" {
   const trimmed = rawValue.trim();
   if (!trimmed) return "none";
-  if (trimmed.startsWith("asset:") && !isAssetKeyResolved(trimmed, assets)) {
+  const assetKey = toUnresolvedAssetKey(trimmed);
+  if (assetKey && !isAssetKeyResolved(assetKey, assets)) {
     return "missing";
   }
   return "configured";

@@ -9,9 +9,9 @@ import { isSupportedImageFile } from "./image-processing";
 export type UnresolvedAssetSource = "body" | "frontmatter";
 
 export interface UnresolvedAssetRef {
-  /** Full asset key as written in Markdown, e.g. "asset:diagram.png" or "asset:img_1732..." */
+  /** Full asset key for resolution/storage, e.g. "asset:diagram.png" or "rel:images/foo.png" */
   assetKey: string;
-  /** Raw suffix after "asset:", e.g. "diagram.png" or "img_1732..." */
+  /** Raw name/path without "asset:" / "rel:" prefix, e.g. "diagram.png" or "images/foo.png" */
   rawName: string;
   /** Human-readable display name shown in placeholders and dialogs */
   displayName: string;
@@ -42,6 +42,8 @@ export interface AssetDropMatchResult {
 }
 
 const AUTO_GENERATED_ASSET_ID_REGEX = /^img_\d+(?:_[a-z0-9]+)?$/i;
+const URI_SCHEME_REGEX = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
 const SAFE_NUMBER_DIM_REGEX = /^\d+(?:\.\d+)?$/;
 const SAFE_UNIT_DIM_REGEX = /^\d+(?:\.\d+)?(?:px|mm|cm|in|pt|em|rem|%)$/i;
 const HTML_COMMENT_REGEX = /<!--[\s\S]*?-->/g;
@@ -71,32 +73,103 @@ function hasFileExtension(filename: string): boolean {
   return /\.[^./\\]+$/.test(filename);
 }
 
-/**
- * Checks whether an `asset:` key has a non-empty, non-script value in the provided asset map.
- */
-export function isAssetKeyResolved(
-  assetKey: string,
-  assets: Record<string, string>
-): boolean {
-  const trimmedKey = assetKey.trim();
-  if (!trimmedKey.startsWith("asset:")) return false;
-  const val = assets[trimmedKey]?.trim();
-  if (!val) return false;
-  if (/^(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/i.test(val)) {
+function stripAssetKeyPrefix(assetKey: string): string {
+  const trimmed = assetKey.trim();
+  if (trimmed.startsWith("asset:")) return trimmed.slice(6).trim();
+  if (trimmed.startsWith("rel:")) return trimmed.slice(4).trim();
+  return trimmed;
+}
+
+function isSafeAssetValue(val: string | undefined): boolean {
+  const trimmed = val?.trim();
+  if (!trimmed) return false;
+  if (/^(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/i.test(trimmed)) {
     return false;
   }
   return true;
 }
 
 /**
- * Formats a human-readable display label for an unresolved `asset:` key.
+ * Normalizes a relative image path (excluding external URLs, data: URIs, and other schemes)
+ * into the canonical path stored under `rel:<path>`. Returns `null` if not a valid relative path.
+ */
+export function normalizeRelativeAssetPath(src: string): string | null {
+  const trimmed = src.trim();
+  if (!trimmed) return null;
+  if (CONTROL_CHAR_REGEX.test(trimmed)) return null;
+  if (trimmed.startsWith("//") || trimmed.startsWith("#")) return null;
+  if (URI_SCHEME_REGEX.test(trimmed)) return null;
+
+  let decoded = trimmed;
+  try {
+    decoded = decodeURIComponent(trimmed);
+  } catch {
+    decoded = trimmed;
+  }
+
+  if (CONTROL_CHAR_REGEX.test(decoded)) return null;
+
+  const normalized = decoded
+    .replaceAll("\\", "/")
+    .replace(/^(\.\/|\.\.\/)+/, "")
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "");
+
+  return normalized || null;
+}
+
+/**
+ * Maps an `asset:` reference or raw relative image path to its canonical asset key
+ * (`asset:...` or `rel:...`). Returns `null` for external URLs, `data:` URIs, or invalid paths.
+ */
+export function toUnresolvedAssetKey(rawSrc: string): string | null {
+  const trimmed = rawSrc.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("asset:")) {
+    return trimmed;
+  }
+  const relPath = normalizeRelativeAssetPath(trimmed);
+  return relPath ? `rel:${relPath}` : null;
+}
+
+/**
+ * Checks whether an `asset:` or `rel:` key has a non-empty, non-script value in the provided asset map.
+ */
+export function isAssetKeyResolved(
+  assetKey: string,
+  assets: Record<string, string>
+): boolean {
+  const trimmedKey = assetKey.trim();
+  if (trimmedKey.startsWith("asset:")) {
+    return isSafeAssetValue(assets[trimmedKey]);
+  }
+  if (trimmedKey.startsWith("rel:")) {
+    const normalized = trimmedKey.slice(4).trim();
+    if (!normalized) return false;
+    const direct = assets[trimmedKey];
+    if (direct) {
+      return isSafeAssetValue(direct);
+    }
+    const fileName = normalized.split("/").pop() || normalized;
+    for (const [key, val] of Object.entries(assets)) {
+      if (!key.startsWith("rel:")) continue;
+      const relPath = key.slice(4);
+      if (relPath === fileName || relPath.endsWith(`/${fileName}`)) {
+        return isSafeAssetValue(val);
+      }
+    }
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Formats a human-readable display label for an unresolved `asset:` or `rel:` key.
  * For auto-generated keys like `asset:img_1732589123456`, includes the alt text when available.
  */
 export function getAssetDisplayName(assetKey: string, alt = ""): string {
   const trimmedKey = assetKey.trim();
-  const rawName = trimmedKey.startsWith("asset:")
-    ? trimmedKey.slice(6).trim()
-    : trimmedKey;
+  const rawName = stripAssetKeyPrefix(trimmedKey);
   const trimmedAlt = alt.trim();
 
   if (!rawName) return trimmedAlt || trimmedKey;
@@ -156,7 +229,7 @@ function extractHtmlImgAssetRefs(
       }
     }
 
-    if (src.startsWith("asset:")) {
+    if (toUnresolvedAssetKey(src)) {
       results.push({ src, alt });
     }
   }
@@ -192,8 +265,8 @@ export function extractUnresolvedAssetRefs(
     alt: string,
     source: UnresolvedAssetSource
   ) => {
-    const assetKey = rawSrc.trim();
-    if (!assetKey.startsWith("asset:")) return;
+    const assetKey = toUnresolvedAssetKey(rawSrc);
+    if (!assetKey) return;
     if (isAssetKeyResolved(assetKey, assets)) return;
 
     const existing = refsByKey.get(assetKey);
@@ -207,7 +280,7 @@ export function extractUnresolvedAssetRefs(
     }
 
     const cleanAlt = alt.trim();
-    const rawName = assetKey.slice(6).trim();
+    const rawName = stripAssetKeyPrefix(assetKey);
     refsByKey.set(assetKey, {
       assetKey,
       rawName,
@@ -226,7 +299,7 @@ export function extractUnresolvedAssetRefs(
       [pf.frontmatterCoverImage, frontmatter.cover_image],
       [pf.frontmatterBackCoverImage, frontmatter.back_cover_image],
     ] as const) {
-      if (key && key.trim().startsWith("asset:")) {
+      if (key && toUnresolvedAssetKey(key)) {
         recordRef(key, label, "frontmatter");
       }
     }
