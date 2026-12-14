@@ -85,14 +85,63 @@ function formatMarginContent(
   return `"${escapeCssString(resolved)}"`;
 }
 
+const WATERMARK_SVG_SIZE = 600;
+const WATERMARK_TARGET_WIDTH = WATERMARK_SVG_SIZE * 0.8;
+const WATERMARK_ANGLE_DEG = -45;
+const WATERMARK_MIN_FONT_SIZE = 12;
+const WATERMARK_MAX_FONT_SIZE = 160;
+const WATERMARK_LETTER_SPACING_EM = 0.04;
+
+function estimateWatermarkCharWidthEm(char: string): number {
+  const code = char.codePointAt(0) ?? 0;
+  if (code === 0x20 || code === 0x09) return 0.3;
+  if ("ilI|!.,:;'`".includes(char)) return 0.32;
+  if ("fjrt()-[]/\\".includes(char)) return 0.36;
+  if ("MWmw@%".includes(char)) return 0.88;
+  if (code >= 0x41 && code <= 0x5a) return 0.69;
+  if (code >= 0x21 && code <= 0x7e) return 0.57;
+  if (code >= 0xff61 && code <= 0xff9f) return 0.55;
+  if (
+    (code >= 0x1100 && code <= 0x115f) ||
+    (code >= 0x2e80 && code <= 0xa4cf) ||
+    (code >= 0xac00 && code <= 0xd7a3) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xfe10 && code <= 0xfe6f) ||
+    (code >= 0xff00 && code <= 0xff60) ||
+    (code >= 0xffe0 && code <= 0xffe6) ||
+    code >= 0x1f000
+  ) {
+    return 1.0;
+  }
+  return 0.62;
+}
+
 function buildWatermarkSvgDataUri(label: string): string {
   const text = label.trim() || "CONFIDENTIAL";
-  const fontSize = Math.max(
-    26,
-    Math.min(64, Math.floor(420 / Math.max(1, text.length)))
+  const chars = Array.from(text);
+  const textWidthEm = chars.reduce(
+    (sum, char) => sum + estimateWatermarkCharWidthEm(char),
+    0
   );
+  const gapCount = Math.max(0, chars.length - 1);
+  const totalWidthEm = Math.max(
+    0.5,
+    textWidthEm + gapCount * WATERMARK_LETTER_SPACING_EM
+  );
+  const fontSize = Math.max(
+    WATERMARK_MIN_FONT_SIZE,
+    Math.min(
+      WATERMARK_MAX_FONT_SIZE,
+      Math.round(WATERMARK_TARGET_WIDTH / totalWidthEm)
+    )
+  );
+  const letterSpacing =
+    gapCount > 0
+      ? Number((fontSize * WATERMARK_LETTER_SPACING_EM).toFixed(1))
+      : 0;
+  const center = WATERMARK_SVG_SIZE / 2;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600"><g transform="translate(300,300) rotate(-35)"><text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="${fontSize}" font-weight="700" letter-spacing="4" fill="#64748b" fill-opacity="0.14">${escapeXml(text)}</text></g></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WATERMARK_SVG_SIZE}" height="${WATERMARK_SVG_SIZE}" viewBox="0 0 ${WATERMARK_SVG_SIZE} ${WATERMARK_SVG_SIZE}"><g transform="translate(${center},${center}) rotate(${WATERMARK_ANGLE_DEG})"><text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="${fontSize}" font-weight="700" letter-spacing="${letterSpacing}" fill="#64748b" fill-opacity="0.14">${escapeXml(text)}</text></g></svg>`;
 
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
