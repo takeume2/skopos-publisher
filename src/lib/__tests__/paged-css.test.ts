@@ -342,7 +342,7 @@ describe("buildPagedMediaCss", () => {
         "# 付録A",
       ].join("\n")
     );
-    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER, {}, { zones });
+    const css = buildPagedMediaCss({ ...DEFAULT_FRONTMATTER, toc: false }, {}, { zones });
 
     const frontPageMatch = css.match(/@page zone-front \{[\s\S]*?\n    \}/);
     const mainPageMatch = css.match(/@page zone-main \{[\s\S]*?\n    \}/);
@@ -499,5 +499,69 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
       { zones, zoneNumbering: { back: { style: "lower-roman", startMode: "restart", prefix: "B-" } } }
     );
     expect(cssWithExplicitOverride).toContain('content: "B-" counter(page, lower-roman);');
+  });
+
+  it("assigns TOC to zone-front with counter-reset and continues front zone body without double reset (#162)", () => {
+    const zones = parseDocumentZones(
+      [
+        "<!-- frontmatter -->",
+        "# 序文",
+        "<!-- mainmatter -->",
+        "# 第1章",
+        "<!-- backmatter -->",
+        "# 付録A",
+      ].join("\n")
+    );
+    const css = buildPagedMediaCss(
+      { ...DEFAULT_FRONTMATTER, toc: true },
+      {},
+      { zones }
+    );
+
+    expect(css).toContain(".doc-toc {\n      page: zone-front;\n      counter-reset: page 1;\n    }");
+    expect(css).toContain(".doc-toc {\n      page: zone-front;\n      break-after: page;\n    }");
+    expect(css).not.toContain(".doc-toc {\n      page: toc;");
+
+    const frontRuleMatch = css.match(/\.doc-zone-front \{[\s\S]*?\n    \}/);
+    expect(frontRuleMatch).not.toBeNull();
+    expect(frontRuleMatch![0]).toContain("page: zone-front;");
+    expect(frontRuleMatch![0]).not.toContain("counter-reset:");
+
+    const mainRuleMatch = css.match(/\.doc-zone-main \{[\s\S]*?\n    \}/);
+    expect(mainRuleMatch).not.toBeNull();
+    expect(mainRuleMatch![0]).toContain("page: zone-main;");
+    expect(mainRuleMatch![0]).toContain("counter-reset: page 1;");
+  });
+
+  it("activates zone-front for TOC even when markdown has no front zone content (#162)", () => {
+    const mainAndBackOnly = parseDocumentZones(
+      [
+        "<!-- mainmatter -->",
+        "# 第1章",
+        "<!-- backmatter -->",
+        "# 付録A",
+      ].join("\n")
+    );
+
+    const css = buildZonePagedCss(
+      mainAndBackOnly,
+      { front: { style: "upper-roman", start: 3, prefix: "F-" }, main: { startMode: "continue" } },
+      { includeToc: true }
+    );
+
+    expect(css).toContain('@page zone-front {\n      @bottom-right {\n        content: "F-" counter(page, upper-roman);\n      }\n    }');
+    expect(css).toContain(".doc-toc {\n      page: zone-front;\n      counter-reset: page 3;\n    }");
+    expect(css).not.toContain(".doc-zone-front");
+    expect(css).toContain(".doc-zone-main {\n      page: zone-main;\n    }");
+    expect(css).not.toContain(".doc-zone-main {\n      page: zone-main;\n      counter-reset:");
+
+    // Without zone directives, includeToc must still produce empty string and keep legacy TOC page
+    expect(buildZonePagedCss(parseDocumentZones("# 本文のみ"), undefined, { includeToc: true })).toBe("");
+    const noZoneCss = buildPagedMediaCss(
+      { ...DEFAULT_FRONTMATTER, toc: true },
+      {},
+      { zones: parseDocumentZones("# 本文のみ") }
+    );
+    expect(noZoneCss).toContain(".doc-toc {\n      page: toc;\n      break-after: page;\n    }");
   });
 });

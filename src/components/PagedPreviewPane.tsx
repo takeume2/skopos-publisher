@@ -668,10 +668,21 @@ function classifyPageKind(pageEl: HTMLElement): PageKind {
 }
 
 function classifyZonePageKind(pageEl: HTMLElement): ZonePageKind {
-  if (pageEl.classList.contains("pagedjs_cover_page") || pageEl.classList.contains("pagedjs_toc_page") || pageEl.querySelector(".doc-cover, .doc-toc")) return "cover";
+  if (pageEl.classList.contains("pagedjs_cover_page") || pageEl.querySelector(".doc-cover")) return "cover";
   if (pageEl.classList.contains("pagedjs_backcover_page") || pageEl.querySelector(".doc-backcover")) return "backcover";
-  if (pageEl.classList.contains("pagedjs_zone-front_page") || pageEl.querySelector(".doc-zone-front")) return "front";
-  if (pageEl.classList.contains("pagedjs_zone-back_page") || pageEl.querySelector(".doc-zone-back")) return "back";
+  if (
+    pageEl.classList.contains("pagedjs_zone-front_page") ||
+    pageEl.classList.contains("pagedjs_toc_page") ||
+    pageEl.querySelector('.doc-zone-front, .doc-toc, [data-doc-zone="front"]')
+  ) {
+    return "front";
+  }
+  if (
+    pageEl.classList.contains("pagedjs_zone-back_page") ||
+    pageEl.querySelector('.doc-zone-back, [data-doc-zone="back"]')
+  ) {
+    return "back";
+  }
   return "main";
 }
 
@@ -697,7 +708,7 @@ function applyBodyPageNumbers(
       p.classList.contains("pagedjs_zone-front_page") ||
       p.classList.contains("pagedjs_zone-main_page") ||
       p.classList.contains("pagedjs_zone-back_page") ||
-      Boolean(p.querySelector(".doc-zone"))
+      Boolean(p.querySelector(".doc-zone, [data-doc-zone]"))
   );
   const pageInfoMap = hasZonePages
     ? new Map(
@@ -729,6 +740,8 @@ function applyBodyPageNumbers(
     const info = targetPage ? pageInfoMap.get(targetPage) : undefined;
     if (info?.label) {
       numEl.textContent = info.label;
+    } else if (hasZonePages && info) {
+      numEl.textContent = "";
     } else if (targetPage) {
       const idx = pages.indexOf(targetPage);
       if (idx >= 0) numEl.textContent = String(idx + 1);
