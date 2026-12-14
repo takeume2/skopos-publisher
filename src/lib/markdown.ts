@@ -44,7 +44,9 @@ import {
 } from "./pie-chart";
 import {
   getAssetDisplayName,
+  normalizeRelativeAssetPath,
   sanitizePlaceholderDimension,
+  toUnresolvedAssetKey,
 } from "./unresolved-assets";
 import {
   COL_WIDTHS_COMMENT_REGEX,
@@ -912,28 +914,19 @@ export function resolveAssetSrc(
     return assets[trimmed] ? sanitizeImageUrl(assets[trimmed]) : "";
   }
 
-  let decoded = trimmed;
-  try {
-    decoded = decodeURIComponent(trimmed);
-  } catch {
-    decoded = trimmed;
-  }
+  const normalized = normalizeRelativeAssetPath(trimmed);
+  if (normalized) {
+    if (assets[`rel:${normalized}`]) {
+      return sanitizeImageUrl(assets[`rel:${normalized}`]);
+    }
 
-  const normalized = decoded
-    .replaceAll("\\", "/")
-    .replace(/^(\.\/|\.\.\/)+/, "")
-    .replace(/^\/+/, "");
-
-  if (assets[`rel:${normalized}`]) {
-    return sanitizeImageUrl(assets[`rel:${normalized}`]);
-  }
-
-  const fileName = normalized.split("/").pop() || normalized;
-  for (const [key, val] of Object.entries(assets)) {
-    if (!key.startsWith("rel:")) continue;
-    const relPath = key.slice(4);
-    if (relPath === fileName || relPath.endsWith(`/${fileName}`)) {
-      return sanitizeImageUrl(val);
+    const fileName = normalized.split("/").pop() || normalized;
+    for (const [key, val] of Object.entries(assets)) {
+      if (!key.startsWith("rel:")) continue;
+      const relPath = key.slice(4);
+      if (relPath === fileName || relPath.endsWith(`/${fileName}`)) {
+        return sanitizeImageUrl(val);
+      }
     }
   }
 
@@ -1197,15 +1190,10 @@ function rehypeResolveAssets(
       const src = node.properties?.src;
       if (typeof src !== "string") return;
       const trimmedSrc = src.trim();
-      const resolved = resolveAssetSrc(trimmedSrc, assets, {
-        allowRelativePath: true,
-      });
+      const resolved = resolveAssetSrc(trimmedSrc, assets);
       if (!resolved) {
-        if (
-          trimmedSrc.startsWith("asset:") &&
-          parent &&
-          typeof index === "number"
-        ) {
+        const unresolvedKey = toUnresolvedAssetKey(trimmedSrc);
+        if (unresolvedKey && parent && typeof index === "number") {
           const alt =
             typeof node.properties?.alt === "string" ? node.properties.alt : "";
           const widthCss = sanitizePlaceholderDimension(node.properties?.width);
@@ -1232,7 +1220,7 @@ function rehypeResolveAssets(
           }
 
           parent.children[index] = buildUnresolvedAssetPlaceholderNode(
-            trimmedSrc,
+            unresolvedKey,
             alt,
             widthCss,
             heightCss,

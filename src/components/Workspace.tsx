@@ -728,7 +728,9 @@ export function Workspace() {
         setAssetRestoreNonce((n) => n + 1);
         const keyLabel = assetKey.startsWith("asset:")
           ? assetKey.slice(6)
-          : assetKey;
+          : assetKey.startsWith("rel:")
+            ? assetKey.slice(4)
+            : assetKey;
         showRestoreNotice(
           formatMessage(md.restoreSuccessSingle, {
             file: file.name,
