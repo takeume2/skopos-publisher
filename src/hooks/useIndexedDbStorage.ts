@@ -99,6 +99,27 @@ function getByteSize(value: unknown): number {
   return new Blob([str]).size;
 }
 
+function extractFrontmatterHeader(markdown: string): string | null {
+  if (!markdown.startsWith("---")) return null;
+  let pos = 3;
+  if (markdown[pos] === "\r") pos += 1;
+  if (markdown[pos] !== "\n") return null;
+  const start = pos + 1;
+  let idx = start;
+  while (idx <= markdown.length) {
+    const lineEnd = markdown.indexOf("\n", idx);
+    const rawEnd = lineEnd === -1 ? markdown.length : lineEnd;
+    const end =
+      rawEnd > idx && markdown[rawEnd - 1] === "\r" ? rawEnd - 1 : rawEnd;
+    if (idx > start && end - idx === 3 && markdown.slice(idx, end) === "---") {
+      return markdown.slice(start, idx);
+    }
+    if (lineEnd === -1) break;
+    idx = lineEnd + 1;
+  }
+  return null;
+}
+
 function extractTitle(markdown: string, locale: Locale = "ja"): string {
   const title = parseMarkdownDocument(markdown).frontmatter.title.trim();
   return title || getDictionary(locale).common.untitledDocument;
@@ -262,6 +283,12 @@ export function useIndexedDbStorage() {
   const pendingSaveRef = useRef<{
     docId: string;
     doc: StoredDocument;
+  } | null>(null);
+  const titleCacheRef = useRef<{
+    docId: string;
+    locale: Locale;
+    header: string | null;
+    title: string;
   } | null>(null);
 
   const handleStorageError = useCallback((err: unknown, context: string) => {
@@ -550,7 +577,22 @@ export function useIndexedDbStorage() {
     (nextValue: string) => {
       if (!activeDocId) return;
       const now = Date.now();
-      const nextTitle = extractTitle(nextValue, localeRef.current);
+      const currentLocale = localeRef.current;
+      const nextHeader = extractFrontmatterHeader(nextValue);
+      const cached = titleCacheRef.current;
+      const nextTitle =
+        cached &&
+        cached.docId === activeDocId &&
+        cached.locale === currentLocale &&
+        cached.header === nextHeader
+          ? cached.title
+          : extractTitle(nextValue, currentLocale);
+      titleCacheRef.current = {
+        docId: activeDocId,
+        locale: currentLocale,
+        header: nextHeader,
+        title: nextTitle,
+      };
 
       let updatedDoc: StoredDocument | null = null;
       setDocuments((prev) => {

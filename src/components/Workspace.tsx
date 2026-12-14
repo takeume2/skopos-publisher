@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import {
   DocumentAssetSummary,
@@ -139,6 +139,35 @@ function isDocumentListDisplayEqual(a: DocumentSummary[], b: DocumentSummary[]):
   return formatBytes(totalA) === formatBytes(totalB);
 }
 
+function isOutlineHeadingsEqual(a: OutlineHeading[], b: OutlineHeading[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].level !== b[i].level || a[i].text !== b[i].text || a[i].line !== b[i].line) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isUnresolvedAssetsEqual(a: UnresolvedAssetRef[], b: UnresolvedAssetRef[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].assetKey !== b[i].assetKey ||
+      a[i].rawName !== b[i].rawName ||
+      a[i].displayName !== b[i].displayName ||
+      a[i].alt !== b[i].alt ||
+      a[i].occurrences !== b[i].occurrences ||
+      a[i].source !== b[i].source
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function downloadMarkdownFile(filename: string, content: string) {
   const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -267,13 +296,28 @@ export function Workspace() {
     setModalState(null);
   }, [clearStorageError, storageError]);
 
+  const deferredMarkdown = useDeferredValue(markdown);
+  const activeLocaleRef = useRef<Locale>(activeLocale);
+  activeLocaleRef.current = activeLocale;
+  const assetsRef = useRef<Record<string, string>>(assets);
+  assetsRef.current = assets;
+  const directFrontmatterRef = useRef<{
+    markdown: string;
+    frontmatter: DocumentFrontmatter;
+  } | null>(null);
+
   const parsed = useMemo(
-    () => parseMarkdownDocument(markdown, { fallbackLang: activeLocale }),
-    [activeLocale, markdown]
+    () => parseMarkdownDocument(deferredMarkdown, { fallbackLang: activeLocale }),
+    [activeLocale, deferredMarkdown]
   );
-  const stableFrontmatterRef = useRef<DocumentFrontmatter>(parsed.frontmatter);
-  if (!isFrontmatterEqual(stableFrontmatterRef.current, parsed.frontmatter)) {
-    stableFrontmatterRef.current = parsed.frontmatter;
+  const resolvedFrontmatter =
+    deferredMarkdown !== markdown &&
+    directFrontmatterRef.current?.markdown === markdown
+      ? directFrontmatterRef.current.frontmatter
+      : parsed.frontmatter;
+  const stableFrontmatterRef = useRef<DocumentFrontmatter>(resolvedFrontmatter);
+  if (!isFrontmatterEqual(stableFrontmatterRef.current, resolvedFrontmatter)) {
+    stableFrontmatterRef.current = resolvedFrontmatter;
   }
   const stableFrontmatter = stableFrontmatterRef.current;
   const activeFrontmatterAssets = useMemo(
@@ -285,10 +329,15 @@ export function Workspace() {
   const stableDocumentList = stableDocumentListRef.current;
   const markdownRef = useRef<string>(markdown);
   markdownRef.current = markdown;
-  const outlineHeadings = useMemo(
-    () => extractOutlineHeadings(markdown),
-    [markdown]
+  const rawOutlineHeadings = useMemo(
+    () => extractOutlineHeadings(deferredMarkdown),
+    [deferredMarkdown]
   );
+  const stableOutlineHeadingsRef = useRef<OutlineHeading[]>(rawOutlineHeadings);
+  if (!isOutlineHeadingsEqual(stableOutlineHeadingsRef.current, rawOutlineHeadings)) {
+    stableOutlineHeadingsRef.current = rawOutlineHeadings;
+  }
+  const outlineHeadings = stableOutlineHeadingsRef.current;
   const activeOutlineHeadingId = findActiveOutlineHeadingId(outlineHeadings, cursorLineRef.current);
   const outlineSyncRef = useRef({ headings: outlineHeadings, activeId: activeOutlineHeadingId });
   outlineSyncRef.current = { headings: outlineHeadings, activeId: activeOutlineHeadingId };
@@ -296,10 +345,15 @@ export function Workspace() {
     cursorLineRef.current = line;
     if (findActiveOutlineHeadingId(outlineSyncRef.current.headings, line) !== outlineSyncRef.current.activeId) bumpOutlineCursor((n) => n + 1);
   }, []);
-  const unresolvedAssets = useMemo(
-    () => extractUnresolvedAssetRefs(markdown, assets),
-    [markdown, assets]
+  const rawUnresolvedAssets = useMemo(
+    () => extractUnresolvedAssetRefs(deferredMarkdown, assets),
+    [deferredMarkdown, assets]
   );
+  const stableUnresolvedAssetsRef = useRef<UnresolvedAssetRef[]>(rawUnresolvedAssets);
+  if (!isUnresolvedAssetsEqual(stableUnresolvedAssetsRef.current, rawUnresolvedAssets)) {
+    stableUnresolvedAssetsRef.current = rawUnresolvedAssets;
+  }
+  const unresolvedAssets = stableUnresolvedAssetsRef.current;
   const resolvedDocAssets = useMemo<DocumentAssetSummary[]>(() => {
     if (Array.isArray(docAssetList)) return docAssetList;
     const sharedIds = new Set(sharedAssetList.map((a) => a.assetId));
@@ -336,11 +390,11 @@ export function Workspace() {
 
   const exportBasename = useMemo(
     () =>
-      buildExportFilenameBasename(markdown, {
+      buildExportFilenameBasename(deferredMarkdown, {
         template: prefs.filenameTemplate,
         fallbackFilename: importedFilename,
       }),
-    [markdown, prefs.filenameTemplate, importedFilename]
+    [deferredMarkdown, prefs.filenameTemplate, importedFilename]
   );
   const exportFilenamePreview = useMemo(
     () => ({
@@ -350,18 +404,37 @@ export function Workspace() {
     [exportBasename]
   );
 
-  const printTitleRef = useRef<string>(exportBasename);
-  printTitleRef.current = exportBasename;
+  const exportBasenameSourceRef = useRef({
+    deferredMarkdown,
+    exportBasename,
+    filenameTemplate: prefs.filenameTemplate,
+    importedFilename,
+  });
+  exportBasenameSourceRef.current = {
+    deferredMarkdown,
+    exportBasename,
+    filenameTemplate: prefs.filenameTemplate,
+    importedFilename,
+  };
+
+  const getLatestExportBasename = useCallback(() => {
+    const src = exportBasenameSourceRef.current;
+    if (src.deferredMarkdown === markdownRef.current) {
+      return src.exportBasename;
+    }
+    return buildExportFilenameBasename(markdownRef.current, {
+      template: src.filenameTemplate,
+      fallbackFilename: src.importedFilename,
+    });
+  }, []);
 
   const latestSyncPayloadRef = useRef<{
     documentId: string;
     markdown: string;
-    exportBasename: string;
     prefs: SyncedPreviewPrefs;
   }>({
     documentId: activeDocId,
     markdown,
-    exportBasename,
     prefs: {
       autoUpdate: prefs.autoUpdate,
       showMarginGuides: prefs.showMarginGuides,
@@ -375,7 +448,6 @@ export function Workspace() {
   latestSyncPayloadRef.current = {
     documentId: activeDocId,
     markdown,
-    exportBasename,
     prefs: {
       autoUpdate: prefs.autoUpdate,
       showMarginGuides: prefs.showMarginGuides,
@@ -411,14 +483,14 @@ export function Workspace() {
       sessionId,
       documentId: latest.documentId,
       markdown: latest.markdown,
-      exportBasename: latest.exportBasename,
+      exportBasename: getLatestExportBasename(),
       prefs: latest.prefs,
       assetsVersion: assetsVersionRef.current,
       ...(parentWindowNameRef.current
         ? { parentWindowName: parentWindowNameRef.current }
         : {}),
     });
-  }, [postPreviewMessage]);
+  }, [getLatestExportBasename, postPreviewMessage]);
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -527,7 +599,7 @@ export function Workspace() {
   }, [
     isPreviewPoppedOut,
     activeDocId,
-    markdown,
+    deferredMarkdown,
     exportBasename,
     prefs.autoUpdate,
     prefs.showMarginGuides,
@@ -744,6 +816,7 @@ export function Workspace() {
   const handleFrontmatterChange = useCallback(
     (nextFm: DocumentFrontmatter) => {
       const updated = updateMarkdownFrontmatter(markdownRef.current, nextFm);
+      directFrontmatterRef.current = { markdown: updated, frontmatter: nextFm };
       markdownRef.current = updated;
       setMarkdown(updated);
     },
@@ -825,7 +898,12 @@ export function Workspace() {
     async (files: File[]) => {
       if (files.length === 0) return;
 
-      if (unresolvedAssets.length === 0) {
+      const latestUnresolvedAssets = extractUnresolvedAssetRefs(
+        markdownRef.current,
+        assetsRef.current
+      );
+
+      if (latestUnresolvedAssets.length === 0) {
         setModalState({
           kind: "asset-drop-result",
           restoredCount: 0,
@@ -837,7 +915,7 @@ export function Workspace() {
       }
 
       const { matched, unmatchedFiles, nonImageFiles } =
-        matchDroppedFilesToUnresolvedAssets(files, unresolvedAssets);
+        matchDroppedFilesToUnresolvedAssets(files, latestUnresolvedAssets);
 
       const unmatchedFileNames = unmatchedFiles.map((f) => f.name);
       const skippedErrors = nonImageFiles.map((f) =>
@@ -941,7 +1019,6 @@ export function Workspace() {
       md.unsupportedFileFormat,
       saveAssetsBatch,
       showRestoreNotice,
-      unresolvedAssets,
     ]
   );
 
@@ -1106,8 +1183,11 @@ export function Workspace() {
 
   const handleApplySharedAsset = useCallback(
     (role: SharedAssetRole, assetId: string) => {
+      const latestFrontmatter = parseMarkdownDocument(markdownRef.current, {
+        fallbackLang: activeLocaleRef.current,
+      }).frontmatter;
       const nextFm: DocumentFrontmatter = {
-        ...stableFrontmatterRef.current,
+        ...latestFrontmatter,
         [role]: assetId,
       };
       if (role === "cover_image") {
@@ -1142,9 +1222,9 @@ export function Workspace() {
     if (previousDocumentTitleRef.current === null) {
       previousDocumentTitleRef.current = document.title;
     }
-    document.title = printTitleRef.current;
+    document.title = getLatestExportBasename();
     setPreviewWrapperPrintAccessibility(true);
-  }, [setPreviewWrapperPrintAccessibility]);
+  }, [getLatestExportBasename, setPreviewWrapperPrintAccessibility]);
 
   const restorePrintTitle = useCallback(() => {
     if (previousDocumentTitleRef.current !== null) {
@@ -1225,7 +1305,6 @@ export function Workspace() {
   const printEvalInputRef = useRef({
     markdown,
     assets,
-    unresolvedAssets,
     enablePreflightCheck: prefs.enablePreflightCheck,
     preflightNgWords: prefs.preflightNgWords,
     skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
@@ -1234,7 +1313,6 @@ export function Workspace() {
   printEvalInputRef.current = {
     markdown,
     assets,
-    unresolvedAssets,
     enablePreflightCheck: prefs.enablePreflightCheck,
     preflightNgWords: prefs.preflightNgWords,
     skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
@@ -1242,7 +1320,15 @@ export function Workspace() {
   };
 
   const handlePrint = useCallback(() => {
-    const evaluation = evaluatePrintConfirm(printEvalInputRef.current);
+    const input = printEvalInputRef.current;
+    const latestUnresolvedAssets = extractUnresolvedAssetRefs(
+      input.markdown,
+      input.assets
+    );
+    const evaluation = evaluatePrintConfirm({
+      ...input,
+      unresolvedAssets: latestUnresolvedAssets,
+    });
 
     if (evaluation.shouldShowDialog) {
       setSkipPrintNoticeNextTime(false);
