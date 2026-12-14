@@ -280,7 +280,8 @@ function ImageDropField({
   );
 }
 
-export function DocumentSettingsDrawer({
+export const DocumentSettingsDrawer = React.memo(
+  function DocumentSettingsDrawer({
   isOpen,
   onClose,
   frontmatter,
@@ -1427,4 +1428,4 @@ export function DocumentSettingsDrawer({
       </div>
     </aside>
   );
-}
+});

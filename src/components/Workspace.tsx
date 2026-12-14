@@ -98,6 +98,25 @@ type ModalState =
 
 const BULK_ASSET_RESTORE_CONCURRENCY = 4;
 
+function isFrontmatterEqual(
+  a: DocumentFrontmatter,
+  b: DocumentFrontmatter
+): boolean {
+  if (a === b) return true;
+  const keysA = Object.keys(a) as Array<keyof DocumentFrontmatter>;
+  const keysB = Object.keys(b) as Array<keyof DocumentFrontmatter>;
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !Object.is(a[key], b[key])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -235,6 +254,13 @@ export function Workspace() {
     () => parseMarkdownDocument(markdown, { fallbackLang: activeLocale }),
     [activeLocale, markdown]
   );
+  const stableFrontmatterRef = useRef<DocumentFrontmatter>(parsed.frontmatter);
+  if (!isFrontmatterEqual(stableFrontmatterRef.current, parsed.frontmatter)) {
+    stableFrontmatterRef.current = parsed.frontmatter;
+  }
+  const stableFrontmatter = stableFrontmatterRef.current;
+  const markdownRef = useRef<string>(markdown);
+  markdownRef.current = markdown;
   const outlineHeadings = useMemo(
     () => extractOutlineHeadings(markdown),
     [markdown]
@@ -289,6 +315,13 @@ export function Workspace() {
       }),
     [markdown, prefs.filenameTemplate, importedFilename]
   );
+  const exportFilenamePreview = useMemo(
+    () => ({
+      pdf: `${exportBasename}.pdf`,
+      md: `${exportBasename}.md`,
+    }),
+    [exportBasename]
+  );
 
   const printTitleRef = useRef<string>(exportBasename);
   printTitleRef.current = exportBasename;
@@ -329,6 +362,10 @@ export function Workspace() {
 
   const updatePrefsRef = useRef(updatePrefs);
   updatePrefsRef.current = updatePrefs;
+  const isSidebarOpenRef = useRef<boolean>(prefs.isSidebarOpen);
+  isSidebarOpenRef.current = prefs.isSidebarOpen;
+  const getExpandedMarkdownForDocRef = useRef(getExpandedMarkdownForDoc);
+  getExpandedMarkdownForDocRef.current = getExpandedMarkdownForDoc;
 
   const postPreviewMessage = useCallback((message: PreviewSyncMessage) => {
     try {
@@ -679,10 +716,11 @@ export function Workspace() {
 
   const handleFrontmatterChange = useCallback(
     (nextFm: DocumentFrontmatter) => {
-      const updated = updateMarkdownFrontmatter(markdown, nextFm);
+      const updated = updateMarkdownFrontmatter(markdownRef.current, nextFm);
+      markdownRef.current = updated;
       setMarkdown(updated);
     },
-    [markdown, setMarkdown]
+    [setMarkdown]
   );
 
   const handleUploadInlineImage = useCallback(
@@ -999,7 +1037,7 @@ export function Workspace() {
 
   const handleExportDocumentById = useCallback(
     async (docId: string) => {
-      const exported = await getExpandedMarkdownForDoc(docId);
+      const exported = await getExpandedMarkdownForDocRef.current(docId);
       if (exported) {
         const filename = buildExportFilename(exported.content, "md", {
           template: prefs.filenameTemplate,
@@ -1008,12 +1046,7 @@ export function Workspace() {
         downloadMarkdownFile(filename, exported.content);
       }
     },
-    [
-      activeDocId,
-      getExpandedMarkdownForDoc,
-      importedFilename,
-      prefs.filenameTemplate,
-    ]
+    [activeDocId, importedFilename, prefs.filenameTemplate]
   );
 
   const handleExportMarkdown = useCallback(() => {
@@ -1162,16 +1195,27 @@ export function Workspace() {
     runWindowPrint();
   }, [md.printErrorFallback, md.printErrorTitle, runWindowPrint]);
 
+  const printEvalInputRef = useRef({
+    markdown,
+    assets,
+    unresolvedAssets,
+    enablePreflightCheck: prefs.enablePreflightCheck,
+    preflightNgWords: prefs.preflightNgWords,
+    skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
+    locale: activeLocale,
+  });
+  printEvalInputRef.current = {
+    markdown,
+    assets,
+    unresolvedAssets,
+    enablePreflightCheck: prefs.enablePreflightCheck,
+    preflightNgWords: prefs.preflightNgWords,
+    skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
+    locale: activeLocale,
+  };
+
   const handlePrint = useCallback(() => {
-    const evaluation = evaluatePrintConfirm({
-      markdown,
-      assets,
-      unresolvedAssets,
-      enablePreflightCheck: prefs.enablePreflightCheck,
-      preflightNgWords: prefs.preflightNgWords,
-      skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
-      locale: activeLocale,
-    });
+    const evaluation = evaluatePrintConfirm(printEvalInputRef.current);
 
     if (evaluation.shouldShowDialog) {
       setSkipPrintNoticeNextTime(false);
@@ -1184,16 +1228,54 @@ export function Workspace() {
       return;
     }
     executePrint();
-  }, [
-    activeLocale,
-    assets,
-    executePrint,
-    markdown,
-    prefs.enablePreflightCheck,
-    prefs.preflightNgWords,
-    prefs.skipPrintHeaderFooterNotice,
-    unresolvedAssets,
-  ]);
+  }, [executePrint]);
+
+  const handleImportMarkdown = useCallback(
+    (content: string, filename?: string) => {
+      setImportedFilename(filename ?? null);
+      setMarkdown(content);
+    },
+    [setMarkdown]
+  );
+
+  const handleToggleSidebar = useCallback(() => {
+    void updatePrefsRef.current({ isSidebarOpen: !isSidebarOpenRef.current });
+  }, []);
+
+  const handleToggleSettings = useCallback(() => {
+    setIsSettingsOpen((v) => !v);
+  }, []);
+
+  const handleLocaleChange = useCallback((nextLocale: Locale) => {
+    void updatePrefsRef.current({ locale: nextLocale });
+  }, []);
+
+  const handleCloseSettings = useCallback(() => {
+    setIsSettingsOpen(false);
+  }, []);
+
+  const handleChangeFilenameTemplate = useCallback((nextTemplate: string) => {
+    void updatePrefsRef.current({ filenameTemplate: nextTemplate });
+  }, []);
+
+  const handleChangeSkipPrintHeaderFooterNotice = useCallback(
+    (skip: boolean) => {
+      void updatePrefsRef.current({ skipPrintHeaderFooterNotice: skip });
+    },
+    []
+  );
+
+  const handleChangeEnablePreflightCheck = useCallback((enabled: boolean) => {
+    void updatePrefsRef.current({ enablePreflightCheck: enabled });
+  }, []);
+
+  const handleChangePreflightNgWords = useCallback((words: string) => {
+    void updatePrefsRef.current({ preflightNgWords: words });
+  }, []);
+
+  const handleSettingsNotice = useCallback((title: string, message: string) => {
+    setModalState({ kind: "notice", title, message });
+  }, []);
 
   const handleJumpToPreflightLine = useCallback(
     (line: number) => {
@@ -1266,7 +1348,7 @@ export function Workspace() {
     <I18nProvider locale={activeLocale}>
       <div className="print-workspace-shell flex h-dvh flex-col overflow-hidden bg-slate-950">
         <TopToolbar
-          title={parsed.frontmatter.title}
+          title={stableFrontmatter.title}
           saveStatus={saveStatus}
           viewMode={viewMode}
           onViewModeChange={setViewMode}
@@ -1274,22 +1356,17 @@ export function Workspace() {
           onOpenPopoutPreview={handleOpenPopoutPreview}
           onFocusPopoutPreview={handleFocusPopoutPreview}
           onDockPopoutPreview={handleDockPopoutPreview}
-          onImportMarkdown={(content, filename) => {
-            setImportedFilename(filename ?? null);
-            setMarkdown(content);
-          }}
+          onImportMarkdown={handleImportMarkdown}
           onImportFolder={handleImportFolder}
           onExportMarkdown={handleExportMarkdown}
           onPrint={handlePrint}
           isPreparingPrint={isPreparingPrint}
           isSidebarOpen={prefs.isSidebarOpen}
-          onToggleSidebar={() =>
-            void updatePrefs({ isSidebarOpen: !prefs.isSidebarOpen })
-          }
+          onToggleSidebar={handleToggleSidebar}
           isSettingsOpen={isSettingsOpen}
-          onToggleSettings={() => setIsSettingsOpen((v) => !v)}
+          onToggleSettings={handleToggleSettings}
           locale={activeLocale}
-          onLocaleChange={(nextLocale) => void updatePrefs({ locale: nextLocale })}
+          onLocaleChange={handleLocaleChange}
         />
 
       <div className="print-workspace-shell flex min-h-0 flex-1 overflow-hidden">
@@ -1434,39 +1511,30 @@ export function Workspace() {
           </div>
         </div>
 
-        <DocumentSettingsDrawer
-          isOpen={isSettingsOpen}
-          onClose={() => setIsSettingsOpen(false)}
-          frontmatter={parsed.frontmatter}
-          assets={assets}
-          sharedAssets={sharedAssetList}
-          filenameTemplate={prefs.filenameTemplate}
-          onChangeFilenameTemplate={(nextTemplate) =>
-            void updatePrefs({ filenameTemplate: nextTemplate })
-          }
-          exportFilenamePreview={{
-            pdf: `${exportBasename}.pdf`,
-            md: `${exportBasename}.md`,
-          }}
-          skipPrintHeaderFooterNotice={prefs.skipPrintHeaderFooterNotice}
-          onChangeSkipPrintHeaderFooterNotice={(skip) =>
-            void updatePrefs({ skipPrintHeaderFooterNotice: skip })
-          }
-          enablePreflightCheck={prefs.enablePreflightCheck}
-          onChangeEnablePreflightCheck={(enabled) =>
-            void updatePrefs({ enablePreflightCheck: enabled })
-          }
-          preflightNgWords={prefs.preflightNgWords}
-          onChangePreflightNgWords={(words) =>
-            void updatePrefs({ preflightNgWords: words })
-          }
-          onChangeFrontmatter={handleFrontmatterChange}
-          onSaveAsset={saveAsset}
-          onRemoveAsset={removeAsset}
-          onNotice={(title, message) =>
-            setModalState({ kind: "notice", title, message })
-          }
-        />
+        {isSettingsOpen && (
+          <DocumentSettingsDrawer
+            isOpen={isSettingsOpen}
+            onClose={handleCloseSettings}
+            frontmatter={stableFrontmatter}
+            assets={assets}
+            sharedAssets={sharedAssetList}
+            filenameTemplate={prefs.filenameTemplate}
+            onChangeFilenameTemplate={handleChangeFilenameTemplate}
+            exportFilenamePreview={exportFilenamePreview}
+            skipPrintHeaderFooterNotice={prefs.skipPrintHeaderFooterNotice}
+            onChangeSkipPrintHeaderFooterNotice={
+              handleChangeSkipPrintHeaderFooterNotice
+            }
+            enablePreflightCheck={prefs.enablePreflightCheck}
+            onChangeEnablePreflightCheck={handleChangeEnablePreflightCheck}
+            preflightNgWords={prefs.preflightNgWords}
+            onChangePreflightNgWords={handleChangePreflightNgWords}
+            onChangeFrontmatter={handleFrontmatterChange}
+            onSaveAsset={saveAsset}
+            onRemoveAsset={removeAsset}
+            onNotice={handleSettingsNotice}
+          />
+        )}
       </div>
 
       <dialog
