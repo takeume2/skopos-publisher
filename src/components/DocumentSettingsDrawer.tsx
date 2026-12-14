@@ -27,6 +27,14 @@ import {
   type ImageUploadPurpose,
 } from "@/lib/image-processing";
 import { resolveAssetSrc } from "@/lib/markdown";
+import type { DocumentZoneKind } from "@/lib/document-zones";
+import {
+  MAX_ZONE_PAGE_PREFIX_LENGTH,
+  resolveZonePageNumberingConfig,
+  updateZonePageNumberingOverrides,
+  type ZonePageNumberingRule,
+  type ZonePageStartMode,
+} from "@/lib/page-numbering";
 import type { SharedAssetSummary } from "@/hooks/useIndexedDbStorage";
 import {
   getDefaultLineHeight,
@@ -371,6 +379,20 @@ export const DocumentSettingsDrawer = React.memo(
     value: DocumentFrontmatter[K]
   ) => {
     onChangeFrontmatter({ ...frontmatter, [key]: value });
+  };
+
+  const zoneNumbering = resolveZonePageNumberingConfig(frontmatter.zone_page_numbering);
+  const zoneRows: ReadonlyArray<{ zone: DocumentZoneKind; label: string }> = [
+    { zone: "front", label: st.zoneFrontLabel },
+    { zone: "main", label: st.zoneMainLabel },
+    { zone: "back", label: st.zoneBackLabel },
+  ];
+  const updateZoneRule = (zone: DocumentZoneKind, patch: Partial<ZonePageNumberingRule>) => {
+    const nextOverrides = updateZonePageNumberingOverrides(frontmatter.zone_page_numbering, zone, patch);
+    const nextFrontmatter: DocumentFrontmatter = { ...frontmatter };
+    if (nextOverrides) nextFrontmatter.zone_page_numbering = nextOverrides;
+    else delete nextFrontmatter.zone_page_numbering;
+    onChangeFrontmatter(nextFrontmatter);
   };
 
   const handleChangeDocumentLang = (rawValue: string) => {
@@ -1388,6 +1410,46 @@ export const DocumentSettingsDrawer = React.memo(
                   <option value="body-reset">{st.pageNumberModeBodyReset}</option>
                   <option value="continuous">{st.pageNumberModeContinuous}</option>
                 </select>
+              </div>
+              <div className="space-y-2 border-t border-slate-800/80 pt-2">
+                <div className="text-[10px] font-semibold text-slate-300">{st.zonePageNumberingHeading}</div>
+                {zoneRows.map(({ zone, label }) => {
+                  const rule = zoneNumbering[zone];
+                  return (
+                    <div key={zone} className="space-y-1.5 rounded border border-slate-800/80 bg-slate-900/50 p-2">
+                      <div className="text-[10px] font-medium text-slate-300">{label}</div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <label htmlFor={`zone-${zone}-style`} className="mb-0.5 block text-[10px] text-slate-400">{st.zoneNumberStyle}</label>
+                          <select id={`zone-${zone}-style`} aria-label={format(st.zoneNumberStyleAria, { zone: label })} value={rule.style}
+                            onChange={(e) => { const v = e.target.value; if (v === "decimal" || v === "lower-roman" || v === "none" || v === "upper-roman") updateZoneRule(zone, { style: v satisfies PageNumberStyle }); }}
+                            className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+                            <option value="decimal">{st.zoneStyleDecimal}</option>
+                            <option value="lower-roman">{st.zoneStyleLowerRoman}</option>
+                            {rule.style === "upper-roman" && <option value="upper-roman">{st.pageNumberStyleUpperRoman}</option>}
+                            <option value="none">{st.zoneStyleNone}</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor={`zone-${zone}-start-mode`} className="mb-0.5 block text-[10px] text-slate-400">{st.zoneStartMode}</label>
+                          <select id={`zone-${zone}-start-mode`} aria-label={format(st.zoneStartModeAria, { zone: label })} value={rule.startMode}
+                            onChange={(e) => { const v = e.target.value; if (v === "restart" || v === "continue") updateZoneRule(zone, { startMode: v satisfies ZonePageStartMode }); }}
+                            className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-[11px] text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+                            <option value="restart">{st.zoneStartModeRestart}</option>
+                            <option value="continue">{st.zoneStartModeContinue}</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label htmlFor={`zone-${zone}-prefix`} className="shrink-0 text-[10px] text-slate-400">{st.zonePrefix}</label>
+                        <input id={`zone-${zone}-prefix`} type="text" maxLength={MAX_ZONE_PAGE_PREFIX_LENGTH}
+                          aria-label={format(st.zonePrefixAria, { zone: label })} placeholder={st.zonePrefixPlaceholder}
+                          value={rule.prefix} onChange={(e) => updateZoneRule(zone, { prefix: e.target.value })}
+                          className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-white placeholder:text-slate-600 focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400" />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

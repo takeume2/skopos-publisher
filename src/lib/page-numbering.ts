@@ -3,7 +3,7 @@ import type { DocumentZone, DocumentZoneKind } from "@/lib/document-zones";
 
 export type PageKind = "cover" | "frontmatter" | "body" | "backcover";
 export interface ComputedPageNumber { kind: PageKind; label: string | null; totalLabel: string | null; }
-export type PageNumberingConfig = Pick<DocumentFrontmatter, "frontmatter_page_number" | "page_number_mode" | "body_page_start">;
+export type PageNumberingConfig = Pick<DocumentFrontmatter, "frontmatter_page_number" | "page_number_mode" | "body_page_start" | "zone_page_numbering">;
 
 export type ZonePageStartMode = "restart" | "continue";
 export interface ZonePageNumberingRule { style: PageNumberStyle; startMode: ZonePageStartMode; start: number; prefix: string; }
@@ -11,6 +11,9 @@ export type ZonePageNumberingConfig = Record<DocumentZoneKind, ZonePageNumbering
 export type ZonePageNumberingOverrides = Partial<Record<DocumentZoneKind, Partial<ZonePageNumberingRule>>>;
 export type ZonePageKind = "cover" | DocumentZoneKind | "backcover";
 export interface ComputedZonePageNumber { kind: ZonePageKind; pageNumber: number | null; label: string | null; }
+
+export const DOCUMENT_ZONE_KINDS: readonly DocumentZoneKind[] = ["front", "main", "back"];
+export const MAX_ZONE_PAGE_PREFIX_LENGTH = 20;
 
 export const DEFAULT_ZONE_PAGE_NUMBERING: Readonly<ZonePageNumberingConfig> = {
   front: { style: "lower-roman", startMode: "restart", start: 1, prefix: "" },
@@ -46,6 +49,11 @@ export function hasExplicitDocumentZones(zones: readonly DocumentZone[] | undefi
   return zones.length > 1 || zones[0].zone !== "main" || zones[0].directiveLine !== null;
 }
 
+export function sanitizeZonePagePrefix(value: unknown, fallback = ""): string {
+  if (typeof value !== "string") return fallback;
+  return value.replace(/[\r\n\t\x00-\x1f\x7f]/g, "").slice(0, MAX_ZONE_PAGE_PREFIX_LENGTH);
+}
+
 export function normalizeZonePageNumberingRule(
   rule: Partial<ZonePageNumberingRule> | undefined,
   fallback: ZonePageNumberingRule
@@ -54,7 +62,7 @@ export function normalizeZonePageNumberingRule(
   const startMode: ZonePageStartMode = rule?.startMode === "restart" || rule?.startMode === "continue" ? rule.startMode : fallback.startMode;
   const rawStart = rule?.start ?? fallback.start;
   const start = Number.isFinite(rawStart) ? Math.max(1, Math.min(9999, Math.trunc(rawStart))) : fallback.start;
-  const prefix = typeof rule?.prefix === "string" ? rule.prefix : fallback.prefix;
+  const prefix = typeof rule?.prefix === "string" ? sanitizeZonePagePrefix(rule.prefix, fallback.prefix) : fallback.prefix;
   return { style, startMode, start, prefix };
 }
 
@@ -64,6 +72,43 @@ export function resolveZonePageNumberingConfig(overrides?: ZonePageNumberingOver
     main: normalizeZonePageNumberingRule(overrides?.main, DEFAULT_ZONE_PAGE_NUMBERING.main),
     back: normalizeZonePageNumberingRule(overrides?.back, DEFAULT_ZONE_PAGE_NUMBERING.back),
   };
+}
+
+export function compactZonePageNumberingOverrides(config: ZonePageNumberingConfig): ZonePageNumberingOverrides | undefined {
+  const out: ZonePageNumberingOverrides = {};
+  for (const zone of DOCUMENT_ZONE_KINDS) {
+    const rule = config[zone];
+    const def = DEFAULT_ZONE_PAGE_NUMBERING[zone];
+    const diff: Partial<ZonePageNumberingRule> = {};
+    if (rule.style !== def.style) diff.style = rule.style;
+    if (rule.startMode !== def.startMode) diff.startMode = rule.startMode;
+    if (rule.start !== def.start) diff.start = rule.start;
+    if (rule.prefix !== def.prefix) diff.prefix = rule.prefix;
+    if (Object.keys(diff).length > 0) out[zone] = diff;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function updateZonePageNumberingOverrides(
+  current: ZonePageNumberingOverrides | undefined,
+  zone: DocumentZoneKind,
+  patch: Partial<ZonePageNumberingRule>
+): ZonePageNumberingOverrides | undefined {
+  const resolved = resolveZonePageNumberingConfig(current);
+  const nextRule = normalizeZonePageNumberingRule({ ...resolved[zone], ...patch }, DEFAULT_ZONE_PAGE_NUMBERING[zone]);
+  return compactZonePageNumberingOverrides({ ...resolved, [zone]: nextRule });
+}
+
+export function areZonePageNumberingOverridesEqual(
+  a: ZonePageNumberingOverrides | undefined,
+  b: ZonePageNumberingOverrides | undefined
+): boolean {
+  if (a === b) return true;
+  const ra = resolveZonePageNumberingConfig(a);
+  const rb = resolveZonePageNumberingConfig(b);
+  return DOCUMENT_ZONE_KINDS.every((z) =>
+    ra[z].style === rb[z].style && ra[z].startMode === rb[z].startMode && ra[z].start === rb[z].start && ra[z].prefix === rb[z].prefix
+  );
 }
 
 export function computeZonePageNumbers(

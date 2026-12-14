@@ -374,4 +374,38 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
     expect(css).toContain("@page zone-back");
     expect(css).toContain(".doc-zone-back {\n      page: zone-back;\n      counter-reset: page 1;\n    }");
   });
+
+  it("applies frontmatter.zone_page_numbering in buildPagedMediaCss and lets explicit options.zoneNumbering override (#161)", () => {
+    const zones = parseDocumentZones(
+      [
+        "<!-- frontmatter -->",
+        "序文",
+        "<!-- mainmatter -->",
+        "本文",
+        "<!-- backmatter -->",
+        "付録",
+      ].join("\n")
+    );
+    const fmWithZones = {
+      ...DEFAULT_FRONTMATTER,
+      zone_page_numbering: {
+        front: { style: "none" as const },
+        main: { startMode: "continue" as const },
+        back: { style: "decimal" as const, startMode: "restart" as const, prefix: "A-" },
+      },
+    };
+
+    const cssFromFm = buildPagedMediaCss(fmWithZones, {}, { zones });
+    expect(cssFromFm).toContain("@page zone-front {\n      @bottom-right {\n        content: none;\n      }\n    }");
+    expect(cssFromFm).toContain(".doc-zone-main {\n      page: zone-main;\n    }");
+    expect(cssFromFm).toContain('content: "A-" counter(page, decimal);');
+    expect(cssFromFm).toContain(".doc-zone-back {\n      page: zone-back;\n      counter-reset: page 1;\n    }");
+
+    const cssWithExplicitOverride = buildPagedMediaCss(
+      fmWithZones,
+      {},
+      { zones, zoneNumbering: { back: { style: "lower-roman", startMode: "restart", prefix: "B-" } } }
+    );
+    expect(cssWithExplicitOverride).toContain('content: "B-" counter(page, lower-roman);');
+  });
 });

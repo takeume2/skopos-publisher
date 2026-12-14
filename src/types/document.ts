@@ -1,4 +1,5 @@
 import type { DocumentZone } from "@/lib/document-zones";
+import type { ZonePageNumberingOverrides } from "@/lib/page-numbering";
 
 export type DocumentLang = "ja" | "en";
 export type PageSize = "A4" | "A5" | "B5" | "Letter";
@@ -68,6 +69,7 @@ export interface DocumentFrontmatter {
   frontmatter_page_number: PageNumberStyle;
   page_number_mode: PageNumberMode;
   body_page_start: number;
+  zone_page_numbering?: ZonePageNumberingOverrides;
 }
 
 export const DEFAULT_FRONTMATTER: DocumentFrontmatter = {

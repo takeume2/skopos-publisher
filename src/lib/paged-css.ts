@@ -575,7 +575,7 @@ export function buildPagedMediaCss(
       `
       : "";
 
-  const zonePagedCss = buildZonePagedCss(options.zones, options.zoneNumbering);
+  const zonePagedCss = buildZonePagedCss(options.zones, options.zoneNumbering ?? fm.zone_page_numbering);
 
   const coverImageCss = `
       .doc-cover.has-cover-image {

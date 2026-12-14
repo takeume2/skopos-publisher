@@ -1,6 +1,16 @@
 import yaml from "js-yaml";
 import { parseSafeYamlRecord } from "./yaml-safe";
 import {
+  compactZonePageNumberingOverrides,
+  DEFAULT_ZONE_PAGE_NUMBERING,
+  DOCUMENT_ZONE_KINDS,
+  resolveZonePageNumberingConfig,
+  sanitizeZonePagePrefix,
+  type ZonePageNumberingOverrides,
+  type ZonePageNumberingRule,
+  type ZonePageStartMode,
+} from "./page-numbering";
+import {
   ConfidentialMode,
   CoverOverlayMode,
   DEFAULT_FRONTMATTER,
@@ -119,7 +129,10 @@ function asHeadingNumberingMode(value: unknown): HeadingNumberingMode {
   return DEFAULT_FRONTMATTER.heading_numbering;
 }
 
-function asPageNumberStyle(value: unknown): PageNumberStyle {
+function asPageNumberStyle(
+  value: unknown,
+  fallback: PageNumberStyle = DEFAULT_FRONTMATTER.frontmatter_page_number
+): PageNumberStyle {
   if (value === false) return "none";
   if (typeof value === "string") {
     const v = value.trim().toLowerCase();
@@ -128,7 +141,7 @@ function asPageNumberStyle(value: unknown): PageNumberStyle {
     if (v === "arabic") return "decimal";
     if (VALID_PAGE_NUMBER_STYLES.includes(v as PageNumberStyle)) return v as PageNumberStyle;
   }
-  return DEFAULT_FRONTMATTER.frontmatter_page_number;
+  return fallback;
 }
 
 function asPageNumberMode(value: unknown): PageNumberMode {
@@ -143,6 +156,34 @@ function asClampedInt(value: unknown, min: number, max: number, fallback: number
   if (value === undefined || value === null || value === "") return fallback;
   const num = Number(value);
   return Number.isFinite(num) ? Math.min(max, Math.max(min, Math.trunc(num))) : fallback;
+}
+
+function asZoneStartMode(value: unknown, fallback: ZonePageStartMode): ZonePageStartMode {
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (v === "restart" || v === "continue") return v;
+  }
+  return fallback;
+}
+
+function asZonePageNumbering(value: unknown): ZonePageNumberingOverrides | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const overrides: ZonePageNumberingOverrides = {};
+  for (const zone of DOCUMENT_ZONE_KINDS) {
+    const entry = record[zone];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const rawRule = entry as Record<string, unknown>;
+    const def = DEFAULT_ZONE_PAGE_NUMBERING[zone];
+    const parsed: Partial<ZonePageNumberingRule> = {
+      style: asPageNumberStyle(rawRule.style, def.style),
+      startMode: asZoneStartMode(rawRule.startMode ?? rawRule.start_mode, def.startMode),
+      start: asClampedInt(rawRule.start, 1, 9999, def.start),
+      prefix: sanitizeZonePagePrefix(rawRule.prefix, def.prefix),
+    };
+    overrides[zone] = parsed;
+  }
+  return compactZonePageNumberingOverrides(resolveZonePageNumberingConfig(overrides));
 }
 
 export interface ParseMarkdownDocumentOptions {
@@ -209,6 +250,8 @@ function normalizeFrontmatter(
       ? rawTocDepth
       : DEFAULT_FRONTMATTER.toc_depth;
 
+  const zonePageNumbering = asZonePageNumbering(raw.zone_page_numbering);
+
   return {
     title: asString(raw.title, DEFAULT_FRONTMATTER.title),
     subtitle: asString(raw.subtitle, DEFAULT_FRONTMATTER.subtitle),
@@ -270,6 +313,7 @@ function normalizeFrontmatter(
     frontmatter_page_number: asPageNumberStyle(raw.frontmatter_page_number),
     page_number_mode: asPageNumberMode(raw.page_number_mode),
     body_page_start: asClampedInt(raw.body_page_start, 1, 9999, DEFAULT_FRONTMATTER.body_page_start),
+    ...(zonePageNumbering ? { zone_page_numbering: zonePageNumbering } : {}),
   };
 }
 
@@ -316,6 +360,7 @@ export function parseMarkdownDocument(
 
 export function serializeFrontmatter(frontmatter: DocumentFrontmatter): string {
   const lang = asDocumentLang(frontmatter.lang);
+  const zonePageNumbering = asZonePageNumbering(frontmatter.zone_page_numbering);
   const ordered: DocumentFrontmatter = {
     title: frontmatter.title,
     subtitle: frontmatter.subtitle,
@@ -352,6 +397,7 @@ export function serializeFrontmatter(frontmatter: DocumentFrontmatter): string {
     frontmatter_page_number: frontmatter.frontmatter_page_number,
     page_number_mode: frontmatter.page_number_mode,
     body_page_start: frontmatter.body_page_start,
+    ...(zonePageNumbering ? { zone_page_numbering: zonePageNumbering } : {}),
   };
 
   const dumped = yaml.dump(ordered, {
