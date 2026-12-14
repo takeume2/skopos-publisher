@@ -191,4 +191,32 @@ describe("buildPagedMediaCss", () => {
     expect(css).toContain(".doc-body table.doc-table-fixed-cols th,");
     expect(css).toContain("overflow-wrap: break-word;");
   });
+
+  it("allows code blocks to split across pages while keeping the language header attached (#157)", () => {
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const wrapperMatch = css.match(/\.code-block-wrapper \{[\s\S]*?\n    \}/);
+    expect(wrapperMatch).not.toBeNull();
+    const wrapperRule = wrapperMatch![0];
+    expect(wrapperRule).toContain("break-inside: auto;");
+    expect(wrapperRule).toContain("page-break-inside: auto;");
+    expect(wrapperRule).not.toContain("break-inside: avoid;");
+    expect(wrapperRule).not.toContain("page-break-inside: avoid;");
+
+    const headerMatch = css.match(/\.code-block-header \{[\s\S]*?\n    \}/);
+    expect(headerMatch).not.toBeNull();
+    const headerRule = headerMatch![0];
+    expect(headerRule).toContain("break-after: avoid;");
+    expect(headerRule).toContain("page-break-after: avoid;");
+    expect(headerRule).toContain("break-inside: avoid;");
+    expect(headerRule).toContain("page-break-inside: avoid;");
+
+    const preMatch = css.match(/\.doc-body pre \{[\s\S]*?\n    \}/);
+    expect(preMatch).not.toBeNull();
+    const preRule = preMatch![0];
+    expect(preRule).toContain("break-inside: auto;");
+    expect(preRule).toContain("page-break-inside: auto;");
+    expect(preRule).not.toContain("break-inside: avoid;");
+    expect(preRule).not.toContain("page-break-inside: avoid;");
+  });
 });
