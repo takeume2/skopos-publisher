@@ -55,4 +55,75 @@ accent_color: "not-a-hex"
     expect(reparsed.frontmatter.heading_highlight).toBe("none");
     expect(reparsed.body.trim()).toBe("# 見出し\n\n段落");
   });
+
+  it("opens legacy documents without zone_page_numbering using defaults and omits default values on serialize (#161)", () => {
+    const legacyMd = `---
+title: "旧形式文書"
+---
+
+# 本文
+`;
+    const parsed = parseMarkdownDocument(legacyMd);
+    expect(parsed.frontmatter.zone_page_numbering).toBeUndefined();
+
+    const serialized = serializeFrontmatter(parsed.frontmatter);
+    expect(serialized).not.toContain("zone_page_numbering");
+  });
+
+  it("round-trips custom zone_page_numbering through YAML serialization and parsing (#161)", () => {
+    const nextFm = {
+      ...DEFAULT_FRONTMATTER,
+      zone_page_numbering: {
+        front: { style: "decimal" as const, prefix: "F-" },
+        main: { startMode: "continue" as const },
+        back: { style: "lower-roman" as const, startMode: "restart" as const, prefix: "A-" },
+      },
+    };
+    const updated = updateMarkdownFrontmatter("# 本文", nextFm);
+    expect(updated).toContain("zone_page_numbering:");
+
+    const reparsed = parseMarkdownDocument(updated);
+    expect(reparsed.frontmatter.zone_page_numbering).toEqual({
+      front: { style: "decimal", prefix: "F-" },
+      main: { startMode: "continue" },
+      back: { style: "lower-roman", startMode: "restart", prefix: "A-" },
+    });
+  });
+
+  it("normalizes and sanitizes invalid zone_page_numbering YAML values safely (#161)", () => {
+    const invalidRoot = parseMarkdownDocument(`---
+title: "Invalid Root"
+zone_page_numbering: "not-an-object"
+---
+
+# Body
+`);
+    expect(invalidRoot.frontmatter.zone_page_numbering).toBeUndefined();
+
+    const partialMd = `---
+title: "Partial"
+zone_page_numbering:
+  front:
+    style: "arabic"
+    start_mode: "continue"
+    prefix: "P-\\n1"
+  main:
+    style: "invalid-style"
+    startMode: "bogus"
+  back:
+    style: false
+    startMode: "restart"
+    prefix: "付録-"
+  extra_zone:
+    style: "none"
+---
+
+# Body
+`;
+    const parsed = parseMarkdownDocument(partialMd);
+    expect(parsed.frontmatter.zone_page_numbering).toEqual({
+      front: { style: "decimal", startMode: "continue", prefix: "P-1" },
+      back: { style: "none", startMode: "restart", prefix: "付録-" },
+    });
+  });
 });

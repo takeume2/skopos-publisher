@@ -701,7 +701,10 @@ function applyBodyPageNumbers(
   );
   const pageInfoMap = hasZonePages
     ? new Map(
-        computeZonePageNumbers(pages.map(classifyZonePageKind)).map((info, i) => [
+        computeZonePageNumbers(
+          pages.map(classifyZonePageKind),
+          config.zone_page_numbering
+        ).map((info, i) => [
           pages[i],
           { label: info.label, totalLabel: null as string | null },
         ])
@@ -1038,7 +1041,7 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
             logoUrl: resolvedLogo || undefined,
             coverImageUrl: resolvedCover || undefined,
             backCoverImageUrl: resolvedBackCover || undefined,
-          }, { locale, zones: compiled.zones });
+          }, { locale, zones: compiled.zones, zoneNumbering: fm.zone_page_numbering });
 
           const { Previewer } = await import("pagedjs");
 
@@ -1279,6 +1282,7 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
     frontmatter.frontmatter_page_number,
     frontmatter.page_number_mode,
     frontmatter.body_page_start,
+    frontmatter.zone_page_numbering,
     renderDocument,
   ]);
 

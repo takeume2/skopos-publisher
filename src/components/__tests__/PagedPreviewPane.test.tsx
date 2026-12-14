@@ -44,6 +44,7 @@ interface MockChunker {
 
 interface DeferredPreview {
   content: string;
+  stylesheets?: unknown;
   renderTo: HTMLElement;
   chunker: MockChunker;
   polisher: {
@@ -59,6 +60,8 @@ interface MockPageDef {
   headingId?: string;
   headingText?: string;
   bodyText: string;
+  extraClasses?: string[];
+  marginText?: string;
 }
 
 const previewQueue: DeferredPreview[] = [];
@@ -88,7 +91,9 @@ function populatePagedDom(
   pages.forEach((p, idx) => {
     const pageTop = idx * 1030;
     const pageEl = document.createElement("div");
-    pageEl.className = "pagedjs_page";
+    pageEl.className = p.extraClasses
+      ? ["pagedjs_page", ...p.extraClasses].join(" ")
+      : "pagedjs_page";
     pageEl.id = p.id;
     pageEl.getBoundingClientRect = () =>
       makeRect(100 + pageTop - getScrollTop(), 1000);
@@ -112,6 +117,15 @@ function populatePagedDom(
     contentEl.appendChild(para);
 
     pageEl.appendChild(contentEl);
+    if (p.marginText !== undefined) {
+      const marginBox = document.createElement("div");
+      marginBox.className = "pagedjs_margin-bottom-right";
+      const marginContent = document.createElement("div");
+      marginContent.className = "pagedjs_margin-content";
+      marginContent.textContent = p.marginText;
+      marginBox.appendChild(marginContent);
+      pageEl.appendChild(marginBox);
+    }
     wrapper.appendChild(pageEl);
   });
 
@@ -167,7 +181,7 @@ vi.mock("pagedjs", () => {
 
     preview(
       content: string,
-      _stylesheets?: unknown,
+      stylesheets?: unknown,
       renderTo?: HTMLElement
     ) {
       document.head.appendChild(this.polisher.styleEl);
@@ -175,6 +189,7 @@ vi.mock("pagedjs", () => {
         (resolve, reject) => {
           previewQueue.push({
             content,
+            stylesheets,
             renderTo: renderTo!,
             chunker: this.chunker,
             polisher: this.polisher,
@@ -978,5 +993,96 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
       fn(emptySplitRow, emptySourceRow, {})
     );
     expect(emptySplitTable.querySelector("colgroup")).toBeNull();
+  });
+
+  it("propagates frontmatter zone_page_numbering to preview CSS and computed zone page numbers (#161)", async () => {
+    const md = [
+      "---",
+      'title: "Zone Numbering Test"',
+      "cover: false",
+      "toc: false",
+      "back_cover: false",
+      "zone_page_numbering:",
+      "  front:",
+      '    style: "decimal"',
+      '    prefix: "F-"',
+      "  back:",
+      '    style: "decimal"',
+      '    startMode: "restart"',
+      '    prefix: "A-"',
+      "---",
+      "",
+      "<!-- frontmatter -->",
+      "# Preface",
+      "",
+      "<!-- mainmatter -->",
+      "# Body",
+      "",
+      "<!-- backmatter -->",
+      "# Appendix",
+    ].join("\n");
+
+    const { container } = render(
+      <PagedPreviewPane
+        documentId="doc-zone-1"
+        markdown={md}
+        frontmatter={{
+          ...DEFAULT_FRONTMATTER,
+          cover: false,
+          toc: false,
+          back_cover: false,
+          zone_page_numbering: {
+            front: { style: "decimal", prefix: "F-" },
+            back: { style: "decimal", startMode: "restart", prefix: "A-" },
+          },
+        }}
+        assets={{}}
+        autoUpdate={true}
+        onToggleAutoUpdate={vi.fn()}
+        showMarginGuides={false}
+        onToggleMarginGuides={vi.fn()}
+        layoutMode="single"
+        onLayoutModeChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    const current = previewQueue[0];
+    const cssEntry = (current.stylesheets as Array<Record<string, string>>)[0][
+      "paged-media.css"
+    ];
+    expect(cssEntry).toContain('content: "F-" counter(page, decimal);');
+    expect(cssEntry).toContain('content: "A-" counter(page, decimal);');
+    expect(cssEntry).toContain(".doc-zone-back {\n      page: zone-back;\n      counter-reset: page 1;\n    }");
+
+    await act(async () => {
+      current.resolve([
+        {
+          id: "page-front-1",
+          bodyText: "Preface",
+          extraClasses: ["pagedjs_zone-front_page"],
+          marginText: "__MD_PAGE__",
+        },
+        {
+          id: "page-main-1",
+          bodyText: "Body",
+          extraClasses: ["pagedjs_zone-main_page"],
+          marginText: "__MD_PAGE__",
+        },
+        {
+          id: "page-back-1",
+          bodyText: "Appendix",
+          extraClasses: ["pagedjs_zone-back_page"],
+          marginText: "__MD_PAGE__",
+        },
+      ]);
+    });
+
+    await waitFor(() => {
+      const marginTexts = Array.from(
+        container.querySelectorAll("#page-front-1 .pagedjs_margin-content, #page-main-1 .pagedjs_margin-content, #page-back-1 .pagedjs_margin-content")
+      ).map((el) => el.textContent);
+      expect(marginTexts).toEqual(["F-1", "1", "A-1"]);
+    });
   });
 });

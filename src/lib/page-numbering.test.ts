@@ -1,13 +1,18 @@
 import { describe, it, expect } from "vitest";
 import {
+  areZonePageNumberingOverridesEqual,
+  compactZonePageNumberingOverrides,
   computePageNumbers,
   computeZonePageNumbers,
   DEFAULT_ZONE_PAGE_NUMBERING,
   formatPageNumber,
   hasExplicitDocumentZones,
+  MAX_ZONE_PAGE_PREFIX_LENGTH,
   normalizeZonePageNumberingRule,
   resolveZonePageNumberingConfig,
+  sanitizeZonePagePrefix,
   toRomanNumeral,
+  updateZonePageNumberingOverrides,
   type ComputedPageNumber,
   type PageKind,
   type PageNumberingConfig,
@@ -689,5 +694,75 @@ describe("zone page numbering config and computation (#160)", () => {
       { kind: "front", pageNumber: 3999, label: "F-mmmcmxcix" },
       { kind: "front", pageNumber: 4000, label: "F-4000" },
     ]);
+  });
+});
+
+describe("zone page numbering override helpers (#161)", () => {
+  it("sanitizes prefixes by stripping control characters, preserving spaces, and enforcing max length", () => {
+    expect(sanitizeZonePagePrefix("A-")).toBe("A-");
+    expect(sanitizeZonePagePrefix("App ")).toBe("App ");
+    expect(sanitizeZonePagePrefix("A-\r\n\t\x00B")).toBe("A-B");
+    expect(sanitizeZonePagePrefix("x".repeat(MAX_ZONE_PAGE_PREFIX_LENGTH + 10))).toHaveLength(
+      MAX_ZONE_PAGE_PREFIX_LENGTH
+    );
+    expect(sanitizeZonePagePrefix(123, "fallback")).toBe("fallback");
+    expect(sanitizeZonePagePrefix(null, "fallback")).toBe("fallback");
+  });
+
+  it("compacts and updates overrides while removing default-matching fields", () => {
+    expect(compactZonePageNumberingOverrides(DEFAULT_ZONE_PAGE_NUMBERING)).toBeUndefined();
+
+    const step1 = updateZonePageNumberingOverrides(undefined, "back", {
+      startMode: "restart",
+      prefix: "A-",
+    });
+    expect(step1).toEqual({
+      back: { startMode: "restart", prefix: "A-" },
+    });
+
+    const step2 = updateZonePageNumberingOverrides(step1, "front", {
+      style: "none",
+    });
+    expect(step2).toEqual({
+      front: { style: "none" },
+      back: { startMode: "restart", prefix: "A-" },
+    });
+
+    const step3 = updateZonePageNumberingOverrides(step2, "front", {
+      style: "lower-roman",
+    });
+    expect(step3).toEqual({
+      back: { startMode: "restart", prefix: "A-" },
+    });
+
+    const resetAll = updateZonePageNumberingOverrides(step3, "back", {
+      startMode: "continue",
+      prefix: "",
+    });
+    expect(resetAll).toBeUndefined();
+  });
+
+  it("compares zone page numbering overrides semantically", () => {
+    expect(areZonePageNumberingOverridesEqual(undefined, undefined)).toBe(true);
+    expect(
+      areZonePageNumberingOverridesEqual(undefined, {
+        front: { style: "lower-roman", startMode: "restart", start: 1, prefix: "" },
+      })
+    ).toBe(true);
+    expect(
+      areZonePageNumberingOverridesEqual(
+        { back: { startMode: "restart", prefix: "A-" } },
+        { back: { startMode: "restart", prefix: "A-" } }
+      )
+    ).toBe(true);
+    expect(
+      areZonePageNumberingOverridesEqual(
+        { back: { startMode: "restart", prefix: "A-" } },
+        { back: { startMode: "restart", prefix: "B-" } }
+      )
+    ).toBe(false);
+    expect(
+      areZonePageNumberingOverridesEqual(undefined, { front: { style: "none" } })
+    ).toBe(false);
   });
 });

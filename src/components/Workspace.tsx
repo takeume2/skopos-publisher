@@ -53,6 +53,7 @@ import {
   type PreviewSyncMessage,
   type SyncedPreviewPrefs,
 } from "@/lib/preview-sync";
+import { areZonePageNumberingOverridesEqual } from "@/lib/page-numbering";
 import type { DocumentFrontmatter } from "@/types/document";
 import { DocumentSettingsDrawer } from "./DocumentSettingsDrawer";
 import { DocumentSidebar, SharedAssetRole } from "./DocumentSidebar";
@@ -108,12 +109,12 @@ function isFrontmatterEqual(
   const keysB = Object.keys(b) as Array<keyof DocumentFrontmatter>;
   if (keysA.length !== keysB.length) return false;
   for (const key of keysA) {
-    if (
-      !Object.prototype.hasOwnProperty.call(b, key) ||
-      !Object.is(a[key], b[key])
-    ) {
-      return false;
+    if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+    if (key === "zone_page_numbering") {
+      if (!areZonePageNumberingOverridesEqual(a.zone_page_numbering, b.zone_page_numbering)) return false;
+      continue;
     }
+    if (!Object.is(a[key], b[key])) return false;
   }
   return true;
 }
