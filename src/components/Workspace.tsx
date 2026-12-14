@@ -28,10 +28,10 @@ import {
   type Locale,
 } from "@/lib/i18n";
 import {
-  canMoveOutlineSection,
+  canMoveMultipleOutlineSections,
   extractOutlineHeadings,
   findActiveOutlineHeadingId,
-  moveOutlineSection,
+  moveMultipleOutlineSections,
   shiftMultipleOutlineHeadingLevels,
   type OutlineHeading,
   type OutlineHeadingLevelDelta,
@@ -628,19 +628,26 @@ export function Workspace() {
     [isPreviewPoppedOut, markdown, viewMode]
   );
 
-  const handleCanMoveOutlineSection = useCallback(
-    (sourceHeading: OutlineHeading, target: OutlineSectionMoveTarget) =>
-      canMoveOutlineSection(markdown, sourceHeading, target),
+  const handleCanMoveOutlineSections = useCallback(
+    (sourceHeadings: OutlineHeading[], target: OutlineSectionMoveTarget) =>
+      canMoveMultipleOutlineSections(markdown, sourceHeadings, target),
     [markdown]
   );
 
-  const handleMoveOutlineSection = useCallback(
-    (sourceHeading: OutlineHeading, target: OutlineSectionMoveTarget) => {
-      const previewResult = moveOutlineSection(markdown, sourceHeading, target);
+  const handleMoveOutlineSections = useCallback(
+    (sourceHeadings: OutlineHeading[], target: OutlineSectionMoveTarget) => {
+      if (sourceHeadings.length === 0) return;
+      const previewResult = moveMultipleOutlineSections(
+        markdown,
+        sourceHeadings,
+        target
+      );
       if (!previewResult) return;
 
       const sourceSnapshot = markdown;
-      const sourceHeadingSnapshot = { ...sourceHeading };
+      const sourceHeadingsSnapshot = sourceHeadings.map((heading) => ({
+        ...heading,
+      }));
       const targetSnapshot: OutlineSectionMoveTarget =
         target.position === "end"
           ? { position: "end" }
@@ -653,9 +660,9 @@ export function Workspace() {
           const result =
             docText === sourceSnapshot
               ? previewResult
-              : moveOutlineSection(
+              : moveMultipleOutlineSections(
                   docText,
-                  sourceHeadingSnapshot,
+                  sourceHeadingsSnapshot,
                   targetSnapshot
                 );
           if (!result) return null;
@@ -1299,8 +1306,8 @@ export function Workspace() {
           activeHeadingId={activeOutlineHeadingId}
           onSelectHeading={handleSelectOutlineHeading}
           onShiftHeadingLevels={handleShiftOutlineHeadingLevels}
-          canMoveSection={handleCanMoveOutlineSection}
-          onMoveSection={handleMoveOutlineSection}
+          canMoveSections={handleCanMoveOutlineSections}
+          onMoveSections={handleMoveOutlineSections}
           onSelectDocument={(docId) => void switchDocument(docId)}
           onCreateDocument={() => void createDocument()}
           onExportDocument={(docId) => void handleExportDocumentById(docId)}

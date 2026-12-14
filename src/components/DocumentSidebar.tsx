@@ -65,7 +65,9 @@ interface DocumentSidebarProps {
     delta: OutlineHeadingLevelDelta
   ) => void;
   canMoveSection?: (sourceHeading: OutlineHeading, target: OutlineSectionMoveTarget) => boolean;
+  canMoveSections?: (sourceHeadings: OutlineHeading[], target: OutlineSectionMoveTarget) => boolean;
   onMoveSection?: (sourceHeading: OutlineHeading, target: OutlineSectionMoveTarget) => void;
+  onMoveSections?: (sourceHeadings: OutlineHeading[], target: OutlineSectionMoveTarget) => void;
   onSelectDocument: (docId: string) => void;
   onCreateDocument: () => void;
   onExportDocument: (docId: string) => void;
@@ -105,7 +107,9 @@ export function DocumentSidebar({
   onShiftHeadingLevel,
   onShiftHeadingLevels,
   canMoveSection,
+  canMoveSections,
   onMoveSection,
+  onMoveSections,
   onSelectDocument,
   onCreateDocument,
   onExportDocument,
@@ -127,6 +131,7 @@ export function DocumentSidebar({
   const [selectedHeadingIds, setSelectedHeadingIds] = useState<string[]>([]);
   const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(null);
   const [draggedHeadingId, setDraggedHeadingId] = useState<string | null>(null);
+  const [draggedHeadingIds, setDraggedHeadingIds] = useState<string[]>([]);
   const [dropPreview, setDropPreview] = useState<OutlineDropPreview | null>(null);
   const sharedInputRef = useRef<HTMLInputElement>(null);
   const previewDialogRef = useRef<HTMLDialogElement>(null);
@@ -140,6 +145,7 @@ export function DocumentSidebar({
     setSelectedHeadingIds([]);
     setSelectionAnchorId(null);
     setDraggedHeadingId(null);
+    setDraggedHeadingIds([]);
     setDropPreview(null);
     setPreviewAsset(null);
     setPreviewDimensions(null);
@@ -303,12 +309,24 @@ export function DocumentSidebar({
     setSelectionAnchorId(heading.id);
   };
 
-  const canDragSections = Boolean(onMoveSection);
+  const canDragSections = Boolean(onMoveSections || onMoveSection);
   const draggedHeading = draggedHeadingId !== null ? headings.find((h) => h.id === draggedHeadingId) ?? null : null;
+  const draggedHeadingIdSet = new Set(draggedHeadingIds);
+  const draggedHeadings = draggedHeadingIds.length > 0 ? headings.filter((h) => draggedHeadingIdSet.has(h.id)) : [];
 
-  const isMoveAllowed = (source: OutlineHeading, target: OutlineSectionMoveTarget): boolean =>
-    Boolean(onMoveSection) &&
-    (canMoveSection ? canMoveSection(source, target) : target.position === "end" || target.heading.id !== source.id);
+  const isMoveAllowed = (sources: OutlineHeading[], target: OutlineSectionMoveTarget): boolean => {
+    if (sources.length === 0) return false;
+    if (sources.length > 1) {
+      if (!onMoveSections) return false;
+      if (canMoveSections) return canMoveSections(sources, target);
+      return target.position === "end" || !sources.some((source) => source.id === target.heading.id);
+    }
+    const [source] = sources;
+    if (!onMoveSections && !onMoveSection) return false;
+    if (canMoveSections) return canMoveSections(sources, target);
+    if (canMoveSection) return canMoveSection(source, target);
+    return target.position === "end" || target.heading.id !== source.id;
+  };
 
   const resolveHeadingDropPosition = (e: React.DragEvent<HTMLElement>): "before" | "after" => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -317,22 +335,31 @@ export function DocumentSidebar({
 
   const handleHeadingDragStart = (e: React.DragEvent<HTMLElement>, heading: OutlineHeading) => {
     if (!canDragSections) return;
+    const nextDraggedIds =
+      onMoveSections && hasMultiSelection && validSelectedIdSet.has(heading.id)
+        ? validSelectedHeadingIds
+        : [heading.id];
     setDraggedHeadingId(heading.id);
+    setDraggedHeadingIds(nextDraggedIds);
     setDropPreview(null);
     if (e.dataTransfer) {
       e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData?.(OUTLINE_DRAG_MIME, heading.id);
+      e.dataTransfer.setData?.(
+        OUTLINE_DRAG_MIME,
+        nextDraggedIds.length > 1 ? JSON.stringify(nextDraggedIds) : heading.id
+      );
     }
   };
 
   const resetDragState = () => {
     setDraggedHeadingId(null);
+    setDraggedHeadingIds([]);
     setDropPreview(null);
   };
 
   const applyDragOverTarget = (e: React.DragEvent<HTMLElement>, target: OutlineSectionMoveTarget) => {
-    if (!draggedHeading) return;
-    if (!isMoveAllowed(draggedHeading, target)) {
+    if (draggedHeadings.length === 0) return;
+    if (!isMoveAllowed(draggedHeadings, target)) {
       if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
       setDropPreview((prev) => (prev !== null ? null : prev));
       return;
@@ -351,23 +378,24 @@ export function DocumentSidebar({
   };
 
   const applyDropTarget = (e: React.DragEvent<HTMLElement>, target: OutlineSectionMoveTarget) => {
-    const source = draggedHeading;
+    const sources = draggedHeadings;
     resetDragState();
-    if (!source || !onMoveSection || !isMoveAllowed(source, target)) return;
+    if (sources.length === 0 || !isMoveAllowed(sources, target)) return;
     e.preventDefault();
     setSelectedHeadingIds([]);
     setSelectionAnchorId(null);
-    onMoveSection(source, target);
+    if (onMoveSections) onMoveSections(sources, target);
+    else if (sources.length === 1 && onMoveSection) onMoveSection(sources[0], target);
   };
 
   const handleHeadingDragOver = (e: React.DragEvent<HTMLLIElement>, targetHeading: OutlineHeading) => {
-    if (!draggedHeading) return;
+    if (draggedHeadings.length === 0) return;
     e.stopPropagation();
     applyDragOverTarget(e, { position: resolveHeadingDropPosition(e), heading: targetHeading });
   };
 
   const handleHeadingDrop = (e: React.DragEvent<HTMLLIElement>, targetHeading: OutlineHeading) => {
-    if (!draggedHeading) return;
+    if (draggedHeadings.length === 0) return;
     e.stopPropagation();
     const position =
       e.clientX === 0 && e.clientY === 0 && dropPreview && dropPreview.position !== "end" && dropPreview.headingId === targetHeading.id
@@ -377,7 +405,7 @@ export function DocumentSidebar({
   };
 
   const resolvedDropPreview = (() => {
-    if (!draggedHeading || !dropPreview) return null;
+    if (draggedHeadings.length === 0 || !dropPreview) return null;
     if (dropPreview.position === "end") {
       return headings.length > 0 ? { index: headings.length - 1, edge: "after" as const } : null;
     }
@@ -718,7 +746,7 @@ export function DocumentSidebar({
                     const isSelected = hasMultiSelection
                       ? isMultiSelected
                       : isActive;
-                    const isDragging = heading.id === draggedHeadingId;
+                    const isDragging = draggedHeadingIdSet.has(heading.id);
                     const previewEdge =
                       resolvedDropPreview?.index === index ? resolvedDropPreview.edge : null;
                     const indentPx = 8 + (heading.level - 1) * 10;
