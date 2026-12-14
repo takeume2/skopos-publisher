@@ -425,6 +425,46 @@ function cleanHeaderLabel(raw: string, index: number): string {
   return cleaned || `列${index + 1}`;
 }
 
+interface LineRange { lineNumber: number; from: number; to: number; }
+function lineAt(md: string, lineNumber: number, from: number, lf: number): LineRange {
+  return { lineNumber, from, to: lf === -1 ? md.length : lf > from && md.charCodeAt(lf - 1) === 13 ? lf - 1 : lf };
+}
+function getLineRange(md: string, target: number): LineRange | null {
+  let pos = 0;
+  for (let n = 1; n < target; n++) {
+    const lf = md.indexOf("\n", pos);
+    if (lf === -1) return null;
+    pos = lf + 1;
+  }
+  return lineAt(md, target, pos, md.indexOf("\n", pos));
+}
+function stepLine(md: string, cur: LineRange, dir: -1 | 1): LineRange | null {
+  if (dir === -1) {
+    if (cur.from === 0) return null;
+    const nl = cur.from - 1;
+    return lineAt(md, cur.lineNumber - 1, nl > 0 ? md.lastIndexOf("\n", nl - 1) + 1 : 0, nl);
+  }
+  const nl = cur.to < md.length && md.charCodeAt(cur.to) === 13 ? cur.to + 1 : cur.to;
+  return nl < md.length && md.charCodeAt(nl) === 10 ? lineAt(md, cur.lineNumber + 1, nl + 1, md.indexOf("\n", nl + 1)) : null;
+}
+function isInsideFence(md: string, startOffset: number, targetOffset: number): boolean {
+  let fence: { char: string; length: number } | null = null;
+  for (let pos = startOffset; pos < targetOffset; ) {
+    const bt = md.indexOf("```", pos), td = md.indexOf("~~~", pos);
+    const idx = bt !== -1 && bt < targetOffset && (td === -1 || bt < td) ? bt : td !== -1 && td < targetOffset ? td : -1;
+    if (idx === -1) break;
+    const lineStart = idx > 0 ? md.lastIndexOf("\n", idx - 1) + 1 : 0, nextLf = md.indexOf("\n", idx);
+    const line = md.slice(lineStart, lineAt(md, 0, lineStart, nextLf).to);
+    const m = lineStart >= startOffset ? line.match(FENCE_LINE_REGEX)?.[1] : undefined;
+    if (m) {
+      if (!fence) fence = { char: m[0], length: m.length };
+      else if (m[0] === fence.char && m.length >= fence.length && line.trim().length === m.length) fence = null;
+    }
+    pos = nextLf === -1 ? targetOffset : nextLf + 1;
+  }
+  return fence !== null;
+}
+
 /**
  * Detects a GFM Markdown table enclosing `cursorLine` (1-based), including
  * an immediately preceding `<!-- col-widths: ... -->` directive line.
@@ -434,98 +474,60 @@ export function detectTableAtCursorLine(
   markdown: string,
   cursorLine: number
 ): MarkdownTableContext | null {
-  if (!markdown || cursorLine < 1) return null;
-
-  const lines = markdown.split(/\r?\n/);
-  const totalLines = lines.length;
-  if (cursorLine > totalLines) return null;
-
-  let i = 0;
-
-  // Skip YAML frontmatter
-  if (lines[0]?.trim() === "---") {
-    for (let fmIdx = 1; fmIdx < totalLines; fmIdx++) {
-      if (lines[fmIdx].trim() === "---") {
-        i = fmIdx + 1;
-        break;
+  if (!markdown || !Number.isInteger(cursorLine) || cursorLine < 1) return null;
+  const cursor = getLineRange(markdown, cursorLine);
+  if (!cursor) return null;
+  const slice = (r: LineRange) => markdown.slice(r.from, r.to);
+  const text = slice(cursor), trimmed = text.trim();
+  const candidates: LineRange[] = [];
+  if (!trimmed) {
+    const prev = stepLine(markdown, cursor, -1);
+    const next = prev && COL_WIDTHS_LINE_REGEX.test(slice(prev)) ? stepLine(markdown, cursor, 1) : null;
+    if (next) candidates.push(next);
+  } else if (COL_WIDTHS_LINE_REGEX.test(text)) {
+    let probe = stepLine(markdown, cursor, 1);
+    if (probe && !slice(probe).trim()) probe = stepLine(markdown, probe, 1);
+    if (probe) candidates.push(probe);
+    if (trimmed.includes("|")) candidates.push(cursor);
+  } else if (trimmed.includes("|") && !FENCE_LINE_REGEX.test(text)) {
+    candidates.push(cursor);
+    if (isTableBodyRow(text)) {
+      for (let cur = stepLine(markdown, cursor, -1); cur; cur = stepLine(markdown, cur, -1)) {
+        const prevText = slice(cur);
+        if (isTableBodyRow(prevText)) candidates.push(cur);
+        else { if (prevText.includes("|") && !FENCE_LINE_REGEX.test(prevText)) candidates.push(cur); break; }
       }
+      candidates.reverse();
     }
   }
-
-  let activeFence: { char: string; length: number } | null = null;
-
-  while (i < totalLines) {
-    const line = lines[i];
-    const fenceMatch = line.match(FENCE_LINE_REGEX);
-    if (fenceMatch) {
-      const marker = fenceMatch[1];
-      if (!activeFence) {
-        activeFence = { char: marker[0], length: marker.length };
-      } else if (
-        marker[0] === activeFence.char &&
-        marker.length >= activeFence.length &&
-        line.trim().length === marker.length
-      ) {
-        activeFence = null;
-      }
-      i += 1;
-      continue;
-    }
-
-    if (activeFence) {
-      i += 1;
-      continue;
-    }
-
-    const headerCells = splitMarkdownTableRow(line);
-    if (
-      headerCells &&
-      headerCells.length >= 2 &&
-      i + 1 < totalLines &&
-      isDelimiterRow(lines[i + 1], headerCells.length)
-    ) {
-      const tableStartLine = i + 1; // 1-based
-      let endIdx = i + 1;
-      while (endIdx + 1 < totalLines && isTableBodyRow(lines[endIdx + 1])) {
-        endIdx += 1;
-      }
-      const tableEndLine = endIdx + 1; // 1-based
-
-      // Look for an immediately preceding <!-- col-widths: ... --> (allowing at most 1 blank line)
-      let directiveLine: number | null = null;
-      let widths: number[] | null = null;
-
-      let probeIdx = i - 1;
-      if (probeIdx >= 0 && lines[probeIdx].trim() === "") {
-        probeIdx -= 1;
-      }
-      if (probeIdx >= 0) {
-        const dirMatch = lines[probeIdx].match(COL_WIDTHS_LINE_REGEX);
-        if (dirMatch) {
-          directiveLine = probeIdx + 1; // 1-based
-          widths = resolveTableColumnWidths(dirMatch[1], headerCells.length);
+  let fm: { endLine: number; endOffset: number } | null = null;
+  for (const header of candidates) {
+    const headerText = slice(header);
+    const headerCells = FENCE_LINE_REGEX.test(headerText) ? null : splitMarkdownTableRow(headerText);
+    const delim = headerCells && headerCells.length >= 2 ? stepLine(markdown, header, 1) : null;
+    if (!headerCells || !delim || !isDelimiterRow(slice(delim), headerCells.length)) continue;
+    if (!fm) {
+      fm = { endLine: 0, endOffset: 0 };
+      const first = getLineRange(markdown, 1);
+      if (first && slice(first).trim() === "---") {
+        for (let cur = stepLine(markdown, first, 1); cur; cur = stepLine(markdown, cur, 1)) {
+          if (slice(cur).trim() === "---") { fm = { endLine: cur.lineNumber, endOffset: stepLine(markdown, cur, 1)?.from ?? markdown.length }; break; }
         }
       }
-
-      const activeStart = directiveLine ?? tableStartLine;
-      if (cursorLine >= activeStart && cursorLine <= tableEndLine) {
-        return {
-          headers: headerCells.map((cell, idx) => cleanHeaderLabel(cell, idx)),
-          columnCount: headerCells.length,
-          tableStartLine,
-          tableEndLine,
-          directiveLine,
-          widths,
-        };
-      }
-
-      i = endIdx + 1;
-      continue;
     }
-
-    i += 1;
+    if (header.lineNumber <= fm.endLine || isInsideFence(markdown, fm.endOffset, header.from)) continue;
+    let endRange = delim;
+    for (let cur = stepLine(markdown, endRange, 1); cur && isTableBodyRow(slice(cur)); cur = stepLine(markdown, endRange, 1)) endRange = cur;
+    const tableStartLine = header.lineNumber, tableEndLine = endRange.lineNumber;
+    let directiveLine: number | null = null, widths: number[] | null = null;
+    let probe = stepLine(markdown, header, -1);
+    if (probe && probe.lineNumber > fm.endLine && !slice(probe).trim()) probe = stepLine(markdown, probe, -1);
+    const dirMatch = probe && probe.lineNumber > fm.endLine ? slice(probe).match(COL_WIDTHS_LINE_REGEX) : null;
+    if (probe && dirMatch) { directiveLine = probe.lineNumber; widths = resolveTableColumnWidths(dirMatch[1], headerCells.length); }
+    if (cursorLine >= (directiveLine ?? tableStartLine) && cursorLine <= tableEndLine) {
+      return { headers: headerCells.map((cell, idx) => cleanHeaderLabel(cell, idx)), columnCount: headerCells.length, tableStartLine, tableEndLine, directiveLine, widths };
+    }
   }
-
   return null;
 }
 

@@ -5,6 +5,7 @@ import { ExternalLink } from "lucide-react";
 import {
   DocumentAssetSummary,
   DocumentSummary,
+  LayoutMode,
   SharedAssetSummary,
   useIndexedDbStorage,
 } from "@/hooks/useIndexedDbStorage";
@@ -180,7 +181,8 @@ export function Workspace() {
   const [splitPercent, setSplitPercent] = useState<number>(46);
   const [modalState, setModalState] = useState<ModalState>(null);
   const [importedFilename, setImportedFilename] = useState<string | null>(null);
-  const [cursorLine, setCursorLine] = useState<number>(1);
+  const [, bumpOutlineCursor] = useState<number>(0);
+  const cursorLineRef = useRef<number>(1);
   const [jumpRequest, setJumpRequest] = useState<EditorJumpRequest | null>(null);
   const [editRequest, setEditRequest] = useState<EditorTransformRequest | null>(null);
   const [restoreProgress, setRestoreProgress] = useState<{
@@ -287,10 +289,13 @@ export function Workspace() {
     () => extractOutlineHeadings(markdown),
     [markdown]
   );
-  const activeOutlineHeadingId = useMemo(
-    () => findActiveOutlineHeadingId(outlineHeadings, cursorLine),
-    [outlineHeadings, cursorLine]
-  );
+  const activeOutlineHeadingId = findActiveOutlineHeadingId(outlineHeadings, cursorLineRef.current);
+  const outlineSyncRef = useRef({ headings: outlineHeadings, activeId: activeOutlineHeadingId });
+  outlineSyncRef.current = { headings: outlineHeadings, activeId: activeOutlineHeadingId };
+  const setCursorLine = useCallback((line: number) => {
+    cursorLineRef.current = line;
+    if (findActiveOutlineHeadingId(outlineSyncRef.current.headings, line) !== outlineSyncRef.current.activeId) bumpOutlineCursor((n) => n + 1);
+  }, []);
   const unresolvedAssets = useMemo(
     () => extractUnresolvedAssetRefs(markdown, assets),
     [markdown, assets]
@@ -514,7 +519,7 @@ export function Workspace() {
         syncChannelRef.current = null;
       }
     };
-  }, [isLoaded, postCurrentSyncState, postPreviewMessage]);
+  }, [isLoaded, postCurrentSyncState, postPreviewMessage, setCursorLine]);
 
   useEffect(() => {
     if (!isPreviewPoppedOut) return;
@@ -621,7 +626,7 @@ export function Workspace() {
 
   useEffect(() => {
     setImportedFilename(null);
-    setCursorLine(1);
+    cursorLineRef.current = 1; bumpOutlineCursor((n) => n + 1);
     setJumpRequest(null);
     setEditRequest(null);
     setRestoreNotice(null);
@@ -636,7 +641,7 @@ export function Workspace() {
         setViewMode("split");
       }
     },
-    [isPreviewPoppedOut, viewMode]
+    [isPreviewPoppedOut, setCursorLine, viewMode]
   );
 
   const handleShiftOutlineHeadingLevels = useCallback(
@@ -1319,6 +1324,16 @@ export function Workspace() {
   const handleRequestDeleteSharedAsset = useCallback((asset: SharedAssetSummary) => { setModalState({ kind: "delete-shared-asset", asset }); }, []);
   const handleRequestDeleteAllSharedAssets = useCallback(() => { setModalState({ kind: "delete-all-shared-assets", count: sidebarActionRef.current.sharedAssetCount }); }, []);
 
+  const handleToggleAutoUpdate = useCallback((val: boolean) => { void updatePrefsRef.current({ autoUpdate: val }); }, []);
+  const handleToggleMarginGuides = useCallback((val: boolean) => { void updatePrefsRef.current({ showMarginGuides: val }); }, []);
+  const handleLayoutModeChange = useCallback((mode: LayoutMode) => { void updatePrefsRef.current({ layoutMode: mode }); }, []);
+  const handleDismissRestoreNotice = useCallback(() => { setRestoreNotice(null); }, []);
+  const previewHeaderRightExtra = useMemo(() => (
+    <button type="button" onClick={handleOpenPopoutPreview} title={dict.preview.popoutButtonTitle} aria-label={dict.preview.popoutButtonAria} className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 transition hover:border-sky-500/60 hover:bg-zinc-700 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
+      <ExternalLink className="h-3 w-3" /><span className="preview-cq-label">{dict.preview.popoutButtonLabel}</span>
+    </button>
+  ), [dict.preview.popoutButtonAria, dict.preview.popoutButtonLabel, dict.preview.popoutButtonTitle, handleOpenPopoutPreview]);
+
   const handleJumpToPreflightLine = useCallback(
     (line: number) => {
       closeModal();
@@ -1329,7 +1344,7 @@ export function Workspace() {
         setViewMode("split");
       }
     },
-    [closeModal, isPreviewPoppedOut, viewMode]
+    [closeModal, isPreviewPoppedOut, setCursorLine, viewMode]
   );
 
   const startResize = useCallback(() => {
@@ -1489,38 +1504,23 @@ export function Workspace() {
               ref={previewPaneRef}
               documentId={activeDocId}
               markdown={markdown}
-              frontmatter={parsed.frontmatter}
+              frontmatter={stableFrontmatter}
               assets={assets}
               autoUpdate={prefs.autoUpdate}
-              onToggleAutoUpdate={(val) => updatePrefs({ autoUpdate: val })}
+              onToggleAutoUpdate={handleToggleAutoUpdate}
               showMarginGuides={prefs.showMarginGuides}
-              onToggleMarginGuides={(val) =>
-                updatePrefs({ showMarginGuides: val })
-              }
+              onToggleMarginGuides={handleToggleMarginGuides}
               layoutMode={prefs.layoutMode}
-              onLayoutModeChange={(mode) => updatePrefs({ layoutMode: mode })}
+              onLayoutModeChange={handleLayoutModeChange}
               unresolvedAssets={unresolvedAssets}
               onDropFileOnPlaceholder={handleDropFileOnPlaceholder}
               onDropFilesOnPreview={handleDropFilesOnPreview}
               restoreProgress={restoreProgress}
               restoreNotice={restoreNotice}
-              onDismissRestoreNotice={() => setRestoreNotice(null)}
+              onDismissRestoreNotice={handleDismissRestoreNotice}
               assetRestoreNonce={assetRestoreNonce}
               suspendAutoRender={isPreviewPoppedOut}
-              headerRightExtra={
-                <button
-                  type="button"
-                  onClick={handleOpenPopoutPreview}
-                  title={dict.preview.popoutButtonTitle}
-                  aria-label={dict.preview.popoutButtonAria}
-                  className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-[11px] text-zinc-200 transition hover:border-sky-500/60 hover:bg-zinc-700 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  <span className="preview-cq-label">
-                    {dict.preview.popoutButtonLabel}
-                  </span>
-                </button>
-              }
+              headerRightExtra={previewHeaderRightExtra}
             />
           </div>
         </div>

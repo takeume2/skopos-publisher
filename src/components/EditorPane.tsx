@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import CodeMirror, { ReactCodeMirrorRef } from "@uiw/react-codemirror";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
@@ -16,6 +16,7 @@ import { findEmbeddedBase64Images, type Base64AssetReplacement } from "@/lib/ext
 import {
   computeColWidthsDirectiveEdit,
   detectTableAtCursorLine,
+  type MarkdownTableContext,
 } from "@/lib/table-col-widths";
 import { FormatSnippet, FormatToolbar } from "./FormatToolbar";
 import { useI18n } from "./I18nProvider";
@@ -51,7 +52,21 @@ interface EditorPaneProps {
   onCursorLineChange?: (line: number) => void;
 }
 
-export function EditorPane({
+interface CursorPositionHandle { update: (line: number, col: number) => void; }
+const CursorPositionDisplay = React.memo(function CursorPositionDisplay({ ref }: { ref?: React.Ref<CursorPositionHandle> }) {
+  const { dict, format } = useI18n();
+  const [cursor, setCursor] = useState({ line: 1, col: 1 });
+  useImperativeHandle(ref, () => ({ update: (line, col) => setCursor((prev) => (prev.line === line && prev.col === col ? prev : { line, col })) }), []);
+  return <div>{format(dict.editor.cursorPosition, { line: cursor.line, col: cursor.col })}</div>;
+});
+function isTableContextEqual(a: MarkdownTableContext | null, b: MarkdownTableContext | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.tableStartLine !== b.tableStartLine || a.tableEndLine !== b.tableEndLine || a.directiveLine !== b.directiveLine || a.columnCount !== b.columnCount || a.headers.length !== b.headers.length) return false;
+  const aw = a.widths, bw = b.widths;
+  return a.headers.every((h, i) => h === b.headers[i]) && (aw === bw || (aw !== null && bw !== null && aw.length === bw.length && aw.every((w, i) => w === bw[i])));
+}
+
+export const EditorPane = React.memo(function EditorPane({
   value,
   onChange,
   onUploadImage,
@@ -70,9 +85,10 @@ export function EditorPane({
   const lastHandledEditIdRef = useRef<number | null>(null);
   const pendingEditRef = useRef<EditorTransformRequest | null>(null);
   const lastReportedLineRef = useRef<number>(1);
+  const cursorLineRef = useRef<number>(1);
+  const cursorDisplayRef = useRef<CursorPositionHandle>(null);
   const onCursorLineChangeRef = useRef(onCursorLineChange);
   onCursorLineChangeRef.current = onCursorLineChange;
-  const [cursorInfo, setCursorInfo] = useState({ line: 1, col: 1 });
   const [dropNotice, setDropNotice] = useState<string | null>(null);
   const [isColWidthsOpen, setIsColWidthsOpen] = useState<boolean>(false);
   const [isExtractingBase64, setIsExtractingBase64] = useState<boolean>(false);
@@ -80,10 +96,11 @@ export function EditorPane({
   valueRef.current = value;
   const embeddedBase64Count = useMemo(() => findEmbeddedBase64Images(value).length, [value]);
 
-  const activeTableContext = useMemo(
-    () => detectTableAtCursorLine(value, cursorInfo.line),
-    [cursorInfo.line, value]
-  );
+  const [activeTableContext, setActiveTableContext] = useState<MarkdownTableContext | null>(() => detectTableAtCursorLine(value, 1));
+  const syncActiveTableContext = useCallback((docText: string, line: number) => {
+    const next = detectTableAtCursorLine(docText, line);
+    setActiveTableContext((prev) => (isTableContextEqual(prev, next) ? prev : next));
+  }, []);
 
   useEffect(() => {
     if (!activeTableContext && isColWidthsOpen) {
@@ -151,13 +168,15 @@ export function EditorPane({
       }
       view.focus();
 
-      setCursorInfo({ line: clampedLine, col: 1 });
+      cursorLineRef.current = clampedLine;
+      cursorDisplayRef.current?.update(clampedLine, 1);
+      syncActiveTableContext(valueRef.current, clampedLine);
       if (lastReportedLineRef.current !== clampedLine) {
         lastReportedLineRef.current = clampedLine;
         onCursorLineChangeRef.current?.(clampedLine);
       }
     },
-    []
+    [syncActiveTableContext]
   );
 
   useEffect(() => {
@@ -173,6 +192,8 @@ export function EditorPane({
       pendingJumpRef.current = jumpRequest;
     }
   }, [executeJumpToLine, jumpRequest]);
+
+  useEffect(() => { syncActiveTableContext(value, cursorLineRef.current); }, [syncActiveTableContext, value]);
 
   const applyEditorChanges = useCallback(
     (view: EditorView, request: EditorTransformRequest) => {
@@ -420,10 +441,11 @@ export function EditorPane({
         if (update.selectionSet || update.docChanged) {
           const head = update.state.selection.main.head;
           const line = update.state.doc.lineAt(head);
-          setCursorInfo({
-            line: line.number,
-            col: head - line.from + 1,
-          });
+          cursorDisplayRef.current?.update(line.number, head - line.from + 1);
+          if (cursorLineRef.current !== line.number) {
+            cursorLineRef.current = line.number;
+            syncActiveTableContext(valueRef.current, line.number);
+          }
           if (lastReportedLineRef.current !== line.number) {
             lastReportedLineRef.current = line.number;
             onCursorLineChangeRef.current?.(line.number);
@@ -431,7 +453,7 @@ export function EditorPane({
         }
       }),
     ],
-    [handleFileDropEvent, insertImageFile, onUploadImage]
+    [handleFileDropEvent, insertImageFile, onUploadImage, syncActiveTableContext]
   );
 
   const lineCount = useMemo(() => {
@@ -545,13 +567,8 @@ export function EditorPane({
             </button>
           )}
         </div>
-        <div>
-          {format(ed.cursorPosition, {
-            line: cursorInfo.line,
-            col: cursorInfo.col,
-          })}
-        </div>
+        <CursorPositionDisplay ref={cursorDisplayRef} />
       </div>
     </div>
   );
-}
+});
