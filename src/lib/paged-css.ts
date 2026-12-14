@@ -2016,8 +2016,8 @@ export function buildPagedMediaCss(
       border: 0.5pt solid var(--doc-border);
       border-radius: 1.5mm;
       overflow: hidden;
-      break-inside: avoid;
-      page-break-inside: avoid;
+      break-inside: auto;
+      page-break-inside: auto;
     }
 
     .code-block-header {
@@ -2030,6 +2030,10 @@ export function buildPagedMediaCss(
       font-family: var(--doc-font-mono);
       font-size: 7.5pt;
       border-bottom: 0.5pt solid var(--doc-border);
+      break-inside: avoid;
+      page-break-inside: avoid;
+      break-after: avoid;
+      page-break-after: avoid;
     }
 
     .code-lang {
@@ -2047,8 +2051,8 @@ export function buildPagedMediaCss(
       overflow-x: auto;
       white-space: pre-wrap;
       word-break: break-word;
-      break-inside: avoid;
-      page-break-inside: avoid;
+      break-inside: auto;
+      page-break-inside: auto;
     }
 
     .doc-body pre code {
