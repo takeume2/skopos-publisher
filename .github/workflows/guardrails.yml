@@ -7,6 +7,7 @@ on:
 
 jobs:
   check-limits:
+    if: startsWith(github.head_ref, 'ai/')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -14,34 +15,45 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify Paths and PR Size
+      - name: Verify Paths, Test Integrity, and PR Size
         run: |
           BASE_SHA=${{ github.event.pull_request.base.sha }}
           HEAD_SHA=${{ github.event.pull_request.head.sha }}
 
-          echo "Comparing $BASE_SHA to $HEAD_SHA"
-
-          CHANGED_FILES=$(git diff --name-only $BASE_SHA $HEAD_SHA)
-          echo -e "Changed files:\n$CHANGED_FILES"
-
-          RESTRICTED_PATTERN="^(package\.json|package-lock\.json|\.github/.*|.*\.test\..*|.*\.spec\..*|__tests__/.*)$"
-
+          # 1. システム・依存関係ファイルの変更は一律禁止
+          CHANGED_FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          SYSTEM_RESTRICTED="^(package\.json|package-lock\.json|\.github/.*)$"
           for FILE in $CHANGED_FILES; do
-            if [[ $FILE =~ $RESTRICTED_PATTERN ]]; then
-              echo "::error::Guardrail Violation: 禁止されたパス ($FILE) の変更を検知しました。"
+            if [[ $FILE =~ $SYSTEM_RESTRICTED ]]; then
+              echo "::error::Guardrail Violation: 禁止されたシステムパス ($FILE) の変更を検知しました。"
               exit 1
             fi
           done
 
-          INSERTIONS=$(git diff --shortstat $BASE_SHA $HEAD_SHA | grep -oE '[0-9]+ insertion' | awk '{print $1}' || echo 0)
-          DELETIONS=$(git diff --shortstat $BASE_SHA $HEAD_SHA | grep -oE '[0-9]+ deletion' | awk '{print $1}' || echo 0)
-          TOTAL_CHANGES=$((INSERTIONS + DELETIONS))
+          # 2. 第1層テストのチート防止（.skip / .only / .todo の禁止）
+          TEST_FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -E '(.*\.test\..*|.*\.spec\..*|__tests__/.*)' || true)
+          for TFILE in $TEST_FILES; do
+            if [ -f "$TFILE" ]; then
+              if grep -nE '\b(it|test|describe)\.(skip|only|todo)\s*\(' "$TFILE"; then
+                echo "::error::Guardrail Violation: テストの skip / only / todo は禁止されています ($TFILE)。"
+                exit 1
+              fi
+            fi
+          done
 
-          echo "Total changes: $TOTAL_CHANGES lines"
-
-          if [ "$TOTAL_CHANGES" -gt 300 ]; then
-            echo "::error::Guardrail Violation: 変更規模 ($TOTAL_CHANGES 行) が上限の300行を超過しています。"
+          # 3. アサーション総数（expect）の減少防止（テスト削除・緩和による手抜き対策）
+          REMOVED_EXPECTS=$(git diff "$BASE_SHA" "$HEAD_SHA" -- '*.test.*' '*.spec.*' '__tests__/*' | grep -E '^-.*\bexpect\s*\(' | wc -l)
+          ADDED_EXPECTS=$(git diff "$BASE_SHA" "$HEAD_SHA" -- '*.test.*' '*.spec.*' '__tests__/*' | grep -E '^\+.*\bexpect\s*\(' | wc -l)
+          echo "Test assertions diff: -$REMOVED_EXPECTS / +$ADDED_EXPECTS"
+          if [ "$ADDED_EXPECTS" -lt "$REMOVED_EXPECTS" ]; then
+            echo "::error::Guardrail Violation: テスト内の expect() アサーション総数が減少しています (-$REMOVED_EXPECTS / +$ADDED_EXPECTS)。"
             exit 1
           fi
 
-          echo "Guardrail checks passed."
+          # 4. プロダクションコードのみの変更行数制限（上限 300行）
+          PROD_CHANGES=$(git diff --numstat "$BASE_SHA" "$HEAD_SHA" -- ':!*.test.*' ':!*.spec.*' ':!__tests__/*' | awk '{add+=$1; del+=$2} END {print add+del+0}')
+          echo "Production code changed lines: $PROD_CHANGES"
+          if [ "$PROD_CHANGES" -gt 300 ]; then
+            echo "::error::Guardrail Violation: プロダクションコードの変更行数 ($PROD_CHANGES) が上限300行を超えています。"
+            exit 1
+          fi
