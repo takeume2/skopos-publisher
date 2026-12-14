@@ -81,7 +81,7 @@ function resolveStaticAssetSrc(asset: unknown): string {
 
 const SKOPOS_LOGO_SRC = resolveStaticAssetSrc(skoposLogo);
 
-export function TopToolbar({
+export const TopToolbar = React.memo(function TopToolbar({
   title,
   saveStatus,
   viewMode,
@@ -378,4 +378,4 @@ export function TopToolbar({
       </div>
     </header>
   );
-}
+});
