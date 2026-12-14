@@ -317,6 +317,42 @@ describe("buildPagedMediaCss", () => {
     expect(splitFromPreRule).toContain("border-top-right-radius: 0;");
   });
 
+  it("overrides highlight.js overflow-x: auto on pre code.hljs and keeps wrapped code attached to its header (#171)", () => {
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const preCodeMatch = css.match(
+      /\.doc-body pre code,\s*\.doc-body pre code\.hljs \{[\s\S]*?\n    \}/
+    );
+    expect(preCodeMatch).not.toBeNull();
+    const preCodeRule = preCodeMatch![0];
+    expect(preCodeRule).toContain("display: block;");
+    expect(preCodeRule).toContain("overflow: visible;");
+    expect(preCodeRule).toContain("overflow-x: visible;");
+    expect(preCodeRule).toContain("overflow-y: visible;");
+    expect(preCodeRule).toContain("background: transparent;");
+    expect(preCodeRule).toContain("border: none;");
+    expect(preCodeRule).toContain("padding: 0;");
+    expect(preCodeRule).toContain("break-inside: auto;");
+    expect(preCodeRule).toContain("page-break-inside: auto;");
+    expect(preCodeRule).not.toContain("overflow-x: auto;");
+    expect(preCodeRule).not.toContain("overflow: hidden;");
+    expect(preCodeRule).not.toContain("break-inside: avoid;");
+
+    const wrappedCodeMatch = css.match(
+      /\.code-block-wrapper > pre > code \{[\s\S]*?\n    \}/
+    );
+    expect(wrappedCodeMatch).not.toBeNull();
+    const wrappedCodeRule = wrappedCodeMatch![0];
+    expect(wrappedCodeRule).toContain("break-before: avoid;");
+    expect(wrappedCodeRule).toContain("page-break-before: avoid;");
+
+    const emptySplitPreMatch = css.match(
+      /\.doc-body pre\[data-split-to\]:has\(> code:empty\),\s*\.doc-body pre\[data-split-from\]:has\(> code:empty\) \{[\s\S]*?\n    \}/
+    );
+    expect(emptySplitPreMatch).not.toBeNull();
+    expect(emptySplitPreMatch![0]).toContain("display: none;");
+  });
+
   it("produces byte-for-byte identical CSS for documents without zone directives (#160)", () => {
     const baselineCss = buildPagedMediaCss(DEFAULT_FRONTMATTER);
     const implicitZones = parseDocumentZones("# Title\n\nPlain body text.");
