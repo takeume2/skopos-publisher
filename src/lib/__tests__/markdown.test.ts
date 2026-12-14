@@ -774,4 +774,36 @@ back_cover: false
     expect(compiled.tocEntries.map((e) => e.text)).toEqual(["概要", "概要", "付録A"]);
     expect(compiled.tocEntries[0].id).not.toBe(compiled.tocEntries[1].id);
   });
+
+  it("marks TOC nav with data-doc-zone='front' only when explicit zone directives are present (#162)", async () => {
+    const withZones = await compileMarkdownToHtml(`---
+title: "ゾーンあり"
+cover: false
+toc: true
+back_cover: false
+---
+
+<!-- frontmatter -->
+# 序文
+
+<!-- mainmatter -->
+# 本文
+`);
+    expect(withZones.html).toContain('<nav class="doc-toc" data-doc-zone="front" aria-label="目次">');
+    expect(withZones.html.indexOf('class="doc-toc"')).toBeLessThan(
+      withZones.html.indexOf('<main class="doc-body">')
+    );
+
+    const withoutZones = await compileMarkdownToHtml(`---
+title: "ゾーンなし"
+cover: false
+toc: true
+back_cover: false
+---
+
+# 本文
+`);
+    expect(withoutZones.html).toContain('<nav class="doc-toc" aria-label="目次">');
+    expect(withoutZones.html).not.toContain('data-doc-zone="front"');
+  });
 });

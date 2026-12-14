@@ -1626,10 +1626,12 @@ function formatTocTextHtml(text: string): string {
 function buildTocHtml(
   fm: DocumentFrontmatter,
   entries: TocEntry[],
-  locale: Locale = "ja"
+  locale: Locale = "ja",
+  inFrontZone = false
 ): string {
   if (!fm.toc) return "";
   const mdDict = getDictionary(locale).markdown;
+  const zoneAttr = inFrontZone ? ' data-doc-zone="front"' : "";
 
   const itemsHtml =
     entries.length > 0
@@ -1650,7 +1652,7 @@ function buildTocHtml(
         )}</li>`;
 
   return `
-    <nav class="doc-toc" aria-label="${escapeHtml(mdDict.tocAria)}">
+    <nav class="doc-toc"${zoneAttr} aria-label="${escapeHtml(mdDict.tocAria)}">
       <h2 class="toc-heading">${escapeHtml(mdDict.tocHeading)}</h2>
       <ul class="toc-list">
         ${itemsHtml}
@@ -2657,7 +2659,7 @@ export async function compileMarkdownToHtml(
     : "";
 
   const coverHtml = buildCoverHtml(frontmatter, logoSrc, coverImageSrc).trim();
-  const tocHtml = buildTocHtml(frontmatter, tocEntries, docLang).trim();
+  const tocHtml = buildTocHtml(frontmatter, tocEntries, docLang, hasZones).trim();
   const backCoverHtml = buildBackCoverHtml(
     frontmatter,
     backCoverImageSrc

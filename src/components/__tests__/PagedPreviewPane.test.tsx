@@ -62,6 +62,8 @@ interface MockPageDef {
   bodyText: string;
   extraClasses?: string[];
   marginText?: string;
+  tocTargets?: string[];
+  tocZoneFront?: boolean;
 }
 
 const previewQueue: DeferredPreview[] = [];
@@ -108,6 +110,21 @@ function populatePagedDom(
       h2.getBoundingClientRect = () =>
         makeRect(100 + pageTop + 60 - getScrollTop(), 40);
       contentEl.appendChild(h2);
+    }
+
+    if (p.tocTargets) {
+      const nav = document.createElement("nav");
+      nav.className = "doc-toc";
+      if (p.tocZoneFront) {
+        nav.setAttribute("data-doc-zone", "front");
+      }
+      for (const targetId of p.tocTargets) {
+        const span = document.createElement("span");
+        span.className = "toc-page-num";
+        span.setAttribute("data-target-id", targetId);
+        nav.appendChild(span);
+      }
+      contentEl.appendChild(nav);
     }
 
     const para = document.createElement("p");
@@ -1083,6 +1100,300 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
         container.querySelectorAll("#page-front-1 .pagedjs_margin-content, #page-main-1 .pagedjs_margin-content, #page-back-1 .pagedjs_margin-content")
       ).map((el) => el.textContent);
       expect(marginTexts).toEqual(["F-1", "1", "A-1"]);
+    });
+  });
+
+  it("includes TOC in front zone roman numbering and resolves cross-zone TOC page references (#162)", async () => {
+    const md = [
+      "---",
+      'title: "Zone TOC Test"',
+      "cover: true",
+      "toc: true",
+      "back_cover: true",
+      "zone_page_numbering:",
+      "  back:",
+      '    style: "decimal"',
+      '    startMode: "restart"',
+      '    prefix: "A-"',
+      "---",
+      "",
+      "<!-- frontmatter -->",
+      "# Preface",
+      "",
+      "<!-- mainmatter -->",
+      "# Chapter 1",
+      "",
+      "# Chapter 2",
+      "",
+      "<!-- backmatter -->",
+      "# Appendix A",
+    ].join("\n");
+
+    const { container } = render(
+      <PagedPreviewPane
+        documentId="doc-zone-toc-1"
+        markdown={md}
+        frontmatter={{
+          ...DEFAULT_FRONTMATTER,
+          cover: true,
+          toc: true,
+          back_cover: true,
+          zone_page_numbering: {
+            back: { style: "decimal", startMode: "restart", prefix: "A-" },
+          },
+        }}
+        assets={{}}
+        autoUpdate={true}
+        onToggleAutoUpdate={vi.fn()}
+        showMarginGuides={false}
+        onToggleMarginGuides={vi.fn()}
+        layoutMode="single"
+        onLayoutModeChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    const current = previewQueue[0];
+    expect(current.content).toContain('<nav class="doc-toc" data-doc-zone="front"');
+    const cssEntry = (current.stylesheets as Array<Record<string, string>>)[0][
+      "paged-media.css"
+    ];
+    expect(cssEntry).toContain(".doc-toc {\n      page: zone-front;\n      counter-reset: page 1;\n    }");
+    expect(cssEntry).toContain(".doc-zone-front {\n      page: zone-front;\n    }");
+
+    await act(async () => {
+      current.resolve([
+        {
+          id: "page-cover",
+          bodyText: "Cover",
+          extraClasses: ["pagedjs_cover_page"],
+        },
+        {
+          id: "page-toc-1",
+          bodyText: "TOC p1",
+          extraClasses: ["pagedjs_zone-front_page"],
+          marginText: "__MD_PAGE__",
+          tocTargets: ["preface", "ch-1"],
+          tocZoneFront: true,
+        },
+        {
+          id: "page-toc-2",
+          bodyText: "TOC p2",
+          extraClasses: ["pagedjs_zone-front_page"],
+          marginText: "__MD_PAGE__",
+          tocTargets: ["ch-2", "appendix-a"],
+          tocZoneFront: true,
+        },
+        {
+          id: "page-front-1",
+          headingId: "preface",
+          headingText: "Preface",
+          bodyText: "Preface body",
+          extraClasses: ["pagedjs_zone-front_page"],
+          marginText: "__MD_PAGE__",
+        },
+        {
+          id: "page-main-1",
+          headingId: "ch-1",
+          headingText: "Chapter 1",
+          bodyText: "Body 1",
+          extraClasses: ["pagedjs_zone-main_page"],
+          marginText: "__MD_PAGE__",
+        },
+        {
+          id: "page-main-2",
+          headingId: "ch-2",
+          headingText: "Chapter 2",
+          bodyText: "Body 2",
+          extraClasses: ["pagedjs_zone-main_page"],
+          marginText: "__MD_PAGE__",
+        },
+        {
+          id: "page-back-1",
+          headingId: "appendix-a",
+          headingText: "Appendix A",
+          bodyText: "Appendix body",
+          extraClasses: ["pagedjs_zone-back_page"],
+          marginText: "__MD_PAGE__",
+        },
+        {
+          id: "page-backcover",
+          bodyText: "Back Cover",
+          extraClasses: ["pagedjs_backcover_page"],
+        },
+      ]);
+    });
+
+    await waitFor(() => {
+      const marginTexts = Array.from(
+        container.querySelectorAll(
+          "#page-toc-1 .pagedjs_margin-content, #page-toc-2 .pagedjs_margin-content, #page-front-1 .pagedjs_margin-content, #page-main-1 .pagedjs_margin-content, #page-main-2 .pagedjs_margin-content, #page-back-1 .pagedjs_margin-content"
+        )
+      ).map((el) => el.textContent);
+      expect(marginTexts).toEqual(["i", "ii", "iii", "1", "2", "A-1"]);
+
+      const tocPageNums = Array.from(
+        container.querySelectorAll<HTMLElement>(".toc-page-num[data-target-id]")
+      ).map((el) => [el.getAttribute("data-target-id"), el.textContent]);
+      expect(tocPageNums).toEqual([
+        ["preface", "iii"],
+        ["ch-1", "1"],
+        ["ch-2", "2"],
+        ["appendix-a", "A-1"],
+      ]);
+    });
+  });
+
+  it("handles TOC in front zone with style='none' and keeps non-zone TOC behavior unchanged (#162)", async () => {
+    const zoneMd = [
+      "---",
+      'title: "Hidden Front Number"',
+      "cover: false",
+      "toc: true",
+      "back_cover: false",
+      "zone_page_numbering:",
+      "  front:",
+      '    style: "none"',
+      "---",
+      "",
+      "<!-- frontmatter -->",
+      "# Preface",
+      "",
+      "<!-- mainmatter -->",
+      "# Chapter 1",
+    ].join("\n");
+
+    const { container, unmount } = render(
+      <PagedPreviewPane
+        documentId="doc-zone-none"
+        markdown={zoneMd}
+        frontmatter={{
+          ...DEFAULT_FRONTMATTER,
+          cover: false,
+          toc: true,
+          back_cover: false,
+          zone_page_numbering: { front: { style: "none" } },
+        }}
+        assets={{}}
+        autoUpdate={true}
+        onToggleAutoUpdate={vi.fn()}
+        showMarginGuides={false}
+        onToggleMarginGuides={vi.fn()}
+        layoutMode="single"
+        onLayoutModeChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    await act(async () => {
+      previewQueue[0].resolve([
+        {
+          id: "page-toc",
+          bodyText: "TOC",
+          extraClasses: ["pagedjs_zone-front_page"],
+          tocTargets: ["preface", "ch-1"],
+          tocZoneFront: true,
+        },
+        {
+          id: "page-front",
+          headingId: "preface",
+          headingText: "Preface",
+          bodyText: "Preface",
+          extraClasses: ["pagedjs_zone-front_page"],
+        },
+        {
+          id: "page-main",
+          headingId: "ch-1",
+          headingText: "Chapter 1",
+          bodyText: "Body",
+          extraClasses: ["pagedjs_zone-main_page"],
+        },
+      ]);
+    });
+
+    await waitFor(() => {
+      const tocPageNums = Array.from(
+        container.querySelectorAll<HTMLElement>(".toc-page-num[data-target-id]")
+      ).map((el) => [el.getAttribute("data-target-id"), el.textContent]);
+      expect(tocPageNums).toEqual([
+        ["preface", ""],
+        ["ch-1", "1"],
+      ]);
+    });
+
+    unmount();
+
+    // Non-zone document keeps legacy TOC and body numbering unchanged
+    const legacyMd = [
+      "---",
+      'title: "Legacy Doc"',
+      "cover: true",
+      "toc: true",
+      "back_cover: false",
+      'frontmatter_page_number: "none"',
+      "---",
+      "",
+      "# Section 1",
+    ].join("\n");
+
+    const legacy = render(
+      <PagedPreviewPane
+        documentId="doc-legacy-toc"
+        markdown={legacyMd}
+        frontmatter={{
+          ...DEFAULT_FRONTMATTER,
+          cover: true,
+          toc: true,
+          back_cover: false,
+          frontmatter_page_number: "none",
+        }}
+        assets={{}}
+        autoUpdate={true}
+        onToggleAutoUpdate={vi.fn()}
+        showMarginGuides={false}
+        onToggleMarginGuides={vi.fn()}
+        layoutMode="single"
+        onLayoutModeChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(previewQueue.length).toBe(2));
+    expect(previewQueue[1].content).not.toContain("data-doc-zone");
+    const legacyCss = (previewQueue[1].stylesheets as Array<Record<string, string>>)[0][
+      "paged-media.css"
+    ];
+    expect(legacyCss).toContain(".doc-toc {\n      page: toc;\n      break-after: page;\n    }");
+
+    await act(async () => {
+      previewQueue[1].resolve([
+        { id: "leg-cover", bodyText: "Cover", extraClasses: ["pagedjs_cover_page"] },
+        {
+          id: "leg-toc",
+          bodyText: "TOC",
+          extraClasses: ["pagedjs_toc_page"],
+          marginText: "__MD_PAGE__",
+          tocTargets: ["sec-1"],
+        },
+        {
+          id: "leg-body-1",
+          headingId: "sec-1",
+          headingText: "Section 1",
+          bodyText: "Body",
+          marginText: "__MD_PAGE__",
+        },
+      ]);
+    });
+
+    await waitFor(() => {
+      expect(
+        legacy.container.querySelector("#leg-toc .pagedjs_margin-content")?.textContent
+      ).toBe("__MD_PAGE__");
+      expect(
+        legacy.container.querySelector("#leg-body-1 .pagedjs_margin-content")?.textContent
+      ).toBe("1");
+      expect(
+        legacy.container.querySelector('.toc-page-num[data-target-id="sec-1"]')?.textContent
+      ).toBe("1");
     });
   });
 });

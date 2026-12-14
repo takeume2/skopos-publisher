@@ -429,12 +429,18 @@ export function buildZonePageCounterContent(
   return `"${escapeCssString(rule.prefix)}" ${counterExpr}`;
 }
 
+export interface BuildZonePagedCssOptions {
+  includeToc?: boolean;
+}
+
 export function buildZonePagedCss(
   zones: readonly DocumentZone[] | undefined,
-  config?: ZonePageNumberingOverrides
+  config?: ZonePageNumberingOverrides,
+  options?: BuildZonePagedCssOptions
 ): string {
   if (!hasExplicitDocumentZones(zones)) return "";
   const resolved = resolveZonePageNumberingConfig(config);
+  const includeToc = Boolean(options?.includeToc);
   const seen = new Set<DocumentZoneKind>();
   const activeZones: DocumentZoneKind[] = [];
   for (const item of zones ?? []) {
@@ -448,6 +454,10 @@ export function buildZonePagedCss(
     seen.add(item.zone);
     activeZones.push(item.zone);
   }
+  const hasFrontContent = seen.has("front");
+  if (includeToc && !hasFrontContent) {
+    activeZones.unshift("front");
+  }
   if (activeZones.length === 0) return "";
 
   return activeZones
@@ -459,11 +469,25 @@ export function buildZonePagedCss(
       const resetLine = shouldReset
         ? `\n      counter-reset: page ${rule.start};`
         : "";
-      return `    @page ${pageName} {
+      const pageRule = `    @page ${pageName} {
       @bottom-right {
         content: ${counterContent};
       }
-    }
+    }`;
+
+      if (zone === "front" && includeToc) {
+        const tocRule = `    .doc-toc {
+      page: ${pageName};${resetLine}
+    }`;
+        const frontZoneRule = hasFrontContent
+          ? `\n\n    .doc-zone-front {
+      page: ${pageName};
+    }`
+          : "";
+        return `${pageRule}\n\n${tocRule}${frontZoneRule}`;
+      }
+
+      return `${pageRule}
 
     .doc-zone-${zone} {
       page: ${pageName};${resetLine}
@@ -575,7 +599,12 @@ export function buildPagedMediaCss(
       `
       : "";
 
-  const zonePagedCss = buildZonePagedCss(options.zones, options.zoneNumbering ?? fm.zone_page_numbering);
+  const tocInFrontZone = fm.toc && hasExplicitDocumentZones(options.zones);
+  const zonePagedCss = buildZonePagedCss(
+    options.zones,
+    options.zoneNumbering ?? fm.zone_page_numbering,
+    { includeToc: fm.toc }
+  );
 
   const coverImageCss = `
       .doc-cover.has-cover-image {
@@ -1013,7 +1042,7 @@ export function buildPagedMediaCss(
     }
 
     .doc-toc {
-      page: toc;
+      page: ${tocInFrontZone ? "zone-front" : "toc"};
       break-after: page;
     }
 
