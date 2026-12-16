@@ -7,8 +7,11 @@ import {
   DEFAULT_ZONE_PAGE_NUMBERING,
   formatPageNumber,
   hasExplicitDocumentZones,
+  hasLegacyPageNumberingFields,
   MAX_ZONE_PAGE_PREFIX_LENGTH,
+  migrateLegacyPageNumbering,
   normalizeZonePageNumberingRule,
+  resolvePageNumberingConfig,
   resolveZonePageNumberingConfig,
   sanitizeZonePagePrefix,
   toRomanNumeral,
@@ -764,5 +767,101 @@ describe("zone page numbering override helpers (#161)", () => {
     expect(
       areZonePageNumberingOverridesEqual(undefined, { front: { style: "none" } })
     ).toBe(false);
+  });
+});
+
+describe("legacy page numbering migration and unified non-zone computation (#175)", () => {
+  it("migrates legacy frontmatter_page_number, page_number_mode, and body_page_start to zone overrides", () => {
+    expect(hasLegacyPageNumberingFields({})).toBe(false);
+    expect(hasLegacyPageNumberingFields({ frontmatter_page_number: "none" })).toBe(true);
+
+    expect(
+      migrateLegacyPageNumbering({
+        frontmatter_page_number: "none",
+        page_number_mode: "body-reset",
+        body_page_start: 1,
+      })
+    ).toEqual({ front: { style: "none" } });
+
+    expect(
+      migrateLegacyPageNumbering({
+        frontmatter_page_number: "lower-roman",
+        page_number_mode: "body-reset",
+        body_page_start: 1,
+      })
+    ).toBeUndefined();
+
+    expect(
+      migrateLegacyPageNumbering({
+        frontmatter_page_number: "upper-roman",
+        page_number_mode: "continuous",
+        body_page_start: 5,
+      })
+    ).toEqual({
+      front: { style: "upper-roman", start: 5 },
+      main: { startMode: "continue", start: 5 },
+    });
+
+    expect(
+      migrateLegacyPageNumbering({
+        body_page_start: 3,
+      })
+    ).toEqual({
+      front: { style: "none" },
+      main: { start: 3 },
+    });
+  });
+
+  it("prefers explicit zone_page_numbering (including empty/default object) over legacy fields", () => {
+    const resolved = resolvePageNumberingConfig({
+      frontmatter_page_number: "none",
+      page_number_mode: "continuous",
+      body_page_start: 9,
+      zone_page_numbering: {},
+    });
+    expect(resolved).toEqual(DEFAULT_ZONE_PAGE_NUMBERING);
+  });
+
+  it("computes non-zone page numbers from zone_page_numbering including main style none and prefixes", () => {
+    const pages: readonly PageKind[] = ["cover", "frontmatter", "body", "body", "backcover"];
+
+    expect(
+      computePageNumbers(pages, {
+        zone_page_numbering: { front: { style: "none" } },
+      })
+    ).toEqual([
+      { kind: "cover", label: null, totalLabel: null },
+      { kind: "frontmatter", label: null, totalLabel: null },
+      { kind: "body", label: "1", totalLabel: "2" },
+      { kind: "body", label: "2", totalLabel: "2" },
+      { kind: "backcover", label: null, totalLabel: null },
+    ]);
+
+    expect(
+      computePageNumbers(pages, {
+        zone_page_numbering: { main: { style: "none" } },
+      })
+    ).toEqual([
+      { kind: "cover", label: null, totalLabel: null },
+      { kind: "frontmatter", label: "i", totalLabel: "i" },
+      { kind: "body", label: null, totalLabel: null },
+      { kind: "body", label: null, totalLabel: null },
+      { kind: "backcover", label: null, totalLabel: null },
+    ]);
+
+    expect(
+      computePageNumbers(pages, {
+        zone_page_numbering: {
+          front: { style: "lower-roman", prefix: "F-" },
+          main: { style: "decimal", startMode: "continue", prefix: "P-" },
+        },
+      })
+    ).toEqual([
+      { kind: "cover", label: null, totalLabel: null },
+      { kind: "frontmatter", label: "F-i", totalLabel: "F-iii" },
+      { kind: "body", label: "P-2", totalLabel: "P-3" },
+      { kind: "body", label: "P-3", totalLabel: "P-3" },
+      { kind: "backcover", label: null, totalLabel: null },
+    ]);
   });
 });

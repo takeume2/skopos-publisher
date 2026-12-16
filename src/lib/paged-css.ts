@@ -13,7 +13,9 @@ import type { Locale } from "./i18n";
 import { sanitizeImageUrl } from "./markdown";
 import type { DocumentZone, DocumentZoneKind } from "./document-zones";
 import {
+  compactZonePageNumberingOverrides,
   hasExplicitDocumentZones,
+  resolvePageNumberingConfig,
   resolveZonePageNumberingConfig,
   type ZonePageNumberingOverrides,
   type ZonePageNumberingRule,
@@ -75,13 +77,30 @@ function normalizeSingleLineTitle(title: string): string {
 
 function formatMarginContent(
   template: string,
-  fm: DocumentFrontmatter
+  fm: DocumentFrontmatter,
+  suppressPageNumber = false
 ): string {
   if (!template || !template.trim()) {
     return "none";
   }
 
-  const resolved = template
+  let effectiveTemplate = template;
+  if (
+    suppressPageNumber &&
+    (effectiveTemplate.includes("{page}") || effectiveTemplate.includes("{pages}"))
+  ) {
+    effectiveTemplate = effectiveTemplate
+      .replace(/\s*\/\s*\{pages\}|\{pages\}\s*\/\s*/g, "")
+      .replaceAll("{page}", "")
+      .replaceAll("{pages}", "")
+      .replace(/^\s*[-|/·•]+\s*|\s*[-|/·•]+\s*$/g, "")
+      .trim();
+    if (!effectiveTemplate) {
+      return "none";
+    }
+  }
+
+  const resolved = effectiveTemplate
     .replaceAll("{title}", normalizeSingleLineTitle(fm.title))
     .replaceAll("{author}", fm.author)
     .replaceAll("{recipient}", fm.recipient)
@@ -536,10 +555,20 @@ export function buildPagedMediaCss(
       : label
     : fm.footer_left;
 
-  const headerLeft = formatMarginContent(fm.header_left, fm);
-  const headerRight = formatMarginContent(effectiveHeaderRight, fm);
-  const footerLeft = formatMarginContent(effectiveFooterLeft, fm);
-  const footerRight = formatMarginContent(fm.footer_right, fm);
+  const effectiveZoneConfig =
+    options.zoneNumbering !== undefined
+      ? resolveZonePageNumberingConfig(options.zoneNumbering)
+      : resolvePageNumberingConfig(fm);
+  const effectiveZoneOverrides =
+    options.zoneNumbering ?? compactZonePageNumberingOverrides(effectiveZoneConfig);
+  const hasExplicitZones = hasExplicitDocumentZones(options.zones);
+  const suppressMainPageNumbers =
+    !hasExplicitZones && effectiveZoneConfig.main.style === "none";
+
+  const headerLeft = formatMarginContent(fm.header_left, fm, suppressMainPageNumbers);
+  const headerRight = formatMarginContent(effectiveHeaderRight, fm, suppressMainPageNumbers);
+  const footerLeft = formatMarginContent(effectiveFooterLeft, fm, suppressMainPageNumbers);
+  const footerRight = formatMarginContent(fm.footer_right, fm, suppressMainPageNumbers);
 
   const logoSrc = sanitizeImageUrl(
     imageAssets.logoUrl || (fm.logo.startsWith("asset:") ? "" : fm.logo)
@@ -599,10 +628,10 @@ export function buildPagedMediaCss(
       `
       : "";
 
-  const tocInFrontZone = fm.toc && hasExplicitDocumentZones(options.zones);
+  const tocInFrontZone = fm.toc && hasExplicitZones;
   const zonePagedCss = buildZonePagedCss(
     options.zones,
-    options.zoneNumbering ?? fm.zone_page_numbering,
+    effectiveZoneOverrides,
     { includeToc: fm.toc }
   );
 
@@ -836,7 +865,7 @@ export function buildPagedMediaCss(
       @bottom-right { content: none; }
     }
 
-    ${buildFrontmatterPageCss(fm.frontmatter_page_number, strictWatermarkRule)}
+    ${buildFrontmatterPageCss(effectiveZoneConfig.front.style, strictWatermarkRule)}
 
     @page chapter {
       margin: 0;

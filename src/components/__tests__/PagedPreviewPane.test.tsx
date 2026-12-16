@@ -1396,4 +1396,85 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
       ).toBe("1");
     });
   });
+
+  it("suppresses body page placeholders in non-zone documents when main style is none (#175)", async () => {
+    const md = [
+      "---",
+      'title: "Hidden Main Number"',
+      "cover: false",
+      "toc: true",
+      "back_cover: false",
+      "zone_page_numbering:",
+      "  front:",
+      '    style: "none"',
+      "  main:",
+      '    style: "none"',
+      "---",
+      "",
+      "# Section 1",
+    ].join("\n");
+
+    const { container } = render(
+      <PagedPreviewPane
+        documentId="doc-nonzone-main-none"
+        markdown={md}
+        frontmatter={{
+          ...DEFAULT_FRONTMATTER,
+          cover: false,
+          toc: true,
+          back_cover: false,
+          zone_page_numbering: {
+            front: { style: "none" },
+            main: { style: "none" },
+          },
+        }}
+        assets={{}}
+        autoUpdate={true}
+        onToggleAutoUpdate={vi.fn()}
+        showMarginGuides={false}
+        onToggleMarginGuides={vi.fn()}
+        layoutMode="single"
+        onLayoutModeChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    const cssEntry = (previewQueue[0].stylesheets as Array<Record<string, string>>)[0][
+      "paged-media.css"
+    ];
+    const basePageMatch = cssEntry.match(/@page \{[\s\S]*?\n    \}/);
+    expect(basePageMatch).not.toBeNull();
+    expect(basePageMatch![0]).not.toContain("__MD_PAGE__");
+    expect(basePageMatch![0]).not.toContain("__MD_PAGES__");
+    const tocMatch = cssEntry.match(/@page toc \{[\s\S]*?\n    \}/);
+    expect(tocMatch).not.toBeNull();
+    expect(tocMatch![0]).toContain("@bottom-center { content: none;");
+
+    await act(async () => {
+      previewQueue[0].resolve([
+        {
+          id: "nz-toc",
+          bodyText: "TOC",
+          extraClasses: ["pagedjs_toc_page"],
+          tocTargets: ["sec-1"],
+        },
+        {
+          id: "nz-body-1",
+          headingId: "sec-1",
+          headingText: "Section 1",
+          bodyText: "Body",
+          marginText: "__MD_PAGE__ / __MD_PAGES__",
+        },
+      ]);
+    });
+
+    await waitFor(() => {
+      expect(
+        container.querySelector("#nz-body-1 .pagedjs_margin-content")?.textContent
+      ).toBe("");
+      expect(
+        container.querySelector('.toc-page-num[data-target-id="sec-1"]')?.textContent
+      ).toBe("");
+    });
+  });
 });

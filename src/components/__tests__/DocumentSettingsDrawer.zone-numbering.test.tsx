@@ -218,4 +218,71 @@ describe("DocumentSettingsDrawer zone page numbering (#161)", () => {
     expect(screen.getByLabelText("Mainmatter numbering start")).toBeTruthy();
     expect(screen.getByLabelText("Backmatter prefix")).toBeTruthy();
   });
+
+  it("renders only the unified zone page numbering controls without legacy controls (#175)", () => {
+    const { container } = renderDrawer(DEFAULT_FRONTMATTER);
+
+    expect(container.querySelector("#frontmatter-page-number-select")).toBeNull();
+    expect(container.querySelector("#page-number-mode-select")).toBeNull();
+    expect(container.querySelector("#body-page-start-input")).toBeNull();
+    expect(screen.queryByText("ページ番号制御（表紙は非表示）")).toBeNull();
+    expect(screen.getByText("ゾーン別ページ番号")).toBeTruthy();
+  });
+
+  it("migrates legacy frontmatter props on display and syncs legacy fields when updated (#175)", () => {
+    const onChangeFrontmatter = vi.fn();
+    const { rerender } = renderDrawer(
+      {
+        ...DEFAULT_FRONTMATTER,
+        frontmatter_page_number: "none",
+        page_number_mode: "continuous",
+        body_page_start: 4,
+      },
+      onChangeFrontmatter
+    );
+
+    expect(
+      (screen.getByLabelText("前付けのページ番号形式") as HTMLSelectElement).value
+    ).toBe("none");
+    expect(
+      (screen.getByLabelText("本文の番号開始方法") as HTMLSelectElement).value
+    ).toBe("continue");
+
+    fireEvent.change(screen.getByLabelText("前付けのページ番号形式"), {
+      target: { value: "lower-roman" },
+    });
+    const nextFm = onChangeFrontmatter.mock.calls.at(-1)![0] as DocumentFrontmatter;
+    expect(nextFm.frontmatter_page_number).toBe("lower-roman");
+    expect(nextFm.page_number_mode).toBe("continuous");
+    expect(nextFm.body_page_start).toBe(4);
+    expect(nextFm.zone_page_numbering).toEqual({
+      front: { start: 4 },
+      main: { startMode: "continue", start: 4 },
+    });
+
+    rerender(
+      <DocumentSettingsDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        frontmatter={{
+          ...DEFAULT_FRONTMATTER,
+          frontmatter_page_number: "none",
+          page_number_mode: "body-reset",
+          body_page_start: 1,
+        }}
+        assets={{}}
+        onChangeFrontmatter={onChangeFrontmatter}
+        onSaveAsset={vi.fn().mockResolvedValue(undefined)}
+        onRemoveAsset={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+    fireEvent.change(screen.getByLabelText("前付けのページ番号形式"), {
+      target: { value: "lower-roman" },
+    });
+    const revertedToDefault = onChangeFrontmatter.mock.calls.at(-1)![0] as DocumentFrontmatter;
+    expect(revertedToDefault.zone_page_numbering).toBeUndefined();
+    expect(revertedToDefault.frontmatter_page_number).toBe("lower-roman");
+    expect(revertedToDefault.page_number_mode).toBe("body-reset");
+    expect(revertedToDefault.body_page_start).toBe(1);
+  });
 });

@@ -131,7 +131,7 @@ function asHeadingNumberingMode(value: unknown): HeadingNumberingMode {
 
 function asPageNumberStyle(
   value: unknown,
-  fallback: PageNumberStyle = DEFAULT_FRONTMATTER.frontmatter_page_number
+  fallback: PageNumberStyle = "none"
 ): PageNumberStyle {
   if (value === false) return "none";
   if (typeof value === "string") {
@@ -250,7 +250,34 @@ function normalizeFrontmatter(
       ? rawTocDepth
       : DEFAULT_FRONTMATTER.toc_depth;
 
-  const zonePageNumbering = asZonePageNumbering(raw.zone_page_numbering);
+  const hasExplicitZonePageNumbering = Boolean(
+    raw.zone_page_numbering &&
+      typeof raw.zone_page_numbering === "object" &&
+      !Array.isArray(raw.zone_page_numbering)
+  );
+  const zonePageNumbering = hasExplicitZonePageNumbering
+    ? asZonePageNumbering(raw.zone_page_numbering)
+    : undefined;
+  const compressedExplicitZone =
+    hasExplicitZonePageNumbering && zonePageNumbering === undefined;
+  const frontmatterPageNumber: PageNumberStyle = compressedExplicitZone
+    ? DEFAULT_ZONE_PAGE_NUMBERING.front.style
+    : raw.frontmatter_page_number === undefined
+      ? DEFAULT_FRONTMATTER.frontmatter_page_number
+      : asPageNumberStyle(raw.frontmatter_page_number, "none");
+  const pageNumberMode: PageNumberMode = compressedExplicitZone
+    ? DEFAULT_ZONE_PAGE_NUMBERING.main.startMode === "continue"
+      ? "continuous"
+      : "body-reset"
+    : asPageNumberMode(raw.page_number_mode);
+  const bodyPageStart: number = compressedExplicitZone
+    ? DEFAULT_ZONE_PAGE_NUMBERING.main.start
+    : asClampedInt(
+        raw.body_page_start,
+        1,
+        9999,
+        DEFAULT_FRONTMATTER.body_page_start
+      );
 
   return {
     title: asString(raw.title, DEFAULT_FRONTMATTER.title),
@@ -310,9 +337,9 @@ function normalizeFrontmatter(
     header_right: asString(raw.header_right, DEFAULT_FRONTMATTER.header_right),
     footer_left: asString(raw.footer_left, DEFAULT_FRONTMATTER.footer_left),
     footer_right: asString(raw.footer_right, DEFAULT_FRONTMATTER.footer_right),
-    frontmatter_page_number: asPageNumberStyle(raw.frontmatter_page_number),
-    page_number_mode: asPageNumberMode(raw.page_number_mode),
-    body_page_start: asClampedInt(raw.body_page_start, 1, 9999, DEFAULT_FRONTMATTER.body_page_start),
+    frontmatter_page_number: frontmatterPageNumber,
+    page_number_mode: pageNumberMode,
+    body_page_start: bodyPageStart,
     ...(zonePageNumbering ? { zone_page_numbering: zonePageNumbering } : {}),
   };
 }
@@ -360,7 +387,14 @@ export function parseMarkdownDocument(
 
 export function serializeFrontmatter(frontmatter: DocumentFrontmatter): string {
   const lang = asDocumentLang(frontmatter.lang);
+  const hasExplicitZonePageNumbering = Boolean(
+    frontmatter.zone_page_numbering &&
+      typeof frontmatter.zone_page_numbering === "object" &&
+      !Array.isArray(frontmatter.zone_page_numbering)
+  );
   const zonePageNumbering = asZonePageNumbering(frontmatter.zone_page_numbering);
+  const compressedExplicitZone =
+    hasExplicitZonePageNumbering && zonePageNumbering === undefined;
   const ordered: DocumentFrontmatter = {
     title: frontmatter.title,
     subtitle: frontmatter.subtitle,
@@ -394,9 +428,17 @@ export function serializeFrontmatter(frontmatter: DocumentFrontmatter): string {
     header_right: frontmatter.header_right,
     footer_left: frontmatter.footer_left,
     footer_right: frontmatter.footer_right,
-    frontmatter_page_number: frontmatter.frontmatter_page_number,
-    page_number_mode: frontmatter.page_number_mode,
-    body_page_start: frontmatter.body_page_start,
+    frontmatter_page_number: compressedExplicitZone
+      ? DEFAULT_ZONE_PAGE_NUMBERING.front.style
+      : frontmatter.frontmatter_page_number,
+    page_number_mode: compressedExplicitZone
+      ? DEFAULT_ZONE_PAGE_NUMBERING.main.startMode === "continue"
+        ? "continuous"
+        : "body-reset"
+      : frontmatter.page_number_mode,
+    body_page_start: compressedExplicitZone
+      ? DEFAULT_ZONE_PAGE_NUMBERING.main.start
+      : frontmatter.body_page_start,
     ...(zonePageNumbering ? { zone_page_numbering: zonePageNumbering } : {}),
   };
 

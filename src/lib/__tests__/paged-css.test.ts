@@ -103,6 +103,7 @@ describe("buildPagedMediaCss", () => {
       ...DEFAULT_FRONTMATTER,
       logo: "https://example.com/logo.png",
       logo_position: "cover-and-header",
+      zone_page_numbering: { front: { style: "none" } },
     });
 
     const tocMatch = css.match(/@page toc \{[\s\S]*?\n    \}/);
@@ -567,6 +568,26 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
     expect(mainRuleMatch).not.toBeNull();
     expect(mainRuleMatch![0]).toContain("page: zone-main;");
     expect(mainRuleMatch![0]).toContain("counter-reset: page 1;");
+  });
+
+  it("reflects zone_page_numbering.front.style on @page toc and suppresses main placeholders when main.style is none (#175)", () => {
+    const romanCss = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+    const romanToc = romanCss.match(/@page toc \{[\s\S]*?\n    \}/);
+    expect(romanToc).not.toBeNull();
+    expect(romanToc![0]).toContain('@bottom-center { content: "__MD_PAGE__";');
+
+    const hiddenMainCss = buildPagedMediaCss({
+      ...DEFAULT_FRONTMATTER,
+      footer_left: "{author} | {page}",
+      footer_right: "{page} / {pages}",
+      zone_page_numbering: { main: { style: "none" } },
+    });
+    const basePageMatch = hiddenMainCss.match(/@page \{[\s\S]*?\n    \}/);
+    expect(basePageMatch).not.toBeNull();
+    expect(basePageMatch![0]).toContain("@bottom-right {\n        content: none;");
+    expect(basePageMatch![0]).toContain(`@bottom-left {\n        content: "${DEFAULT_FRONTMATTER.author}";`);
+    expect(basePageMatch![0]).not.toContain("__MD_PAGE__");
+    expect(basePageMatch![0]).not.toContain("__MD_PAGES__");
   });
 
   it("activates zone-front for TOC even when markdown has no front zone content (#162)", () => {

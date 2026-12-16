@@ -104,7 +104,7 @@ export const DEFAULT_FRONTMATTER: DocumentFrontmatter = {
   header_right: "{date}",
   footer_left: "{author}",
   footer_right: "{page} / {pages}",
-  frontmatter_page_number: "none",
+  frontmatter_page_number: "lower-roman",
   page_number_mode: "body-reset",
   body_page_start: 1,
 };

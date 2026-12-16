@@ -29,7 +29,9 @@ import {
 import { resolveAssetSrc } from "@/lib/markdown";
 import type { DocumentZoneKind } from "@/lib/document-zones";
 import {
+  compactZonePageNumberingOverrides,
   MAX_ZONE_PAGE_PREFIX_LENGTH,
+  resolvePageNumberingConfig,
   resolveZonePageNumberingConfig,
   updateZonePageNumberingOverrides,
   type ZonePageNumberingRule,
@@ -50,7 +52,6 @@ import type {
   HeadingHighlightMode,
   HeadingNumberingMode,
   LogoPosition,
-  PageNumberMode,
   PageNumberStyle,
   PageOrientation,
   PageSize,
@@ -381,15 +382,22 @@ export const DocumentSettingsDrawer = React.memo(
     onChangeFrontmatter({ ...frontmatter, [key]: value });
   };
 
-  const zoneNumbering = resolveZonePageNumberingConfig(frontmatter.zone_page_numbering);
+  const zoneNumbering = resolvePageNumberingConfig(frontmatter);
   const zoneRows: ReadonlyArray<{ zone: DocumentZoneKind; label: string }> = [
     { zone: "front", label: st.zoneFrontLabel },
     { zone: "main", label: st.zoneMainLabel },
     { zone: "back", label: st.zoneBackLabel },
   ];
   const updateZoneRule = (zone: DocumentZoneKind, patch: Partial<ZonePageNumberingRule>) => {
-    const nextOverrides = updateZonePageNumberingOverrides(frontmatter.zone_page_numbering, zone, patch);
-    const nextFrontmatter: DocumentFrontmatter = { ...frontmatter };
+    const currentOverrides = compactZonePageNumberingOverrides(zoneNumbering);
+    const nextOverrides = updateZonePageNumberingOverrides(currentOverrides, zone, patch);
+    const nextResolved = resolveZonePageNumberingConfig(nextOverrides);
+    const nextFrontmatter: DocumentFrontmatter = {
+      ...frontmatter,
+      frontmatter_page_number: nextResolved.front.style,
+      page_number_mode: nextResolved.main.startMode === "continue" ? "continuous" : "body-reset",
+      body_page_start: nextResolved.main.start,
+    };
     if (nextOverrides) nextFrontmatter.zone_page_numbering = nextOverrides;
     else delete nextFrontmatter.zone_page_numbering;
     onChangeFrontmatter(nextFrontmatter);
@@ -1382,37 +1390,8 @@ export const DocumentSettingsDrawer = React.memo(
             </div>
 
             <div className="space-y-2 rounded-md border border-slate-800 bg-slate-950/60 p-2.5">
-              <div className="text-[11px] font-semibold text-slate-300">{st.pageNumberingHeading}</div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label htmlFor="frontmatter-page-number-select" className="mb-1 block text-[10px] text-slate-400">{st.frontmatterPageNumber}</label>
-                  <select id="frontmatter-page-number-select" value={frontmatter.frontmatter_page_number}
-                    onChange={(e) => { const v = e.target.value; if (v === "none" || v === "lower-roman" || v === "upper-roman" || v === "decimal") updateField("frontmatter_page_number", v satisfies PageNumberStyle); }}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
-                    <option value="none">{st.pageNumberStyleNone}</option>
-                    <option value="lower-roman">{st.pageNumberStyleLowerRoman}</option>
-                    <option value="upper-roman">{st.pageNumberStyleUpperRoman}</option>
-                    <option value="decimal">{st.pageNumberStyleDecimal}</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="body-page-start-input" className="mb-1 block text-[10px] text-slate-400">{st.bodyPageStart}</label>
-                  <input id="body-page-start-input" type="number" min={1} max={9999} step={1} value={frontmatter.body_page_start}
-                    onChange={(e) => { const n = Number.parseInt(e.target.value, 10); if (Number.isFinite(n)) updateField("body_page_start", Math.min(9999, Math.max(1, n))); }}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs tabular-nums text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400" />
-                </div>
-              </div>
-              <div>
-                <label htmlFor="page-number-mode-select" className="mb-1 block text-[10px] text-slate-400">{st.pageNumberMode}</label>
-                <select id="page-number-mode-select" value={frontmatter.page_number_mode}
-                  onChange={(e) => { const v = e.target.value; if (v === "body-reset" || v === "continuous") updateField("page_number_mode", v satisfies PageNumberMode); }}
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400">
-                  <option value="body-reset">{st.pageNumberModeBodyReset}</option>
-                  <option value="continuous">{st.pageNumberModeContinuous}</option>
-                </select>
-              </div>
-              <div className="space-y-2 border-t border-slate-800/80 pt-2">
-                <div className="text-[10px] font-semibold text-slate-300">{st.zonePageNumberingHeading}</div>
+              <div className="space-y-2">
+                <div className="text-[11px] font-semibold text-slate-300">{st.zonePageNumberingHeading}</div>
                 {zoneRows.map(({ zone, label }) => {
                   const rule = zoneNumbering[zone];
                   return (
