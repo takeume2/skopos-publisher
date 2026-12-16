@@ -612,7 +612,10 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
     const romanCss = buildPagedMediaCss(DEFAULT_FRONTMATTER);
     const romanToc = romanCss.match(/@page toc \{[\s\S]*?\n    \}/);
     expect(romanToc).not.toBeNull();
-    expect(romanToc![0]).toContain('@bottom-center { content: "__MD_PAGE__";');
+    expect(romanToc![0]).toContain('@bottom-right { content: "__MD_PAGE__";');
+    expect(romanToc![0]).toContain(
+      "@bottom-center { content: none; border: none; background-image: none; }"
+    );
 
     const hiddenMainCss = buildPagedMediaCss({
       ...DEFAULT_FRONTMATTER,
@@ -658,5 +661,54 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
       { zones: parseDocumentZones("# 本文のみ") }
     );
     expect(noZoneCss).toContain(".doc-toc {\n      page: toc;\n      break-after: page;\n    }");
+  });
+
+  it("places TOC and frontmatter page numbers at @bottom-right consistently with and without zone directives (#181)", () => {
+    const noZoneCss = buildPagedMediaCss(
+      { ...DEFAULT_FRONTMATTER, toc: true },
+      {},
+      { zones: parseDocumentZones("# 本文のみ") }
+    );
+    const tocBlock = noZoneCss.match(/@page toc \{[\s\S]*?\n    \}/)?.[0] ?? "";
+    const frontmatterBlock =
+      noZoneCss.match(/@page frontmatter \{[\s\S]*?\n    \}/)?.[0] ?? "";
+
+    expect(tocBlock).toContain('@bottom-right { content: "__MD_PAGE__";');
+    expect(tocBlock).toContain(
+      "@bottom-center { content: none; border: none; background-image: none; }"
+    );
+    expect(frontmatterBlock).toContain('@bottom-right { content: "__MD_PAGE__";');
+    expect(frontmatterBlock).toContain(
+      "@bottom-center { content: none; border: none; background-image: none; }"
+    );
+    expect(noZoneCss).toContain(".pagedjs_toc_page .pagedjs_margin-bottom-center");
+    expect(noZoneCss).not.toContain(".pagedjs_toc_page .pagedjs_margin-bottom-right");
+    expect(noZoneCss).toContain(
+      ".pagedjs_frontmatter_page .pagedjs_margin-bottom, .pagedjs_toc_page .pagedjs_margin-bottom { grid-template-columns: 0 0 1fr !important; }"
+    );
+
+    const zonedCss = buildPagedMediaCss(
+      { ...DEFAULT_FRONTMATTER, toc: true },
+      {},
+      { zones: parseDocumentZones("<!-- mainmatter -->\n# 第1章") }
+    );
+    expect(zonedCss).toContain(
+      "@page zone-front {\n      @bottom-right {\n        content: counter(page, lower-roman);\n      }\n    }"
+    );
+
+    const hiddenNoZoneCss = buildPagedMediaCss({
+      ...DEFAULT_FRONTMATTER,
+      toc: true,
+      zone_page_numbering: { front: { style: "none" } },
+    });
+    const hiddenTocBlock =
+      hiddenNoZoneCss.match(/@page toc \{[\s\S]*?\n    \}/)?.[0] ?? "";
+    expect(hiddenTocBlock).toContain(
+      "@bottom-center { content: none; border: none; background-image: none; }"
+    );
+    expect(hiddenTocBlock).toContain(
+      "@bottom-right { content: none; border: none; background-image: none; }"
+    );
+    expect(hiddenTocBlock).not.toContain("__MD_PAGE__");
   });
 });
