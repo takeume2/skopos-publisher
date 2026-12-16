@@ -392,6 +392,24 @@ describe("buildPagedMediaCss", () => {
     expect(splitFromPreMatch![0]).toContain("margin-top: 0;");
   });
 
+  it("styles .code-line as block with min-height matching code line-height (#187)", () => {
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const preCodeMatch = css.match(
+      /\.doc-body pre code,\s*\.doc-body pre code\.hljs \{[\s\S]*?\n    \}/
+    );
+    expect(preCodeMatch).not.toBeNull();
+    expect(preCodeMatch![0]).toContain("line-height: 1.55;");
+
+    const codeLineMatch = css.match(
+      /\.doc-body pre code \.code-line \{[\s\S]*?\n    \}/
+    );
+    expect(codeLineMatch).not.toBeNull();
+    const codeLineRule = codeLineMatch![0];
+    expect(codeLineRule).toContain("display: block;");
+    expect(codeLineRule).toContain("min-height: 1.55em;");
+  });
+
   it("produces byte-for-byte identical CSS for documents without zone directives (#160)", () => {
     const baselineCss = buildPagedMediaCss(DEFAULT_FRONTMATTER);
     const implicitZones = parseDocumentZones("# Title\n\nPlain body text.");
