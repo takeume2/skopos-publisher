@@ -407,19 +407,19 @@ function buildHeadingNumberingCss(
 
 function buildFrontmatterPageCss(style: PageNumberStyle, strictWatermarkRule: string): string {
   const show = style !== "none";
-  const bottomCenter = show
-    ? `@bottom-center { content: "__MD_PAGE__"; font-family: var(--doc-font-sans); font-size: 8.5pt; font-variant-numeric: tabular-nums; color: var(--doc-muted); border: none; padding-top: 2.5mm; margin-top: 4mm; vertical-align: top; }`
-    : `@bottom-center { content: none; border: none; background-image: none; }`;
+  const bottomRight = show
+    ? `@bottom-right { content: "__MD_PAGE__"; font-family: var(--doc-font-sans); font-size: 8.5pt; font-variant-numeric: tabular-nums; color: var(--doc-muted); border: none; padding-top: 2.5mm; margin-top: 4mm; vertical-align: top; }`
+    : `@bottom-right { content: none; border: none; background-image: none; }`;
   const body = `${strictWatermarkRule}
       @top-left { content: none; border: none; background-image: none; }
       @top-center { content: none; border: none; background-image: none; }
       @top-right { content: none; border: none; background-image: none; }
       @bottom-left { content: none; border: none; background-image: none; }
-      ${bottomCenter}
-      @bottom-right { content: none; border: none; background-image: none; }`;
+      @bottom-center { content: none; border: none; background-image: none; }
+      ${bottomRight}`;
   const suppress = show
-    ? `.pagedjs_frontmatter_page .pagedjs_margin-top > .pagedjs_margin, .pagedjs_frontmatter_page .pagedjs_margin-bottom-left, .pagedjs_frontmatter_page .pagedjs_margin-bottom-right, .pagedjs_toc_page .pagedjs_margin-top > .pagedjs_margin, .pagedjs_toc_page .pagedjs_margin-bottom-left, .pagedjs_toc_page .pagedjs_margin-bottom-right { visibility: hidden !important; border: none !important; background-image: none !important; }
-    .pagedjs_frontmatter_page .pagedjs_margin-bottom, .pagedjs_toc_page .pagedjs_margin-bottom { grid-template-columns: 0 1fr 0 !important; }`
+    ? `.pagedjs_frontmatter_page .pagedjs_margin-top > .pagedjs_margin, .pagedjs_frontmatter_page .pagedjs_margin-bottom-left, .pagedjs_frontmatter_page .pagedjs_margin-bottom-center, .pagedjs_toc_page .pagedjs_margin-top > .pagedjs_margin, .pagedjs_toc_page .pagedjs_margin-bottom-left, .pagedjs_toc_page .pagedjs_margin-bottom-center { visibility: hidden !important; border: none !important; background-image: none !important; }
+    .pagedjs_frontmatter_page .pagedjs_margin-bottom, .pagedjs_toc_page .pagedjs_margin-bottom { grid-template-columns: 0 0 1fr !important; }`
     : `.pagedjs_frontmatter_page .pagedjs_margin-top > .pagedjs_margin, .pagedjs_frontmatter_page .pagedjs_margin-bottom > .pagedjs_margin,
     .pagedjs_toc_page .pagedjs_margin-top > .pagedjs_margin,
     .pagedjs_toc_page .pagedjs_margin-bottom > .pagedjs_margin { visibility: hidden !important; border: none !important; background-image: none !important; }`;
