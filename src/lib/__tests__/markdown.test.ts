@@ -806,4 +806,133 @@ back_cover: false
     expect(withoutZones.html).toContain('<nav class="doc-toc" aria-label="目次">');
     expect(withoutZones.html).not.toContain('data-doc-zone="front"');
   });
+
+  it("wraps highlighted and plain code block lines in .code-line spans without affecting inline code (#187)", async () => {
+    const extractCodeBlockLines = (html: string) => {
+      const match = html.match(/<pre><code[^>]*>([\s\S]*?)<\/code><\/pre>/);
+      expect(match).not.toBeNull();
+      const codeInnerHtml = match![1];
+      expect(codeInnerHtml).not.toContain("\n");
+      expect(codeInnerHtml.startsWith('<span class="code-line">')).toBe(true);
+      expect(codeInnerHtml.endsWith("</span>")).toBe(true);
+      const chunks = codeInnerHtml.split('<span class="code-line">').slice(1);
+      const lineHtmls = chunks.map((chunk) => {
+        expect(chunk.endsWith("</span>")).toBe(true);
+        return chunk.slice(0, -"</span>".length);
+      });
+      const lineTexts = lineHtmls.map((line) => line.replace(/<[^>]+>/g, ""));
+      return { codeInnerHtml, lineHtmls, lineTexts };
+    };
+
+    // 1. インデント付き複数行コード + インラインコード混在
+    const indentedMd = `---
+title: "コード行分割テスト"
+cover: false
+toc: false
+back_cover: false
+---
+
+本文中のインライン \`const inlineOnly = 1;\` は影響しない。
+
+\`\`\`ts
+function greet(name: string) {
+  const message = \`Hello, \${name}!\`;
+  if (name) {
+    return message;
+  }
+}
+\`\`\`
+`;
+    const indented = await compileMarkdownToHtml(indentedMd);
+    const indentedLines = extractCodeBlockLines(indented.html);
+    expect(indentedLines.lineTexts).toEqual([
+      "function greet(name: string) {",
+      "  const message = `Hello, ${name}!`;",
+      "  if (name) {",
+      "    return message;",
+      "  }",
+      "}",
+    ]);
+    expect(indentedLines.lineHtmls[0]).toContain("hljs-keyword");
+    expect(indented.html).toContain(
+      "<p>本文中のインライン <code>const inlineOnly = 1;</code> は影響しない。</p>"
+    );
+
+    // 2. 空行を含むコードブロック
+    const blankLineMd = `---
+title: "空行コードテスト"
+cover: false
+toc: false
+back_cover: false
+---
+
+\`\`\`ts
+const a = 1;
+
+  const b = 2;
+\`\`\`
+`;
+    const blankLine = await compileMarkdownToHtml(blankLineMd);
+    const blankLines = extractCodeBlockLines(blankLine.html);
+    expect(blankLines.lineTexts).toEqual([
+      "const a = 1;",
+      "",
+      "  const b = 2;",
+    ]);
+    expect(blankLines.lineHtmls[1]).toBe("");
+
+    // 3. 複数行ブロックコメントおよび複数行テンプレートリテラルを含むコード
+    const multilineSpanMd = `---
+title: "複数行span分割テスト"
+cover: false
+toc: false
+back_cover: false
+---
+
+\`\`\`ts
+/**
+ * 1行目コメント
+ * 2行目コメント
+ */
+const tpl = \`first
+  \${value}
+last\`;
+\`\`\`
+`;
+    const multilineSpan = await compileMarkdownToHtml(multilineSpanMd);
+    const multilineLines = extractCodeBlockLines(multilineSpan.html);
+    expect(multilineLines.lineTexts).toEqual([
+      "/**",
+      " * 1行目コメント",
+      " * 2行目コメント",
+      " */",
+      "const tpl = `first",
+      "  ${value}",
+      "last`;",
+    ]);
+    expect(multilineLines.lineHtmls[0]).toContain("hljs-comment");
+    expect(multilineLines.lineHtmls[1]).toContain("hljs-comment");
+    expect(multilineLines.lineHtmls[2]).toContain("hljs-comment");
+    expect(multilineLines.lineHtmls[3]).toContain("hljs-comment");
+    expect(multilineLines.lineHtmls[4]).toContain("hljs-string");
+    expect(multilineLines.lineHtmls[5]).toContain("hljs-string");
+    expect(multilineLines.lineHtmls[6]).toContain("hljs-string");
+
+    // 4. 言語指定なしコードブロックもインデントを保持して行分割されること
+    const plainMd = `---
+title: "プレーンコードテスト"
+cover: false
+toc: false
+back_cover: false
+---
+
+\`\`\`
+line1
+  indented
+\`\`\`
+`;
+    const plain = await compileMarkdownToHtml(plainMd);
+    const plainLines = extractCodeBlockLines(plain.html);
+    expect(plainLines.lineTexts).toEqual(["line1", "  indented"]);
+  });
 });

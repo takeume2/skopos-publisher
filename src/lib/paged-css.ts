@@ -2265,6 +2265,13 @@ export function buildPagedMediaCss(
       page-break-inside: auto;
     }
 
+    /* Paged.js の words() は <pre><code> 配下の改行+次行インデントを単語分割できず
+       ページ境界で残り行が消失するため、各行を独立したブロック要素として描画する */
+    .doc-body pre code .code-line {
+      display: block;
+      min-height: 1.55em;
+    }
+
     .katex-display {
       margin: 4mm 0;
       break-inside: avoid;

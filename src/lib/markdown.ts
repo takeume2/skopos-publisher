@@ -11,7 +11,7 @@ import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import rehypeStringify from "rehype-stringify";
 import { visit } from "unist-util-visit";
-import type { Element, Parent, Root, RootContent, Text } from "hast";
+import type { Element, ElementContent, Parent, Root, RootContent, Text } from "hast";
 import { resolveDocumentLang } from "@/types/document";
 import type {
   CompiledDocument,
@@ -1335,6 +1335,108 @@ function rehypeCodeBlockLabels() {
   };
 }
 
+function cloneElementProperties(
+  properties: Element["properties"]
+): Element["properties"] {
+  if (!properties) return {};
+  const cloned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(properties)) {
+    cloned[key] = Array.isArray(value) ? [...value] : value;
+  }
+  return cloned as Element["properties"];
+}
+
+function splitHastNodesIntoLines(
+  nodes: ElementContent[]
+): ElementContent[][] {
+  const lines: ElementContent[][] = [[]];
+
+  for (const node of nodes) {
+    if (node.type === "text") {
+      const parts = node.value.split(/\r\n|\r|\n/);
+      for (let i = 0; i < parts.length; i++) {
+        if (i > 0) {
+          lines.push([]);
+        }
+        if (parts[i].length > 0) {
+          lines[lines.length - 1].push({
+            type: "text",
+            value: parts[i],
+          });
+        }
+      }
+      continue;
+    }
+
+    if (node.type === "element") {
+      if (node.children.length === 0) {
+        lines[lines.length - 1].push({
+          type: "element",
+          tagName: node.tagName,
+          properties: cloneElementProperties(node.properties),
+          children: [],
+        });
+        continue;
+      }
+
+      const childLines = splitHastNodesIntoLines(node.children);
+      for (let i = 0; i < childLines.length; i++) {
+        if (i > 0) {
+          lines.push([]);
+        }
+        if (childLines[i].length > 0) {
+          lines[lines.length - 1].push({
+            type: "element",
+            tagName: node.tagName,
+            properties: cloneElementProperties(node.properties),
+            children: childLines[i],
+          });
+        }
+      }
+      continue;
+    }
+
+    lines[lines.length - 1].push(node);
+  }
+
+  return lines;
+}
+
+function rehypeSplitCodeLines() {
+  return (tree: Root) => {
+    visit(tree, "element", (node: Element) => {
+      if (node.tagName !== "pre" || !node.children.length) {
+        return;
+      }
+
+      for (const child of node.children) {
+        if (
+          child.type !== "element" ||
+          child.tagName !== "code" ||
+          !child.children.length
+        ) {
+          continue;
+        }
+
+        const lines = splitHastNodesIntoLines(child.children);
+        if (lines.length > 1 && lines[lines.length - 1].length === 0) {
+          lines.pop();
+        }
+        if (lines.length === 1 && lines[0].length === 0) {
+          continue;
+        }
+
+        child.children = lines.map<Element>((lineChildren) => ({
+          type: "element",
+          tagName: "span",
+          properties: { className: ["code-line"] },
+          children: lineChildren,
+        }));
+      }
+    });
+  };
+}
+
 const CALLOUT_MARKER_REGEX =
   /^\[!(NOTE|WARNING|TIP|IMPORTANT|CAUTION|SUMMARY|ABSTRACT|SUCCESS)\](?=[ \t\r\n]|$)/i;
 
@@ -2632,6 +2734,7 @@ export async function compileMarkdownToHtml(
     .use(rehypeCodeBlockLabels)
     .use(rehypeKatex, { trust: false, strict: false, maxExpand: 1000 })
     .use(rehypeHighlight)
+    .use(rehypeSplitCodeLines)
     .use(rehypeStringify);
 
   let bodyHtml: string;
