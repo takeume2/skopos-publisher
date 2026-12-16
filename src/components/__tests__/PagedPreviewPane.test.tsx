@@ -10,7 +10,10 @@ import {
 } from "@testing-library/react";
 import { DEFAULT_FRONTMATTER } from "@/types/document";
 import {
+  BASE_PREVIEW_DEBOUNCE_MS,
+  MAX_PREVIEW_DEBOUNCE_MS,
   PagedPreviewPane,
+  computePreviewDebounceMs,
   type PagedPreviewPaneHandle,
 } from "@/components/PagedPreviewPane";
 
@@ -1476,5 +1479,202 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
         container.querySelector('.toc-page-num[data-target-id="sec-1"]')?.textContent
       ).toBe("");
     });
+  });
+});
+
+describe("computePreviewDebounceMs", () => {
+  it("returns base 800ms for short markdown and low render duration", () => {
+    expect(computePreviewDebounceMs(0, 0)).toBe(BASE_PREVIEW_DEBOUNCE_MS);
+    expect(computePreviewDebounceMs(1_000, 120)).toBe(800);
+    expect(computePreviewDebounceMs(9_999, 299)).toBe(800);
+  });
+
+  it("extends debounce in steps for long markdown", () => {
+    expect(computePreviewDebounceMs(10_000, 0)).toBe(1200);
+    expect(computePreviewDebounceMs(24_999, 100)).toBe(1200);
+    expect(computePreviewDebounceMs(25_000, 0)).toBe(1600);
+    expect(computePreviewDebounceMs(50_000, 0)).toBe(2000);
+  });
+
+  it("extends debounce in steps when previous render took longer", () => {
+    expect(computePreviewDebounceMs(500, 300)).toBe(1200);
+    expect(computePreviewDebounceMs(500, 699)).toBe(1200);
+    expect(computePreviewDebounceMs(500, 700)).toBe(1600);
+    expect(computePreviewDebounceMs(500, 1200)).toBe(2000);
+  });
+
+  it("combines markdown length and render duration and never exceeds 2000ms", () => {
+    expect(computePreviewDebounceMs(10_000, 300)).toBe(1600);
+    expect(computePreviewDebounceMs(25_000, 700)).toBe(MAX_PREVIEW_DEBOUNCE_MS);
+    expect(computePreviewDebounceMs(1_000_000, 10_000)).toBe(2000);
+  });
+
+  it("handles negative and non-finite inputs safely", () => {
+    expect(computePreviewDebounceMs(-100, -50)).toBe(800);
+    expect(computePreviewDebounceMs(Number.NaN, Number.NaN)).toBe(800);
+    expect(
+      computePreviewDebounceMs(
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY
+      )
+    ).toBe(800);
+  });
+});
+
+describe("PagedPreviewPane dynamic debounce scheduling", () => {
+  beforeEach(() => {
+    previewQueue.length = 0;
+    activeScrollContainer = null;
+    document
+      .querySelectorAll("style[data-pagedjs-inserted-styles]")
+      .forEach((el) => el.remove());
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("uses 800ms for short/fast renders and extends debounce for long markdown and slow renders", async () => {
+    let now = 1000;
+    const perfSpy = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+
+    try {
+      const baseProps: React.ComponentProps<typeof PagedPreviewPane> = {
+        documentId: "doc-debounce",
+        markdown: "# Short",
+        frontmatter: DEFAULT_FRONTMATTER,
+        assets: {},
+        autoUpdate: true,
+        onToggleAutoUpdate: vi.fn(),
+        showMarginGuides: false,
+        onToggleMarginGuides: vi.fn(),
+        layoutMode: "single",
+        onLayoutModeChange: vi.fn(),
+      };
+
+      const { container, rerender } = render(<PagedPreviewPane {...baseProps} />);
+
+      await waitFor(() => expect(previewQueue.length).toBe(1));
+      now += 50;
+      await act(async () => {
+        previewQueue[0].resolve([{ id: "db-p1", bodyText: "Short" }]);
+      });
+      await waitFor(() =>
+        expect(container.querySelector("#db-p1")).not.toBeNull()
+      );
+
+      // 短文・低負荷時: 800ms
+      setTimeoutSpy.mockClear();
+      rerender(<PagedPreviewPane {...baseProps} markdown="# Short v2" />);
+      const shortDelays = setTimeoutSpy.mock.calls
+        .map(([, delay]) => delay)
+        .filter((d): d is number => typeof d === "number" && d >= 800);
+      expect(shortDelays).toContain(800);
+
+      // 長文時 (12,000文字): 1200ms に延長
+      setTimeoutSpy.mockClear();
+      rerender(<PagedPreviewPane {...baseProps} markdown={"a".repeat(12_000)} />);
+      const longDelays = setTimeoutSpy.mock.calls
+        .map(([, delay]) => delay)
+        .filter((d): d is number => typeof d === "number" && d >= 800);
+      expect(longDelays).toContain(1200);
+
+      // 超長文時 (60,000文字): 上限 2000ms
+      setTimeoutSpy.mockClear();
+      rerender(<PagedPreviewPane {...baseProps} markdown={"a".repeat(60_000)} />);
+      const maxDelays = setTimeoutSpy.mock.calls
+        .map(([, delay]) => delay)
+        .filter((d): d is number => typeof d === "number" && d >= 800);
+      expect(maxDelays).toContain(2000);
+
+      // 前回組版に 800ms かかった場合: 短文でも 1600ms に延長
+      const paneRef = React.createRef<PagedPreviewPaneHandle>();
+      rerender(
+        <PagedPreviewPane
+          {...baseProps}
+          ref={paneRef}
+          markdown="# Slow render"
+        />
+      );
+      act(() => {
+        void paneRef.current?.renderNow();
+      });
+      await waitFor(() => expect(previewQueue.length).toBe(2));
+      now += 800;
+      await act(async () => {
+        previewQueue[1].resolve([{ id: "db-p2", bodyText: "Slow" }]);
+      });
+      await waitFor(() =>
+        expect(container.querySelector("#db-p2")).not.toBeNull()
+      );
+
+      setTimeoutSpy.mockClear();
+      rerender(
+        <PagedPreviewPane
+          {...baseProps}
+          ref={paneRef}
+          markdown="# Slow render v2"
+        />
+      );
+      const slowDelays = setTimeoutSpy.mock.calls
+        .map(([, delay]) => delay)
+        .filter((d): d is number => typeof d === "number" && d >= 800);
+      expect(slowDelays).toContain(1600);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      perfSpy.mockRestore();
+    }
+  });
+
+  it("keeps immediate rendering for suspendAutoRender resume and renderNow even on long markdown", async () => {
+    const paneRef = React.createRef<PagedPreviewPaneHandle>();
+    const longMarkdown = "b".repeat(25_000);
+    const baseProps: React.ComponentProps<typeof PagedPreviewPane> = {
+      ref: paneRef,
+      documentId: "doc-immediate",
+      markdown: longMarkdown,
+      frontmatter: DEFAULT_FRONTMATTER,
+      assets: {},
+      autoUpdate: true,
+      onToggleAutoUpdate: vi.fn(),
+      showMarginGuides: false,
+      onToggleMarginGuides: vi.fn(),
+      layoutMode: "single",
+      onLayoutModeChange: vi.fn(),
+      suspendAutoRender: true,
+    };
+
+    const { container, rerender } = render(<PagedPreviewPane {...baseProps} />);
+    expect(previewQueue.length).toBe(0);
+
+    // suspendAutoRender 復帰時はデバウンスせず即時組版
+    rerender(<PagedPreviewPane {...baseProps} suspendAutoRender={false} />);
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    await act(async () => {
+      previewQueue[0].resolve([{ id: "imm-p1", bodyText: "Resumed" }]);
+    });
+    await waitFor(() =>
+      expect(container.querySelector("#imm-p1")).not.toBeNull()
+    );
+
+    // renderNow() も長文更新時にデバウンスを待たず即時組版
+    rerender(
+      <PagedPreviewPane
+        {...baseProps}
+        suspendAutoRender={false}
+        markdown={"c".repeat(25_000)}
+      />
+    );
+    act(() => {
+      void paneRef.current?.renderNow();
+    });
+    await waitFor(() => expect(previewQueue.length).toBe(2));
+    await act(async () => {
+      previewQueue[1].resolve([{ id: "imm-p2", bodyText: "Immediate" }]);
+    });
+    await waitFor(() =>
+      expect(container.querySelector("#imm-p2")).not.toBeNull()
+    );
   });
 });

@@ -154,6 +154,60 @@ const SINGLE_PAGE_NAMED_CLASSES = [
 
 const PROGRAMMATIC_SCROLL_IDLE_MS = 150;
 
+export const BASE_PREVIEW_DEBOUNCE_MS = 800;
+export const MAX_PREVIEW_DEBOUNCE_MS = 2000;
+
+const LONG_MARKDOWN_THRESHOLDS: ReadonlyArray<{
+  minLength: number;
+  extraMs: number;
+}> = [
+  { minLength: 50_000, extraMs: 1200 },
+  { minLength: 25_000, extraMs: 800 },
+  { minLength: 10_000, extraMs: 400 },
+];
+
+const SLOW_RENDER_THRESHOLDS: ReadonlyArray<{
+  minDurationMs: number;
+  extraMs: number;
+}> = [
+  { minDurationMs: 1200, extraMs: 1200 },
+  { minDurationMs: 700, extraMs: 800 },
+  { minDurationMs: 300, extraMs: 400 },
+];
+
+export function computePreviewDebounceMs(
+  markdownLength: number,
+  lastRenderDurationMs: number
+): number {
+  const safeLength =
+    Number.isFinite(markdownLength) && markdownLength > 0 ? markdownLength : 0;
+  const safeDuration =
+    Number.isFinite(lastRenderDurationMs) && lastRenderDurationMs > 0
+      ? lastRenderDurationMs
+      : 0;
+
+  let lengthExtraMs = 0;
+  for (const tier of LONG_MARKDOWN_THRESHOLDS) {
+    if (safeLength >= tier.minLength) {
+      lengthExtraMs = tier.extraMs;
+      break;
+    }
+  }
+
+  let durationExtraMs = 0;
+  for (const tier of SLOW_RENDER_THRESHOLDS) {
+    if (safeDuration >= tier.minDurationMs) {
+      durationExtraMs = tier.extraMs;
+      break;
+    }
+  }
+
+  return Math.min(
+    MAX_PREVIEW_DEBOUNCE_MS,
+    BASE_PREVIEW_DEBOUNCE_MS + lengthExtraMs + durationExtraMs
+  );
+}
+
 const MANUAL_SCROLL_KEYS = new Set([
   "ArrowUp",
   "ArrowDown",
@@ -941,6 +995,7 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
   const activeDropTargetRef = useRef<HTMLElement | null>(null);
   const renderIdRef = useRef(0);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastRenderDurationMsRef = useRef<number>(0);
   const programmaticScrollTargetRef = useRef<number | null>(null);
   const programmaticScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
@@ -987,6 +1042,7 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
   const cleanupPagedStyles = useCallback(() => {
     committedSnapshotRef.current = null;
     inFlightRenderRef.current = null;
+    lastRenderDurationMsRef.current = 0;
     activeOverrideStyleRef.current?.remove();
     activeOverrideStyleRef.current = null;
 
@@ -1074,6 +1130,8 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
           if (currentRenderId !== renderIdRef.current) {
             return { ok: false, cancelled: true };
           }
+
+          const renderStartMs = performance.now();
 
           const compiled = await compileMarkdownToHtml(sourceMarkdown, assets, {
             locale,
@@ -1167,6 +1225,10 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
           stagingEl = null;
           committed = true;
           committedSnapshotRef.current = snapshot;
+          lastRenderDurationMsRef.current = Math.max(
+            0,
+            performance.now() - renderStartMs
+          );
 
           const pageCount =
             flow?.total ?? host.querySelectorAll(".pagedjs_page").length;
@@ -1314,9 +1376,18 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
 
     if (!autoUpdate) return;
 
+    const effectiveLastDurationMs =
+      documentId === lastCommittedDocIdRef.current
+        ? lastRenderDurationMsRef.current
+        : 0;
+    const debounceMs = computePreviewDebounceMs(
+      markdown.length,
+      effectiveLastDurationMs
+    );
+
     debounceTimerRef.current = setTimeout(() => {
       void renderDocument(markdown, documentId);
-    }, 800);
+    }, debounceMs);
 
     return () => {
       if (debounceTimerRef.current) {
