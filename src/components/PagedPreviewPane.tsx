@@ -28,8 +28,10 @@ import { isFileDragEvent } from "@/lib/editor-drop";
 import { compileMarkdownToHtml, resolveAssetSrc } from "@/lib/markdown";
 import { buildPagedMediaCss } from "@/lib/paged-css";
 import {
+  compactZonePageNumberingOverrides,
   computePageNumbers,
   computeZonePageNumbers,
+  resolvePageNumberingConfig,
   type PageKind,
   type PageNumberingConfig,
   type ZonePageKind,
@@ -710,14 +712,20 @@ function applyBodyPageNumbers(
       p.classList.contains("pagedjs_zone-back_page") ||
       Boolean(p.querySelector(".doc-zone, [data-doc-zone]"))
   );
-  const pageInfoMap = hasZonePages
+  const effectiveZoneOverrides = compactZonePageNumberingOverrides(
+    resolvePageNumberingConfig(config)
+  );
+  const pageInfoMap: Map<
+    HTMLElement,
+    { kind: PageKind | ZonePageKind; label: string | null; totalLabel: string | null }
+  > = hasZonePages
     ? new Map(
         computeZonePageNumbers(
           pages.map(classifyZonePageKind),
-          config.zone_page_numbering
+          effectiveZoneOverrides
         ).map((info, i) => [
           pages[i],
-          { label: info.label, totalLabel: null as string | null },
+          { kind: info.kind, label: info.label, totalLabel: null },
         ])
       )
     : new Map(
@@ -740,7 +748,7 @@ function applyBodyPageNumbers(
     const info = targetPage ? pageInfoMap.get(targetPage) : undefined;
     if (info?.label) {
       numEl.textContent = info.label;
-    } else if (hasZonePages && info) {
+    } else if (info) {
       numEl.textContent = "";
     } else if (targetPage) {
       const idx = pages.indexOf(targetPage);
@@ -752,9 +760,25 @@ function applyBodyPageNumbers(
   const scopePrefix = renderScopeEl ? `[data-paged-render="${renderId}"] ` : "";
 
   pageInfoMap.forEach((info, pageEl) => {
-    if (!pageEl.id || !info.label) return;
-    const pageNum = info.label;
+    if (!pageEl.id) return;
+    const shouldClearBodyPlaceholder =
+      !info.label && (info.kind === "body" || info.kind === "main");
+    if (!info.label && !shouldClearBodyPlaceholder) return;
+    const pageNum = info.label ?? "";
     const totalBodyPages = info.totalLabel ?? "";
+    const replaceTokens = (text: string): string => {
+      if (shouldClearBodyPlaceholder) {
+        return text
+          .replace(/\s*\/\s*__MD_PAGES__|__MD_PAGES__\s*\/\s*/g, "")
+          .replaceAll("__MD_PAGE__", "")
+          .replaceAll("__MD_PAGES__", "")
+          .replace(/^\s*[-|/·•]+\s*|\s*[-|/·•]+\s*$/g, "")
+          .trim();
+      }
+      return text
+        .replaceAll("__MD_PAGE__", String(pageNum))
+        .replaceAll("__MD_PAGES__", String(totalBodyPages));
+    };
 
     const marginBoxes = pageEl.querySelectorAll<HTMLElement>(
       ".pagedjs_margin-content"
@@ -773,16 +797,12 @@ function applyBodyPageNumbers(
         afterContent.includes("__MD_PAGES__");
 
       if (hasTokenInText) {
-        contentEl.textContent = rawText
-          .replaceAll("__MD_PAGE__", String(pageNum))
-          .replaceAll("__MD_PAGES__", String(totalBodyPages));
+        contentEl.textContent = replaceTokens(rawText);
       }
 
       if (hasTokenInAfter) {
         const cleaned = afterContent.replace(/^["']|["']$/g, "");
-        const replaced = cleaned
-          .replaceAll("__MD_PAGE__", String(pageNum))
-          .replaceAll("__MD_PAGES__", String(totalBodyPages));
+        const replaced = replaceTokens(cleaned);
 
         const parentMargin = contentEl.parentElement;
         if (parentMargin) {

@@ -4,6 +4,11 @@ import {
   serializeFrontmatter,
   updateMarkdownFrontmatter,
 } from "@/lib/frontmatter";
+import {
+  compactZonePageNumberingOverrides,
+  DEFAULT_ZONE_PAGE_NUMBERING,
+  resolvePageNumberingConfig,
+} from "@/lib/page-numbering";
 import { DEFAULT_FRONTMATTER } from "@/types/document";
 
 describe("frontmatter", () => {
@@ -125,5 +130,94 @@ zone_page_numbering:
       front: { style: "decimal", startMode: "continue", prefix: "P-1" },
       back: { style: "none", startMode: "restart", prefix: "付録-" },
     });
+  });
+
+  it("resolves legacy page numbering keys into zone config while preserving roundtrip invariants (#175)", () => {
+    const legacyMd = `---
+title: "Legacy Page Numbering"
+frontmatter_page_number: "upper-roman"
+page_number_mode: "continuous"
+body_page_start: 5
+---
+
+# Body
+`;
+    const parsed = parseMarkdownDocument(legacyMd);
+    expect(parsed.frontmatter.frontmatter_page_number).toBe("upper-roman");
+    expect(parsed.frontmatter.page_number_mode).toBe("continuous");
+    expect(parsed.frontmatter.body_page_start).toBe(5);
+    expect(parsed.frontmatter.zone_page_numbering).toBeUndefined();
+    expect(
+      compactZonePageNumberingOverrides(resolvePageNumberingConfig(parsed.frontmatter))
+    ).toEqual({
+      front: { style: "upper-roman", start: 5 },
+      main: { startMode: "continue", start: 5 },
+    });
+
+    const roundtripped = parseMarkdownDocument(
+      updateMarkdownFrontmatter("# Body", parsed.frontmatter)
+    );
+    expect(roundtripped.frontmatter).toEqual(parsed.frontmatter);
+  });
+
+  it("normalizes false and out-of-range legacy page numbering fields and maps none to front.style='none' (#175)", () => {
+    const legacyNoneMd = `---
+title: "Legacy None"
+frontmatter_page_number: false
+page_number_mode: "invalid-mode"
+body_page_start: -5
+---
+
+# Body
+`;
+    const parsed = parseMarkdownDocument(legacyNoneMd);
+    expect(parsed.frontmatter.frontmatter_page_number).toBe("none");
+    expect(parsed.frontmatter.page_number_mode).toBe("body-reset");
+    expect(parsed.frontmatter.body_page_start).toBe(1);
+    expect(
+      compactZonePageNumberingOverrides(resolvePageNumberingConfig(parsed.frontmatter))
+    ).toEqual({
+      front: { style: "none" },
+    });
+  });
+
+  it("does not overwrite explicit default-matching zone_page_numbering with legacy defaults (#175)", () => {
+    const mixedMd = `---
+title: "Mixed Config"
+frontmatter_page_number: "none"
+page_number_mode: "body-reset"
+body_page_start: 1
+zone_page_numbering:
+  front:
+    style: "lower-roman"
+---
+
+# Body
+`;
+    const parsed = parseMarkdownDocument(mixedMd);
+    expect(parsed.frontmatter.zone_page_numbering).toBeUndefined();
+    expect(parsed.frontmatter.frontmatter_page_number).toBe("lower-roman");
+    expect(resolvePageNumberingConfig(parsed.frontmatter)).toEqual(
+      DEFAULT_ZONE_PAGE_NUMBERING
+    );
+
+    const updated = updateMarkdownFrontmatter("# Body", parsed.frontmatter);
+    expect(updated).not.toContain("zone_page_numbering:");
+
+    const reparsed = parseMarkdownDocument(updated);
+    expect(reparsed.frontmatter.zone_page_numbering).toBeUndefined();
+    expect(resolvePageNumberingConfig(reparsed.frontmatter)).toEqual(
+      DEFAULT_ZONE_PAGE_NUMBERING
+    );
+
+    const serializedDirect = serializeFrontmatter({
+      ...DEFAULT_FRONTMATTER,
+      frontmatter_page_number: "none",
+      zone_page_numbering: { front: { style: "lower-roman" } },
+    });
+    const reparsedDirect = parseMarkdownDocument(`${serializedDirect}\n# Body`);
+    expect(resolvePageNumberingConfig(reparsedDirect.frontmatter)).toEqual(
+      DEFAULT_ZONE_PAGE_NUMBERING
+    );
   });
 });

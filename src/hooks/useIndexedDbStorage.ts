@@ -173,9 +173,6 @@ header_left: "{title}"
 header_right: "{date}"
 footer_left: "{author}"
 footer_right: "{page} / {pages}"
-frontmatter_page_number: "none"
-page_number_mode: "body-reset"
-body_page_start: 1
 ---
 
 ${dict.storage.blankHeading}

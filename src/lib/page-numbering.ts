@@ -1,9 +1,15 @@
-import type { DocumentFrontmatter, PageNumberStyle } from "@/types/document";
+import type { DocumentFrontmatter, PageNumberMode, PageNumberStyle } from "@/types/document";
 import type { DocumentZone, DocumentZoneKind } from "@/lib/document-zones";
 
 export type PageKind = "cover" | "frontmatter" | "body" | "backcover";
 export interface ComputedPageNumber { kind: PageKind; label: string | null; totalLabel: string | null; }
-export type PageNumberingConfig = Pick<DocumentFrontmatter, "frontmatter_page_number" | "page_number_mode" | "body_page_start" | "zone_page_numbering">;
+export type PageNumberingConfig = Partial<
+  Pick<DocumentFrontmatter, "frontmatter_page_number" | "page_number_mode" | "body_page_start">
+> &
+  Pick<DocumentFrontmatter, "zone_page_numbering">;
+export type LegacyPageNumberingInput = Partial<
+  Pick<DocumentFrontmatter, "frontmatter_page_number" | "page_number_mode" | "body_page_start">
+>;
 
 export type ZonePageStartMode = "restart" | "continue";
 export interface ZonePageNumberingRule { style: PageNumberStyle; startMode: ZonePageStartMode; start: number; prefix: string; }
@@ -133,24 +139,81 @@ export function computeZonePageNumbers(
   });
 }
 
+export function hasLegacyPageNumberingFields(config: LegacyPageNumberingInput): boolean {
+  return (
+    config.frontmatter_page_number !== undefined ||
+    config.page_number_mode !== undefined ||
+    config.body_page_start !== undefined
+  );
+}
+
+export function migrateLegacyPageNumbering(legacy: LegacyPageNumberingInput): ZonePageNumberingOverrides | undefined {
+  const fmStyle: PageNumberStyle =
+    legacy.frontmatter_page_number && VALID_PAGE_NUMBER_STYLES.has(legacy.frontmatter_page_number)
+      ? legacy.frontmatter_page_number
+      : "none";
+  const mode: PageNumberMode = legacy.page_number_mode === "continuous" ? "continuous" : "body-reset";
+  const start = Number.isFinite(legacy.body_page_start)
+    ? Math.max(1, Math.min(9999, Math.trunc(legacy.body_page_start!)))
+    : 1;
+
+  return compactZonePageNumberingOverrides({
+    front: {
+      ...DEFAULT_ZONE_PAGE_NUMBERING.front,
+      style: fmStyle,
+      start: mode === "continuous" ? start : DEFAULT_ZONE_PAGE_NUMBERING.front.start,
+    },
+    main: {
+      ...DEFAULT_ZONE_PAGE_NUMBERING.main,
+      startMode: mode === "continuous" ? "continue" : "restart",
+      start,
+    },
+    back: { ...DEFAULT_ZONE_PAGE_NUMBERING.back },
+  });
+}
+
+export function resolvePageNumberingConfig(config: PageNumberingConfig): ZonePageNumberingConfig {
+  if (config.zone_page_numbering !== undefined) {
+    return resolveZonePageNumberingConfig(config.zone_page_numbering);
+  }
+  if (hasLegacyPageNumberingFields(config)) {
+    return resolveZonePageNumberingConfig(migrateLegacyPageNumbering(config));
+  }
+  return resolveZonePageNumberingConfig(undefined);
+}
+
 export function computePageNumbers(pageKinds: readonly PageKind[], config: PageNumberingConfig): ComputedPageNumber[] {
-  const { frontmatter_page_number: fmStyle, page_number_mode: mode } = config;
-  const start = Number.isFinite(config.body_page_start) ? Math.max(1, Math.min(9999, Math.trunc(config.body_page_start))) : 1;
+  const { front, main } = resolvePageNumberingConfig(config);
   const fmCount = pageKinds.filter((k) => k === "frontmatter").length;
   const bodyCount = pageKinds.filter((k) => k === "body").length;
-  const total = start - 1 + (mode === "continuous" ? fmCount + bodyCount : bodyCount);
-  let fmIdx = 0, bodyOffset = 0, seqOffset = 0;
+  const isContinuous = main.startMode === "continue";
+  const seqStart = fmCount > 0 ? front.start : main.start;
+  const total = isContinuous ? seqStart - 1 + fmCount + bodyCount : main.start - 1 + bodyCount;
+  const fmTotal = front.start - 1 + fmCount;
+  let fmOffset = 0, bodyOffset = 0, seqOffset = 0;
 
   return pageKinds.map((kind) => {
     if (kind === "cover" || kind === "backcover") return { kind, label: null, totalLabel: null };
-    if (mode === "continuous") {
-      const n = start + seqOffset++;
-      const style: PageNumberStyle = kind === "frontmatter" ? fmStyle : "decimal";
-      return { kind, label: formatPageNumber(n, style), totalLabel: formatPageNumber(total, style) };
+    if (isContinuous) {
+      const n = seqStart + seqOffset++;
+      const rule = kind === "frontmatter" ? front : main;
+      return {
+        kind,
+        label: formatPageNumber(n, rule.style, rule.prefix),
+        totalLabel: formatPageNumber(total, rule.style, rule.prefix),
+      };
     }
     if (kind === "frontmatter") {
-      return { kind, label: formatPageNumber(++fmIdx, fmStyle), totalLabel: formatPageNumber(fmCount, fmStyle) };
+      return {
+        kind,
+        label: formatPageNumber(front.start + fmOffset++, front.style, front.prefix),
+        totalLabel: formatPageNumber(fmTotal, front.style, front.prefix),
+      };
     }
-    return { kind, label: String(start + bodyOffset++), totalLabel: String(total) };
+    return {
+      kind,
+      label: formatPageNumber(main.start + bodyOffset++, main.style, main.prefix),
+      totalLabel: formatPageNumber(total, main.style, main.prefix),
+    };
   });
 }
