@@ -2226,12 +2226,18 @@ export function buildPagedMediaCss(
       page-break-before: avoid;
     }
 
+    /* 分割直前の断片に padding-bottom を強制すると、Paged.js の removeOverflow 後に
+       box-decoration-break: slice で未確保だった下余白分だけ末尾行が次カラム
+       （ページ外のクリップ領域）へ押し出され、widows 指定で数行まとめて欠落するため
+       padding-bottom: 0 と orphans/widows: 1 で再配置による行欠落を防ぐ */
     .code-block-wrapper[data-split-to] > pre,
     .doc-body pre[data-split-to] {
       margin-bottom: 0;
-      padding-bottom: 3mm !important;
+      padding-bottom: 0 !important;
       border-bottom-left-radius: 0;
       border-bottom-right-radius: 0;
+      orphans: 1;
+      widows: 1;
     }
 
     .doc-body pre[data-split-from] {
