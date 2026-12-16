@@ -303,9 +303,11 @@ describe("buildPagedMediaCss", () => {
     expect(splitToPreMatch).not.toBeNull();
     const splitToPreRule = splitToPreMatch![0];
     expect(splitToPreRule).toContain("margin-bottom: 0;");
-    expect(splitToPreRule).toContain("padding-bottom: 3mm !important;");
+    expect(splitToPreRule).toContain("padding-bottom: 0 !important;");
     expect(splitToPreRule).toContain("border-bottom-left-radius: 0;");
     expect(splitToPreRule).toContain("border-bottom-right-radius: 0;");
+    expect(splitToPreRule).toContain("orphans: 1;");
+    expect(splitToPreRule).toContain("widows: 1;");
 
     const splitFromPreMatch = css.match(
       /\.doc-body pre\[data-split-from\] \{[\s\S]*?\n    \}/
@@ -352,6 +354,42 @@ describe("buildPagedMediaCss", () => {
     );
     expect(emptySplitPreMatch).not.toBeNull();
     expect(emptySplitPreMatch![0]).toContain("display: none;");
+  });
+
+  it("prevents trailing code lines from being pushed into clipped column overflow on split-to fragments (#176)", () => {
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const splitToPreMatch = css.match(
+      /\.code-block-wrapper\[data-split-to\] > pre,\s*\.doc-body pre\[data-split-to\] \{[\s\S]*?\n    \}/
+    );
+    expect(splitToPreMatch).not.toBeNull();
+    const splitToPreRule = splitToPreMatch![0];
+    expect(splitToPreRule).toContain("padding-bottom: 0 !important;");
+    expect(splitToPreRule).not.toContain("padding-bottom: 3mm");
+    expect(splitToPreRule).toContain("margin-bottom: 0;");
+    expect(splitToPreRule).toContain("orphans: 1;");
+    expect(splitToPreRule).toContain("widows: 1;");
+
+    const splitToWrapperMatch = css.match(
+      /\.code-block-wrapper\[data-split-to\] \{[\s\S]*?\n    \}/
+    );
+    expect(splitToWrapperMatch).not.toBeNull();
+    expect(splitToWrapperMatch![0]).toContain("margin-bottom: 0;");
+    expect(splitToWrapperMatch![0]).toContain("border-bottom: none;");
+
+    const preMatch = css.match(/\.doc-body pre \{[\s\S]*?\n    \}/);
+    expect(preMatch).not.toBeNull();
+    expect(preMatch![0]).toContain("padding: 3mm 3.5mm;");
+    expect(preMatch![0]).toContain("orphans: 3;");
+    expect(preMatch![0]).toContain("widows: 3;");
+    expect(preMatch![0]).toContain("box-decoration-break: slice;");
+
+    const splitFromPreMatch = css.match(
+      /\.doc-body pre\[data-split-from\] \{[\s\S]*?\n    \}/
+    );
+    expect(splitFromPreMatch).not.toBeNull();
+    expect(splitFromPreMatch![0]).toContain("padding-top: 3mm !important;");
+    expect(splitFromPreMatch![0]).toContain("margin-top: 0;");
   });
 
   it("produces byte-for-byte identical CSS for documents without zone directives (#160)", () => {
