@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import { DocumentSettingsDrawer } from "@/components/DocumentSettingsDrawer";
 import { DEFAULT_FILENAME_TEMPLATE } from "@/lib/export-filename";
 import { DEFAULT_FRONTMATTER } from "@/types/document";
@@ -43,10 +43,12 @@ describe("DocumentSettingsDrawer export filename section (#10)", () => {
     fireEvent.click(screen.getByRole("button", { name: /タイトルのみ/ }));
     expect(onChangeFilenameTemplate).toHaveBeenCalledWith("{title}");
 
-    // 変数チップ挿入（ヘッダー・フッター欄にも同名チップがあるため先頭＝出力ファイル名欄を選択）
+    const filenameSection = screen.getByText("出力ファイル名").closest("details")!;
+
+    // 変数チップ挿入（ヘッダー・フッター欄にも同名チップがあるため出力ファイル名欄にスコープして選択）
     onChangeFilenameTemplate.mockClear();
     fireEvent.click(
-      screen.getAllByRole("button", { name: "{recipient}" })[0]
+      within(filenameSection).getByRole("button", { name: "{recipient}" })
     );
     expect(onChangeFilenameTemplate).toHaveBeenCalledWith(
       "{date}_{title}_{confidential}_{recipient}"
@@ -73,8 +75,9 @@ describe("DocumentSettingsDrawer export filename section (#10)", () => {
 
     expect(screen.getByText("カスタム")).toBeTruthy();
     onChangeFilenameTemplate.mockClear();
-    const resetButtons = screen.getAllByRole("button", { name: "標準に戻す" });
-    fireEvent.click(resetButtons[0]);
+    fireEvent.click(
+      within(filenameSection).getByRole("button", { name: "標準に戻す" })
+    );
     expect(onChangeFilenameTemplate).toHaveBeenCalledWith(
       DEFAULT_FILENAME_TEMPLATE
     );
@@ -112,7 +115,7 @@ describe("DocumentSettingsDrawer export filename section (#10)", () => {
     expect(writeText).toHaveBeenCalledWith("20261126_報告書_CONFIDENTIAL.md");
   });
 
-  it("renders all 6 settings sections as native open <details>/<summary> accordions and applies auto-sizing class to textareas", () => {
+  it("renders 6 settings sections in frequency-optimized order with top 2 open and bottom 4 collapsed, and applies auto-sizing class to textareas", () => {
     const { container } = render(
       <DocumentSettingsDrawer
         isOpen={true}
@@ -131,27 +134,42 @@ describe("DocumentSettingsDrawer export filename section (#10)", () => {
       container.querySelectorAll<HTMLDetailsElement>("details.mdpub-settings-details")
     );
     expect(detailsList).toHaveLength(6);
-    expect(detailsList.every((el) => el.open)).toBe(true);
+    expect(detailsList.map((el) => el.open)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
 
     const summaries = detailsList.map(
       (el) => el.querySelector("summary")?.textContent?.trim() ?? ""
     );
     expect(summaries).toEqual([
       "基本・用紙設定",
-      "機密表示・透かし設定",
-      "出力ファイル名",
-      "デザインテーマ & カスタマイズ",
       "ページ構成（表紙・目次・奥付）",
       "ヘッダー・フッター・ロゴ",
+      "デザインテーマ & カスタマイズ",
+      "機密表示・透かし設定",
+      "出力ファイル名",
     ]);
 
-    // Native <summary> click toggles <details> open state
+    // Native <summary> click toggles <details> open state (initially open section)
     const firstDetails = detailsList[0];
     const firstSummary = firstDetails.querySelector("summary")!;
     fireEvent.click(firstSummary);
     expect(firstDetails.open).toBe(false);
     fireEvent.click(firstSummary);
     expect(firstDetails.open).toBe(true);
+
+    // Native <summary> click toggles <details> open state (initially collapsed section)
+    const thirdDetails = detailsList[2];
+    const thirdSummary = thirdDetails.querySelector("summary")!;
+    fireEvent.click(thirdSummary);
+    expect(thirdDetails.open).toBe(true);
+    fireEvent.click(thirdSummary);
+    expect(thirdDetails.open).toBe(false);
 
     // Title and back_cover_text textareas carry the field-sizing helper class
     const textareas = Array.from(container.querySelectorAll("textarea"));

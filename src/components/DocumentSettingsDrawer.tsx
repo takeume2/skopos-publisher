@@ -83,6 +83,23 @@ interface DocumentSettingsDrawerProps {
   onNotice?: (title: string, message: string) => void;
 }
 
+type SettingsSectionId =
+  | "basic"
+  | "pageStructure"
+  | "headerFooter"
+  | "theme"
+  | "confidential"
+  | "filename";
+
+const SETTINGS_SECTION_ORDER: readonly SettingsSectionId[] = [
+  "basic",
+  "pageStructure",
+  "headerFooter",
+  "theme",
+  "confidential",
+  "filename",
+];
+
 const VARIABLE_CHIPS = [
   "{title}",
   "{date}",
@@ -476,7 +493,10 @@ export const DocumentSettingsDrawer = React.memo(
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] divide-y divide-slate-800 text-xs">
-        {/* 1. 基本・用紙設定 */}
+        {(() => {
+          const sections: Record<SettingsSectionId, React.ReactNode> = {
+            // 1. 基本・用紙設定
+            basic: (
         <details open className="mdpub-settings-details">
           <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
             <span className="flex items-center gap-2">
@@ -611,9 +631,11 @@ export const DocumentSettingsDrawer = React.memo(
             </div>
           </div>
         </details>
+            ),
 
-        {/* 2. 機密表示・透かし設定 */}
-        <details open className="mdpub-settings-details">
+            // 5. 機密表示・透かし設定
+            confidential: (
+        <details className="mdpub-settings-details">
           <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
             <span className="flex items-center gap-2">
               <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
@@ -709,9 +731,11 @@ export const DocumentSettingsDrawer = React.memo(
             )}
           </div>
         </details>
+            ),
 
-        {/* 3. 出力ファイル名規則・ガイド */}
-        <details open className="mdpub-settings-details">
+            // 6. 出力ファイル名規則・ガイド
+            filename: (
+        <details className="mdpub-settings-details">
           <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
             <span className="flex items-center gap-2">
               <FileDown className="h-3.5 w-3.5 text-sky-400" />
@@ -928,9 +952,11 @@ export const DocumentSettingsDrawer = React.memo(
             )}
           </div>
         </details>
+            ),
 
-        {/* 4. デザインテーマ & カスタマイズ */}
-        <details open className="mdpub-settings-details">
+            // 4. デザインテーマ & カスタマイズ
+            theme: (
+        <details className="mdpub-settings-details">
           <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
             <span className="flex items-center gap-2">
               <Palette className="h-3.5 w-3.5 text-sky-400" />
@@ -1163,8 +1189,10 @@ export const DocumentSettingsDrawer = React.memo(
             </div>
           </div>
         </details>
+            ),
 
-        {/* 5. ページ構成（表紙・目次・奥付） */}
+            // 2. ページ構成（表紙・目次・奥付）
+            pageStructure: (
         <details open className="mdpub-settings-details">
           <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
             <span className="flex items-center gap-2">
@@ -1305,9 +1333,11 @@ export const DocumentSettingsDrawer = React.memo(
             </div>
           </div>
         </details>
+            ),
 
-        {/* 6. ヘッダー・フッター・ロゴ */}
-        <details open className="mdpub-settings-details">
+            // 3. ヘッダー・フッター・ロゴ
+            headerFooter: (
+        <details className="mdpub-settings-details">
           <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
             <span className="flex items-center gap-2">
               <ImagePlus className="h-3.5 w-3.5 text-sky-400" />
@@ -1466,6 +1496,14 @@ export const DocumentSettingsDrawer = React.memo(
             </div>
           </div>
         </details>
+            ),
+          };
+          return SETTINGS_SECTION_ORDER.map((sectionId) => (
+            <React.Fragment key={sectionId}>
+              {sections[sectionId]}
+            </React.Fragment>
+          ));
+        })()}
       </div>
     </aside>
   );
