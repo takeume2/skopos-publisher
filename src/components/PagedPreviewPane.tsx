@@ -646,7 +646,12 @@ function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
 }
 
 function escapeCssContent(value: string): string {
-  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  return value
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', '\\"')
+    .replaceAll("\r", " ")
+    .replaceAll("\n", " ")
+    .replace(/<\/style/gi, "<\\/style");
 }
 
 async function yieldToMain(): Promise<void> {
@@ -688,7 +693,7 @@ function classifyZonePageKind(pageEl: HTMLElement): ZonePageKind {
   return "main";
 }
 
-function applyBodyPageNumbers(
+export function applyBodyPageNumbers(
   rootContainer: HTMLElement,
   renderId: number,
   config: PageNumberingConfig
@@ -780,31 +785,49 @@ function applyBodyPageNumbers(
         .replaceAll("__MD_PAGES__", String(totalBodyPages));
     };
 
+    const isZoneNumberedPage =
+      hasZonePages &&
+      Boolean(info.label) &&
+      (info.kind === "front" || info.kind === "main" || info.kind === "back") &&
+      !isSinglePageNamedPage(pageEl) &&
+      !pageEl.querySelector(".doc-chapter-cover");
+
     const marginBoxes = pageEl.querySelectorAll<HTMLElement>(
       ".pagedjs_margin-content"
     );
 
     marginBoxes.forEach((contentEl) => {
       const rawText = contentEl.textContent || "";
-      const afterContent = window
-        .getComputedStyle(contentEl, "::after")
-        .getPropertyValue("content");
-
       const hasTokenInText =
         rawText.includes("__MD_PAGE__") || rawText.includes("__MD_PAGES__");
-      const hasTokenInAfter =
-        afterContent.includes("__MD_PAGE__") ||
-        afterContent.includes("__MD_PAGES__");
 
       if (hasTokenInText) {
         contentEl.textContent = replaceTokens(rawText);
       }
 
+      const parentMargin = contentEl.parentElement;
+      const isZoneBottomRight =
+        isZoneNumberedPage &&
+        Boolean(parentMargin?.classList.contains("pagedjs_margin-bottom-right"));
+
+      if (isZoneBottomRight && info.label) {
+        overrideRules.push(
+          `${scopePrefix}#${escapeCssId(pageEl.id)} .pagedjs_margin-bottom-right > .pagedjs_margin-content::after { content: "${escapeCssContent(info.label)}" !important; }`
+        );
+        return;
+      }
+
+      const afterContent = window
+        .getComputedStyle(contentEl, "::after")
+        .getPropertyValue("content");
+      const hasTokenInAfter =
+        afterContent.includes("__MD_PAGE__") ||
+        afterContent.includes("__MD_PAGES__");
+
       if (hasTokenInAfter) {
         const cleaned = afterContent.replace(/^["']|["']$/g, "");
         const replaced = replaceTokens(cleaned);
 
-        const parentMargin = contentEl.parentElement;
         if (parentMargin) {
           const marginClass = Array.from(parentMargin.classList).find((c) =>
             c.startsWith("pagedjs_margin-")
