@@ -3,6 +3,7 @@ import {
   areZonePageNumberingOverridesEqual,
   compactZonePageNumberingOverrides,
   computePageNumbers,
+  computeUnifiedPageNumbers,
   computeZonePageNumbers,
   DEFAULT_ZONE_PAGE_NUMBERING,
   formatPageNumber,
@@ -17,10 +18,14 @@ import {
   toRomanNumeral,
   updateZonePageNumberingOverrides,
   type ComputedPageNumber,
+  type ComputedZonePageNumber,
   type PageKind,
   type PageNumberingConfig,
+  type UnifiedPageKind,
   type ZonePageKind,
+  type ZonePageNumberingOverrides,
   type ZonePageNumberingRule,
+  type ZonePageStartMode,
 } from "@/lib/page-numbering";
 import type { DocumentZone } from "@/lib/document-zones";
 import type { PageNumberStyle } from "@/types/document";
@@ -639,15 +644,15 @@ describe("zone page numbering config and computation (#160)", () => {
     ];
 
     expect(computeZonePageNumbers(pages)).toEqual([
-      { kind: "cover", pageNumber: null, label: null },
-      { kind: "front", pageNumber: 1, label: "i" },
-      { kind: "front", pageNumber: 2, label: "ii" },
-      { kind: "front", pageNumber: 3, label: "iii" },
-      { kind: "main", pageNumber: 1, label: "1" },
-      { kind: "main", pageNumber: 2, label: "2" },
-      { kind: "back", pageNumber: 3, label: "3" },
-      { kind: "back", pageNumber: 4, label: "4" },
-      { kind: "backcover", pageNumber: null, label: null },
+      { kind: "cover", pageNumber: null, label: null, totalLabel: null },
+      { kind: "front", pageNumber: 1, label: "i", totalLabel: "iii" },
+      { kind: "front", pageNumber: 2, label: "ii", totalLabel: "iii" },
+      { kind: "front", pageNumber: 3, label: "iii", totalLabel: "iii" },
+      { kind: "main", pageNumber: 1, label: "1", totalLabel: "4" },
+      { kind: "main", pageNumber: 2, label: "2", totalLabel: "4" },
+      { kind: "back", pageNumber: 3, label: "3", totalLabel: "4" },
+      { kind: "back", pageNumber: 4, label: "4", totalLabel: "4" },
+      { kind: "backcover", pageNumber: null, label: null, totalLabel: null },
     ]);
   });
 
@@ -668,12 +673,12 @@ describe("zone page numbering config and computation (#160)", () => {
         back: { startMode: "restart", start: 1, prefix: "A-" },
       })
     ).toEqual([
-      { kind: "front", pageNumber: null, label: null },
-      { kind: "front", pageNumber: null, label: null },
-      { kind: "main", pageNumber: 5, label: "5" },
-      { kind: "main", pageNumber: 6, label: "6" },
-      { kind: "back", pageNumber: 1, label: "A-1" },
-      { kind: "back", pageNumber: 2, label: "A-2" },
+      { kind: "front", pageNumber: null, label: null, totalLabel: null },
+      { kind: "front", pageNumber: null, label: null, totalLabel: null },
+      { kind: "main", pageNumber: 5, label: "5", totalLabel: "6" },
+      { kind: "main", pageNumber: 6, label: "6", totalLabel: "6" },
+      { kind: "back", pageNumber: 1, label: "A-1", totalLabel: "A-2" },
+      { kind: "back", pageNumber: 2, label: "A-2", totalLabel: "A-2" },
     ]);
   });
 
@@ -683,9 +688,9 @@ describe("zone page numbering config and computation (#160)", () => {
     const backOnly: ZonePageKind[] = ["cover", "back", "back"];
     const snapshot = [...backOnly];
     expect(computeZonePageNumbers(backOnly)).toEqual([
-      { kind: "cover", pageNumber: null, label: null },
-      { kind: "back", pageNumber: 1, label: "1" },
-      { kind: "back", pageNumber: 2, label: "2" },
+      { kind: "cover", pageNumber: null, label: null, totalLabel: null },
+      { kind: "back", pageNumber: 1, label: "1", totalLabel: "2" },
+      { kind: "back", pageNumber: 2, label: "2", totalLabel: "2" },
     ]);
     expect(backOnly).toEqual(snapshot);
 
@@ -694,8 +699,8 @@ describe("zone page numbering config and computation (#160)", () => {
         front: { style: "lower-roman", start: 3999, prefix: "F-" },
       })
     ).toEqual([
-      { kind: "front", pageNumber: 3999, label: "F-mmmcmxcix" },
-      { kind: "front", pageNumber: 4000, label: "F-4000" },
+      { kind: "front", pageNumber: 3999, label: "F-mmmcmxcix", totalLabel: "F-4000" },
+      { kind: "front", pageNumber: 4000, label: "F-4000", totalLabel: "F-4000" },
     ]);
   });
 });
@@ -863,5 +868,447 @@ describe("legacy page numbering migration and unified non-zone computation (#175
       { kind: "body", label: "P-3", totalLabel: "P-3" },
       { kind: "backcover", label: null, totalLabel: null },
     ]);
+  });
+});
+
+describe("unified page numbering engine table-driven tests (#189)", () => {
+  interface UnifiedTableCase {
+    name: string;
+    pages: readonly ZonePageKind[];
+    overrides?: ZonePageNumberingOverrides;
+    expected: ReadonlyArray<ComputedZonePageNumber>;
+  }
+
+  const tableCases: readonly UnifiedTableCase[] = [
+    {
+      name: "default rules across front(restart)/main(restart)/back(continue)",
+      pages: ["cover", "front", "front", "main", "main", "back", "backcover"],
+      expected: [
+        { kind: "cover", pageNumber: null, label: null, totalLabel: null },
+        { kind: "front", pageNumber: 1, label: "i", totalLabel: "ii" },
+        { kind: "front", pageNumber: 2, label: "ii", totalLabel: "ii" },
+        { kind: "main", pageNumber: 1, label: "1", totalLabel: "3" },
+        { kind: "main", pageNumber: 2, label: "2", totalLabel: "3" },
+        { kind: "back", pageNumber: 3, label: "3", totalLabel: "3" },
+        { kind: "backcover", pageNumber: null, label: null, totalLabel: null },
+      ],
+    },
+    {
+      name: "all zones continuous with style and prefix transitions (lower-roman -> decimal -> upper-roman)",
+      pages: ["front", "front", "main", "main", "back", "back"],
+      overrides: {
+        front: { style: "lower-roman", startMode: "restart", start: 1, prefix: "F-" },
+        main: { style: "decimal", startMode: "continue", start: 1, prefix: "M-" },
+        back: { style: "upper-roman", startMode: "continue", start: 1, prefix: "B-" },
+      },
+      expected: [
+        { kind: "front", pageNumber: 1, label: "F-i", totalLabel: "F-vi" },
+        { kind: "front", pageNumber: 2, label: "F-ii", totalLabel: "F-vi" },
+        { kind: "main", pageNumber: 3, label: "M-3", totalLabel: "M-6" },
+        { kind: "main", pageNumber: 4, label: "M-4", totalLabel: "M-6" },
+        { kind: "back", pageNumber: 5, label: "B-V", totalLabel: "B-VI" },
+        { kind: "back", pageNumber: 6, label: "B-VI", totalLabel: "B-VI" },
+      ],
+    },
+    {
+      name: "all zones independent restart with custom starts and prefixes",
+      pages: ["front", "front", "main", "main", "back", "back"],
+      overrides: {
+        front: { style: "upper-roman", startMode: "restart", start: 4, prefix: "序-" },
+        main: { style: "decimal", startMode: "restart", start: 10, prefix: "P-" },
+        back: { style: "lower-roman", startMode: "restart", start: 2, prefix: "付-" },
+      },
+      expected: [
+        { kind: "front", pageNumber: 4, label: "序-IV", totalLabel: "序-V" },
+        { kind: "front", pageNumber: 5, label: "序-V", totalLabel: "序-V" },
+        { kind: "main", pageNumber: 10, label: "P-10", totalLabel: "P-11" },
+        { kind: "main", pageNumber: 11, label: "P-11", totalLabel: "P-11" },
+        { kind: "back", pageNumber: 2, label: "付-ii", totalLabel: "付-iii" },
+        { kind: "back", pageNumber: 3, label: "付-iii", totalLabel: "付-iii" },
+      ],
+    },
+    {
+      name: "front none (hidden counter) -> main continue -> back continue",
+      pages: ["front", "front", "main", "main", "back"],
+      overrides: {
+        front: { style: "none", startMode: "restart", start: 1, prefix: "X-" },
+        main: { style: "decimal", startMode: "continue", start: 1, prefix: "" },
+        back: { style: "upper-roman", startMode: "continue", start: 1, prefix: "A-" },
+      },
+      expected: [
+        { kind: "front", pageNumber: null, label: null, totalLabel: null },
+        { kind: "front", pageNumber: null, label: null, totalLabel: null },
+        { kind: "main", pageNumber: 3, label: "3", totalLabel: "5" },
+        { kind: "main", pageNumber: 4, label: "4", totalLabel: "5" },
+        { kind: "back", pageNumber: 5, label: "A-V", totalLabel: "A-V" },
+      ],
+    },
+    {
+      name: "front none with custom start -> main continue inherits offset",
+      pages: ["front", "front", "main", "main"],
+      overrides: {
+        front: { style: "none", startMode: "restart", start: 10 },
+        main: { style: "decimal", startMode: "continue", start: 1 },
+      },
+      expected: [
+        { kind: "front", pageNumber: null, label: null, totalLabel: null },
+        { kind: "front", pageNumber: null, label: null, totalLabel: null },
+        { kind: "main", pageNumber: 12, label: "12", totalLabel: "13" },
+        { kind: "main", pageNumber: 13, label: "13", totalLabel: "13" },
+      ],
+    },
+    {
+      name: "main none (hidden counter) between continuing front and back",
+      pages: ["front", "main", "main", "back"],
+      overrides: {
+        front: { style: "lower-roman", startMode: "restart", start: 1 },
+        main: { style: "none", startMode: "continue", start: 1 },
+        back: { style: "decimal", startMode: "continue", start: 1 },
+      },
+      expected: [
+        { kind: "front", pageNumber: 1, label: "i", totalLabel: "iv" },
+        { kind: "main", pageNumber: null, label: null, totalLabel: null },
+        { kind: "main", pageNumber: null, label: null, totalLabel: null },
+        { kind: "back", pageNumber: 4, label: "4", totalLabel: "4" },
+      ],
+    },
+    {
+      name: "trailing back none with continue advances segment totalLabel for preceding zones",
+      pages: ["front", "main", "back", "back"],
+      overrides: {
+        front: { style: "lower-roman", startMode: "restart", start: 1 },
+        main: { style: "decimal", startMode: "continue", start: 1 },
+        back: { style: "none", startMode: "continue", start: 1 },
+      },
+      expected: [
+        { kind: "front", pageNumber: 1, label: "i", totalLabel: "iv" },
+        { kind: "main", pageNumber: 2, label: "2", totalLabel: "4" },
+        { kind: "back", pageNumber: null, label: null, totalLabel: null },
+        { kind: "back", pageNumber: null, label: null, totalLabel: null },
+      ],
+    },
+    {
+      name: "main none with restart isolates front segment and feeds back continue",
+      pages: ["front", "front", "main", "main", "back", "back"],
+      overrides: {
+        front: { style: "lower-roman", startMode: "restart", start: 1 },
+        main: { style: "none", startMode: "restart", start: 5 },
+        back: { style: "decimal", startMode: "continue", start: 1, prefix: "B-" },
+      },
+      expected: [
+        { kind: "front", pageNumber: 1, label: "i", totalLabel: "ii" },
+        { kind: "front", pageNumber: 2, label: "ii", totalLabel: "ii" },
+        { kind: "main", pageNumber: null, label: null, totalLabel: null },
+        { kind: "main", pageNumber: null, label: null, totalLabel: null },
+        { kind: "back", pageNumber: 7, label: "B-7", totalLabel: "B-8" },
+        { kind: "back", pageNumber: 8, label: "B-8", totalLabel: "B-8" },
+      ],
+    },
+    {
+      name: "empty front zone with main continue uses main.start",
+      pages: ["cover", "main", "main", "back"],
+      overrides: {
+        front: { style: "lower-roman", start: 9 },
+        main: { style: "decimal", startMode: "continue", start: 5, prefix: "M-" },
+        back: { style: "decimal", startMode: "continue", start: 1, prefix: "B-" },
+      },
+      expected: [
+        { kind: "cover", pageNumber: null, label: null, totalLabel: null },
+        { kind: "main", pageNumber: 5, label: "M-5", totalLabel: "M-7" },
+        { kind: "main", pageNumber: 6, label: "M-6", totalLabel: "M-7" },
+        { kind: "back", pageNumber: 7, label: "B-7", totalLabel: "B-7" },
+      ],
+    },
+    {
+      name: "empty main zone with back continue continues directly from front",
+      pages: ["front", "front", "back", "back"],
+      overrides: {
+        front: { style: "lower-roman", startMode: "restart", start: 1 },
+        main: { style: "decimal", startMode: "restart", start: 10 },
+        back: { style: "decimal", startMode: "continue", start: 1 },
+      },
+      expected: [
+        { kind: "front", pageNumber: 1, label: "i", totalLabel: "iv" },
+        { kind: "front", pageNumber: 2, label: "ii", totalLabel: "iv" },
+        { kind: "back", pageNumber: 3, label: "3", totalLabel: "4" },
+        { kind: "back", pageNumber: 4, label: "4", totalLabel: "4" },
+      ],
+    },
+    {
+      name: "empty main zone with back restart keeps front and back independent",
+      pages: ["front", "front", "back", "back"],
+      overrides: {
+        front: { style: "lower-roman", startMode: "restart", start: 1 },
+        back: { style: "upper-roman", startMode: "restart", start: 3, prefix: "A-" },
+      },
+      expected: [
+        { kind: "front", pageNumber: 1, label: "i", totalLabel: "ii" },
+        { kind: "front", pageNumber: 2, label: "ii", totalLabel: "ii" },
+        { kind: "back", pageNumber: 3, label: "A-III", totalLabel: "A-IV" },
+        { kind: "back", pageNumber: 4, label: "A-IV", totalLabel: "A-IV" },
+      ],
+    },
+    {
+      name: "empty back zone with front+main continue",
+      pages: ["front", "main", "main"],
+      overrides: {
+        front: { style: "lower-roman", startMode: "continue", start: 3 },
+        main: { style: "decimal", startMode: "continue", start: 1 },
+        back: { style: "decimal", startMode: "restart", start: 1 },
+      },
+      expected: [
+        { kind: "front", pageNumber: 3, label: "iii", totalLabel: "v" },
+        { kind: "main", pageNumber: 4, label: "4", totalLabel: "5" },
+        { kind: "main", pageNumber: 5, label: "5", totalLabel: "5" },
+      ],
+    },
+    {
+      name: "back-only with continue falls back to back.start",
+      pages: ["cover", "back", "back", "backcover"],
+      overrides: {
+        back: { style: "upper-roman", startMode: "continue", start: 4, prefix: "App-" },
+      },
+      expected: [
+        { kind: "cover", pageNumber: null, label: null, totalLabel: null },
+        { kind: "back", pageNumber: 4, label: "App-IV", totalLabel: "App-V" },
+        { kind: "back", pageNumber: 5, label: "App-V", totalLabel: "App-V" },
+        { kind: "backcover", pageNumber: null, label: null, totalLabel: null },
+      ],
+    },
+    {
+      name: "front-only with all styles none produces all nulls",
+      pages: ["front", "front"],
+      overrides: {
+        front: { style: "none", startMode: "restart", start: 5, prefix: "F-" },
+      },
+      expected: [
+        { kind: "front", pageNumber: null, label: null, totalLabel: null },
+        { kind: "front", pageNumber: null, label: null, totalLabel: null },
+      ],
+    },
+    {
+      name: "empty zones (covers only)",
+      pages: ["cover", "backcover"],
+      overrides: {
+        front: { style: "decimal", start: 2 },
+        main: { style: "decimal", startMode: "continue", start: 3 },
+        back: { style: "decimal", startMode: "continue", start: 4 },
+      },
+      expected: [
+        { kind: "cover", pageNumber: null, label: null, totalLabel: null },
+        { kind: "backcover", pageNumber: null, label: null, totalLabel: null },
+      ],
+    },
+    {
+      name: "Roman numeral boundary 3999 -> 4000 across continuing zones",
+      pages: ["front", "main", "back"],
+      overrides: {
+        front: { style: "lower-roman", start: 3999, prefix: "f-" },
+        main: { style: "upper-roman", startMode: "continue", prefix: "m-" },
+        back: { style: "decimal", startMode: "continue", prefix: "b-" },
+      },
+      expected: [
+        { kind: "front", pageNumber: 3999, label: "f-mmmcmxcix", totalLabel: "f-4001" },
+        { kind: "main", pageNumber: 4000, label: "m-4000", totalLabel: "m-4001" },
+        { kind: "back", pageNumber: 4001, label: "b-4001", totalLabel: "b-4001" },
+      ],
+    },
+  ];
+
+  it.each(tableCases)("$name", ({ pages, overrides, expected }) => {
+    const unified = computeUnifiedPageNumbers(pages, { zone_page_numbering: overrides });
+    const wrapped = computeZonePageNumbers(pages, overrides);
+    expect(unified).toEqual(expected);
+    expect(wrapped).toEqual(expected);
+  });
+
+  it("matches computePageNumbers wrapper across legacy and zone configs", () => {
+    const pageKinds: readonly PageKind[] = ["cover", "frontmatter", "frontmatter", "body", "body", "backcover"];
+    const configs: readonly PageNumberingConfig[] = [
+      {},
+      { frontmatter_page_number: "lower-roman", page_number_mode: "body-reset", body_page_start: 1 },
+      { frontmatter_page_number: "upper-roman", page_number_mode: "continuous", body_page_start: 4 },
+      { frontmatter_page_number: "none", page_number_mode: "continuous", body_page_start: 1 },
+      {
+        zone_page_numbering: {
+          front: { style: "lower-roman", start: 2, prefix: "F-" },
+          main: { style: "decimal", startMode: "continue", prefix: "P-" },
+        },
+      },
+    ];
+
+    for (const config of configs) {
+      const fromUnified = computeUnifiedPageNumbers(pageKinds, config).map(({ kind, label, totalLabel }) => ({
+        kind,
+        label,
+        totalLabel,
+      }));
+      expect(computePageNumbers(pageKinds, config)).toEqual(fromUnified);
+    }
+  });
+
+  it("handles omitted config and defensive runtime inputs safely", () => {
+    expect(computeUnifiedPageNumbers(["front", "main"])).toEqual([
+      { kind: "front", pageNumber: 1, label: "i", totalLabel: "i" },
+      { kind: "main", pageNumber: 1, label: "1", totalLabel: "1" },
+    ]);
+    expect(computeUnifiedPageNumbers(["main"], undefined as unknown as PageNumberingConfig)).toEqual([
+      { kind: "main", pageNumber: 1, label: "1", totalLabel: "1" },
+    ]);
+    expect(computeUnifiedPageNumbers(["unknown" as UnifiedPageKind, "main"])).toEqual([
+      { kind: "unknown" as UnifiedPageKind, pageNumber: null, label: null, totalLabel: null },
+      { kind: "main", pageNumber: 1, label: "1", totalLabel: "1" },
+    ]);
+  });
+});
+
+describe("page numbering invariants (#189)", () => {
+  const styles: readonly PageNumberStyle[] = ["none", "decimal", "lower-roman", "upper-roman"];
+  const startModes: readonly ZonePageStartMode[] = ["restart", "continue"];
+  const pageSequences: readonly (readonly UnifiedPageKind[])[] = [
+    [],
+    ["cover", "backcover"],
+    ["front", "front", "main", "main", "back", "back"],
+    ["cover", "front", "cover", "front", "main", "backcover", "main", "back", "backcover"],
+    ["main", "main", "back"],
+    ["front", "back", "back"],
+    ["front", "main"],
+    ["back", "back"],
+    ["cover", "frontmatter", "frontmatter", "body", "body", "backcover"],
+    ["main", "back", "main", "back"],
+  ];
+
+  const ruleMatrix: readonly ZonePageNumberingOverrides[] = [
+    {},
+    ...styles.map((style) => ({
+      front: { style, startMode: "restart" as const, start: 1, prefix: "F-" },
+      main: { style: "decimal" as const, startMode: "continue" as const, start: 3, prefix: "M-" },
+      back: { style: "upper-roman" as const, startMode: "continue" as const, start: 5, prefix: "B-" },
+    })),
+    ...startModes.flatMap((mainMode) =>
+      startModes.map((backMode) => ({
+        front: { style: "lower-roman" as const, startMode: "restart" as const, start: 2, prefix: "" },
+        main: { style: "decimal" as const, startMode: mainMode, start: 5, prefix: "P-" },
+        back: { style: "upper-roman" as const, startMode: backMode, start: 10, prefix: "A-" },
+      }))
+    ),
+    {
+      front: { style: "none", startMode: "restart", start: 4, prefix: "F-" },
+      main: { style: "none", startMode: "continue", start: 2, prefix: "M-" },
+      back: { style: "decimal", startMode: "continue", start: 1, prefix: "B-" },
+    },
+    {
+      front: { style: "lower-roman", startMode: "continue", start: 3999, prefix: "p." },
+      main: { style: "none", startMode: "continue", start: 1, prefix: "" },
+      back: { style: "upper-roman", startMode: "restart", start: 1, prefix: "" },
+    },
+  ];
+
+  function toZone(kind: UnifiedPageKind): "front" | "main" | "back" | null {
+    if (kind === "front" || kind === "frontmatter") return "front";
+    if (kind === "main" || kind === "body") return "main";
+    if (kind === "back") return "back";
+    return null;
+  }
+
+  it("holds cover/backcover nullity, non-mutation, intra-segment monotonicity, and totalLabel consistency across combinations", () => {
+    for (const overrides of ruleMatrix) {
+      const config: PageNumberingConfig = { zone_page_numbering: overrides };
+      const resolved = resolvePageNumberingConfig(config);
+
+      for (const rawPages of pageSequences) {
+        const pages = [...rawPages];
+        const pagesSnapshot = [...pages];
+        const configSnapshot = JSON.stringify(config);
+
+        const result = computeUnifiedPageNumbers(pages, config);
+
+        // Invariant: input array & config are never mutated
+        expect(pages).toEqual(pagesSnapshot);
+        expect(JSON.stringify(config)).toBe(configSnapshot);
+
+        // Invariant: length and kind preservation
+        expect(result).toHaveLength(pages.length);
+
+        // Partition into segments and track expected counter per page
+        let activeZone: "front" | "main" | "back" | null = null;
+        let expectedCounter = 0;
+        let currentSegment: Array<{
+          zone: "front" | "main" | "back";
+          counter: number;
+          entry: (typeof result)[number];
+        }> = [];
+        const segments: Array<typeof currentSegment> = [];
+
+        for (let i = 0; i < pages.length; i++) {
+          const entry = result[i];
+          expect(entry.kind).toBe(pages[i]);
+
+          const zone = toZone(pages[i]);
+          if (zone === null) {
+            // Invariant: cover / backcover always produce null
+            expect(entry.pageNumber).toBeNull();
+            expect(entry.label).toBeNull();
+            expect(entry.totalLabel).toBeNull();
+            continue;
+          }
+
+          const rule = resolved[zone];
+          if (zone !== activeZone) {
+            if (activeZone === null || rule.startMode === "restart") {
+              if (currentSegment.length > 0) segments.push(currentSegment);
+              currentSegment = [];
+              expectedCounter = rule.start;
+            } else {
+              expectedCounter += 1;
+            }
+            activeZone = zone;
+          } else {
+            expectedCounter += 1;
+          }
+
+          currentSegment.push({ zone, counter: expectedCounter, entry });
+        }
+        if (currentSegment.length > 0) segments.push(currentSegment);
+
+        for (const segment of segments) {
+          const segmentEnd = segment[segment.length - 1].counter;
+          let prevVisibleNumber: number | null = null;
+          const totalByStylePrefix = new Map<string, string>();
+
+          for (const { zone, counter, entry } of segment) {
+            const rule = resolved[zone];
+            if (rule.style === "none") {
+              expect(entry.pageNumber).toBeNull();
+              expect(entry.label).toBeNull();
+              expect(entry.totalLabel).toBeNull();
+              continue;
+            }
+
+            // Invariant: strictly increasing within segment & exact counter match
+            expect(entry.pageNumber).toBe(counter);
+            if (prevVisibleNumber !== null) {
+              expect(entry.pageNumber!).toBeGreaterThan(prevVisibleNumber);
+            }
+            prevVisibleNumber = entry.pageNumber!;
+
+            // Invariant: label and totalLabel match segment end formatted with own style/prefix
+            const expectedLabel = formatPageNumber(counter, rule.style, rule.prefix);
+            const expectedTotal = formatPageNumber(segmentEnd, rule.style, rule.prefix);
+            expect(entry.label).toBe(expectedLabel);
+            expect(entry.totalLabel).toBe(expectedTotal);
+            expect(entry.pageNumber!).toBeLessThanOrEqual(segmentEnd);
+
+            // Invariant: same style+prefix within a segment yields identical totalLabel
+            const key = `${rule.style}\0${rule.prefix}`;
+            if (totalByStylePrefix.has(key)) {
+              expect(entry.totalLabel).toBe(totalByStylePrefix.get(key));
+            } else {
+              totalByStylePrefix.set(key, entry.totalLabel!);
+            }
+          }
+        }
+      }
+    }
   });
 });
