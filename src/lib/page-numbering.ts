@@ -16,7 +16,14 @@ export interface ZonePageNumberingRule { style: PageNumberStyle; startMode: Zone
 export type ZonePageNumberingConfig = Record<DocumentZoneKind, ZonePageNumberingRule>;
 export type ZonePageNumberingOverrides = Partial<Record<DocumentZoneKind, Partial<ZonePageNumberingRule>>>;
 export type ZonePageKind = "cover" | DocumentZoneKind | "backcover";
-export interface ComputedZonePageNumber { kind: ZonePageKind; pageNumber: number | null; label: string | null; }
+export type UnifiedPageKind = ZonePageKind | PageKind;
+export interface UnifiedComputedPageNumber<K extends UnifiedPageKind = UnifiedPageKind> {
+  kind: K;
+  pageNumber: number | null;
+  label: string | null;
+  totalLabel: string | null;
+}
+export type ComputedZonePageNumber = UnifiedComputedPageNumber<ZonePageKind>;
 
 export const DOCUMENT_ZONE_KINDS: readonly DocumentZoneKind[] = ["front", "main", "back"];
 export const MAX_ZONE_PAGE_PREFIX_LENGTH = 20;
@@ -117,26 +124,76 @@ export function areZonePageNumberingOverridesEqual(
   );
 }
 
+function toDocumentZoneKind(kind: UnifiedPageKind): DocumentZoneKind | null {
+  if (kind === "front" || kind === "frontmatter") return "front";
+  if (kind === "main" || kind === "body") return "main";
+  if (kind === "back") return "back";
+  return null;
+}
+
+export function computeUnifiedPageNumbers<K extends UnifiedPageKind>(
+  pageKinds: readonly K[],
+  config: PageNumberingConfig = {}
+): UnifiedComputedPageNumber<K>[] {
+  if (pageKinds.length === 0) return [];
+
+  const rules = resolvePageNumberingConfig(config ?? {});
+  const segmentTotals: number[] = [];
+  const entries: Array<{
+    kind: K;
+    rule: ZonePageNumberingRule | null;
+    counter: number | null;
+    segmentIndex: number;
+  }> = [];
+
+  let activeZone: DocumentZoneKind | null = null;
+  let currentCounter = 0;
+  let segmentIndex = -1;
+
+  for (const kind of pageKinds) {
+    const zone = toDocumentZoneKind(kind);
+    if (zone === null) {
+      entries.push({ kind, rule: null, counter: null, segmentIndex: -1 });
+      continue;
+    }
+
+    const rule = rules[zone];
+    if (zone !== activeZone) {
+      if (segmentIndex === -1 || rule.startMode === "restart") {
+        currentCounter = rule.start;
+        segmentIndex = segmentTotals.length;
+        segmentTotals.push(currentCounter);
+      } else {
+        currentCounter += 1;
+        segmentTotals[segmentIndex] = currentCounter;
+      }
+      activeZone = zone;
+    } else {
+      currentCounter += 1;
+      segmentTotals[segmentIndex] = currentCounter;
+    }
+
+    entries.push({ kind, rule, counter: currentCounter, segmentIndex });
+  }
+
+  return entries.map(({ kind, rule, counter, segmentIndex: segIdx }) => {
+    if (rule === null || counter === null) {
+      return { kind, pageNumber: null, label: null, totalLabel: null };
+    }
+    const label = formatPageNumber(counter, rule.style, rule.prefix);
+    if (label === null) {
+      return { kind, pageNumber: null, label: null, totalLabel: null };
+    }
+    const totalLabel = formatPageNumber(segmentTotals[segIdx], rule.style, rule.prefix);
+    return { kind, pageNumber: counter, label, totalLabel };
+  });
+}
+
 export function computeZonePageNumbers(
   pageKinds: readonly ZonePageKind[],
   overrides?: ZonePageNumberingOverrides
 ): ComputedZonePageNumber[] {
-  const rules = resolveZonePageNumberingConfig(overrides);
-  let activeZone: DocumentZoneKind | null = null;
-  let currentCounter = 0;
-
-  return pageKinds.map((kind) => {
-    if (kind === "cover" || kind === "backcover") return { kind, pageNumber: null, label: null };
-    const rule = rules[kind];
-    if (kind !== activeZone) {
-      currentCounter = rule.startMode === "restart" || currentCounter === 0 ? rule.start : currentCounter + 1;
-      activeZone = kind;
-    } else {
-      currentCounter += 1;
-    }
-    const label = formatPageNumber(currentCounter, rule.style, rule.prefix);
-    return { kind, pageNumber: label === null ? null : currentCounter, label };
-  });
+  return computeUnifiedPageNumbers(pageKinds, { zone_page_numbering: overrides });
 }
 
 export function hasLegacyPageNumberingFields(config: LegacyPageNumberingInput): boolean {
@@ -183,37 +240,9 @@ export function resolvePageNumberingConfig(config: PageNumberingConfig): ZonePag
 }
 
 export function computePageNumbers(pageKinds: readonly PageKind[], config: PageNumberingConfig): ComputedPageNumber[] {
-  const { front, main } = resolvePageNumberingConfig(config);
-  const fmCount = pageKinds.filter((k) => k === "frontmatter").length;
-  const bodyCount = pageKinds.filter((k) => k === "body").length;
-  const isContinuous = main.startMode === "continue";
-  const seqStart = fmCount > 0 ? front.start : main.start;
-  const total = isContinuous ? seqStart - 1 + fmCount + bodyCount : main.start - 1 + bodyCount;
-  const fmTotal = front.start - 1 + fmCount;
-  let fmOffset = 0, bodyOffset = 0, seqOffset = 0;
-
-  return pageKinds.map((kind) => {
-    if (kind === "cover" || kind === "backcover") return { kind, label: null, totalLabel: null };
-    if (isContinuous) {
-      const n = seqStart + seqOffset++;
-      const rule = kind === "frontmatter" ? front : main;
-      return {
-        kind,
-        label: formatPageNumber(n, rule.style, rule.prefix),
-        totalLabel: formatPageNumber(total, rule.style, rule.prefix),
-      };
-    }
-    if (kind === "frontmatter") {
-      return {
-        kind,
-        label: formatPageNumber(front.start + fmOffset++, front.style, front.prefix),
-        totalLabel: formatPageNumber(fmTotal, front.style, front.prefix),
-      };
-    }
-    return {
-      kind,
-      label: formatPageNumber(main.start + bodyOffset++, main.style, main.prefix),
-      totalLabel: formatPageNumber(total, main.style, main.prefix),
-    };
-  });
+  return computeUnifiedPageNumbers(pageKinds, config).map(({ kind, label, totalLabel }) => ({
+    kind,
+    label,
+    totalLabel,
+  }));
 }
