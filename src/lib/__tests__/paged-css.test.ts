@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   buildPagedMediaCss,
-  buildZonePageCounterContent,
   buildZonePagedCss,
 } from "@/lib/paged-css";
 import { parseDocumentZones } from "@/lib/document-zones";
@@ -424,7 +423,7 @@ describe("buildPagedMediaCss", () => {
     expect(cssWithImplicitZones).not.toContain(".doc-zone-");
   });
 
-  it("generates named @page rules and counter resets for front/main/back zones with default numbering (#160)", () => {
+  it("generates named @page rules without CSS page counters for front/main/back zones (#160, #191)", () => {
     const zones = parseDocumentZones(
       [
         "<!-- frontmatter -->",
@@ -444,9 +443,10 @@ describe("buildPagedMediaCss", () => {
     expect(mainPageMatch).not.toBeNull();
     expect(backPageMatch).not.toBeNull();
 
-    expect(frontPageMatch![0]).toContain("content: counter(page, lower-roman);");
-    expect(mainPageMatch![0]).toContain("content: counter(page, decimal);");
-    expect(backPageMatch![0]).toContain("content: counter(page, decimal);");
+    expect(frontPageMatch![0]).not.toContain("counter(page");
+    expect(mainPageMatch![0]).not.toContain("counter(page");
+    expect(backPageMatch![0]).not.toContain("counter(page");
+    expect(css).toContain('content: "__MD_PAGE__ / __MD_PAGES__";');
 
     const frontRuleMatch = css.match(/\.doc-zone-front \{[\s\S]*?\n    \}/);
     const mainRuleMatch = css.match(/\.doc-zone-main \{[\s\S]*?\n    \}/);
@@ -456,65 +456,70 @@ describe("buildPagedMediaCss", () => {
     expect(backRuleMatch).not.toBeNull();
 
     expect(frontRuleMatch![0]).toContain("page: zone-front;");
-    expect(frontRuleMatch![0]).toContain("counter-reset: page 1;");
+    expect(frontRuleMatch![0]).not.toContain("counter-reset: page");
     expect(mainRuleMatch![0]).toContain("page: zone-main;");
-    expect(mainRuleMatch![0]).toContain("counter-reset: page 1;");
+    expect(mainRuleMatch![0]).not.toContain("counter-reset: page");
     expect(backRuleMatch![0]).toContain("page: zone-back;");
-    expect(backRuleMatch![0]).not.toContain("counter-reset:");
+    expect(backRuleMatch![0]).not.toContain("counter-reset: page");
   });
 });
 
-describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
-  it("formats counter expressions for decimal, lower-roman, upper-roman, none, and escaped prefixes", () => {
-    expect(
-      buildZonePageCounterContent({
-        style: "decimal",
-        startMode: "restart",
-        start: 1,
-        prefix: "",
-      })
-    ).toBe("counter(page, decimal)");
-    expect(
-      buildZonePageCounterContent({
-        style: "lower-roman",
-        startMode: "restart",
-        start: 1,
-        prefix: "",
-      })
-    ).toBe("counter(page, lower-roman)");
-    expect(
-      buildZonePageCounterContent({
-        style: "decimal",
-        startMode: "restart",
-        start: 1,
-        prefix: "A-",
-      })
-    ).toBe('"A-" counter(page, decimal)');
-    expect(
-      buildZonePageCounterContent({
-        style: "lower-roman",
-        startMode: "restart",
-        start: 1,
-        prefix: "p.",
-      })
-    ).toBe('"p." counter(page, lower-roman)');
-    expect(
-      buildZonePageCounterContent({
-        style: "none",
-        startMode: "restart",
-        start: 1,
-        prefix: "A-",
-      })
-    ).toBe("none");
+describe("buildZonePagedCss (#160, #191)", () => {
+  it("suppresses only configured margin placeholders when a zone uses style 'none' and avoids CSS page counters", () => {
+    const zones = parseDocumentZones(
+      [
+        "<!-- frontmatter -->",
+        "序文",
+        "<!-- mainmatter -->",
+        "本文",
+        "<!-- backmatter -->",
+        "付録",
+      ].join("\n")
+    );
+    const css = buildZonePagedCss(
+      zones,
+      {
+        front: { style: "none" },
+        main: { style: "decimal", startMode: "restart", start: 1 },
+        back: { style: "lower-roman", startMode: "restart", start: 1, prefix: "A-" },
+      },
+      {
+        suppressedMargins: {
+          topLeft: '"Doc Title"',
+          bottomLeft: '"Author"',
+          bottomRight: "none",
+        },
+      }
+    );
 
-    const escaped = buildZonePageCounterContent({
-      style: "decimal",
-      startMode: "restart",
-      start: 1,
-      prefix: 'A-"</style>\n',
-    });
-    expect(escaped).not.toContain("</style>");
-    expect(escaped).toBe('"A-\\"<\\/style> " counter(page, decimal)');
+    expect(css).toContain(
+      '@page zone-front {\n      @top-left {\n        content: "Doc Title";\n      }\n      @bottom-left {\n        content: "Author";\n      }\n      @bottom-right {\n        content: none;\n      }\n    }'
+    );
+    expect(css).toContain("@page zone-main {\n    }");
+    expect(css).toContain("@page zone-back {\n    }");
+    expect(css).not.toContain("counter(page");
+    expect(css).not.toContain("counter-reset: page");
+
+    const customFooterCss = buildPagedMediaCss(
+      {
+        ...DEFAULT_FRONTMATTER,
+        footer_left: "{author} | {page}",
+        footer_right: "P.{page} ({pages})",
+        zone_page_numbering: {
+          front: { style: "none" },
+          main: { style: "decimal" },
+          back: { style: "decimal", startMode: "restart", prefix: "A-" },
+        },
+      },
+      {},
+      { zones }
+    );
+    expect(customFooterCss).toContain('content: "P.__MD_PAGE__ (__MD_PAGES__)";');
+    expect(customFooterCss).toContain(
+      `@page zone-front {\n      @bottom-left {\n        content: "${DEFAULT_FRONTMATTER.author}";\n      }\n      @bottom-right {\n        content: "P. ()";\n      }\n    }`
+    );
+    expect(customFooterCss).not.toContain("counter(page");
+    expect(customFooterCss).not.toContain("counter-reset: page");
   });
 
   it("returns empty string for missing, empty, implicit-only, or bodyless zones", () => {
@@ -528,7 +533,7 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
     ).toBe("");
   });
 
-  it("supports custom zone numbering overrides including prefix, restart, start value, and none style", () => {
+  it("supports custom zone numbering overrides with none suppression and placeholder inheritance", () => {
     const zones = parseDocumentZones(
       [
         "<!-- frontmatter -->",
@@ -546,21 +551,24 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
     });
 
     expect(css).toContain("@page zone-front {\n      @bottom-right {\n        content: none;\n      }\n    }");
-    expect(css).toContain(".doc-zone-main {\n      page: zone-main;\n      counter-reset: page 5;\n    }");
-    expect(css).toContain('content: "A-" counter(page, decimal);');
-    expect(css).toContain(".doc-zone-back {\n      page: zone-back;\n      counter-reset: page 1;\n    }");
+    expect(css).toContain(".doc-zone-main {\n      page: zone-main;\n    }");
+    expect(css).toContain("@page zone-back {\n    }");
+    expect(css).toContain(".doc-zone-back {\n      page: zone-back;\n    }");
+    expect(css).not.toContain("counter(page");
+    expect(css).not.toContain("counter-reset: page");
   });
 
-  it("resets page counter on the first active zone even if configured as continue, and skips empty zones", () => {
+  it("skips empty zones and binds active zones without counter-reset", () => {
     const backOnly = parseDocumentZones("<!-- frontmatter -->\n<!-- backmatter -->\n# 付録");
     const css = buildZonePagedCss(backOnly);
 
     expect(css).not.toContain("@page zone-front");
     expect(css).toContain("@page zone-back");
-    expect(css).toContain(".doc-zone-back {\n      page: zone-back;\n      counter-reset: page 1;\n    }");
+    expect(css).toContain(".doc-zone-back {\n      page: zone-back;\n    }");
+    expect(css).not.toContain("counter-reset: page");
   });
 
-  it("applies frontmatter.zone_page_numbering in buildPagedMediaCss and lets explicit options.zoneNumbering override (#161)", () => {
+  it("applies frontmatter.zone_page_numbering in buildPagedMediaCss and lets explicit options.zoneNumbering override (#161, #191)", () => {
     const zones = parseDocumentZones(
       [
         "<!-- frontmatter -->",
@@ -583,18 +591,21 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
     const cssFromFm = buildPagedMediaCss(fmWithZones, {}, { zones });
     expect(cssFromFm).toContain("@page zone-front {\n      @bottom-right {\n        content: none;\n      }\n    }");
     expect(cssFromFm).toContain(".doc-zone-main {\n      page: zone-main;\n    }");
-    expect(cssFromFm).toContain('content: "A-" counter(page, decimal);');
-    expect(cssFromFm).toContain(".doc-zone-back {\n      page: zone-back;\n      counter-reset: page 1;\n    }");
+    expect(cssFromFm).toContain("@page zone-back {\n    }");
+    expect(cssFromFm).toContain(".doc-zone-back {\n      page: zone-back;\n    }");
+    expect(cssFromFm).not.toContain("counter(page");
+    expect(cssFromFm).not.toContain("counter-reset: page");
 
     const cssWithExplicitOverride = buildPagedMediaCss(
       fmWithZones,
       {},
-      { zones, zoneNumbering: { back: { style: "lower-roman", startMode: "restart", prefix: "B-" } } }
+      { zones, zoneNumbering: { back: { style: "none" } } }
     );
-    expect(cssWithExplicitOverride).toContain('content: "B-" counter(page, lower-roman);');
+    expect(cssWithExplicitOverride).toContain("@page zone-back {\n      @bottom-right {\n        content: none;\n      }\n    }");
+    expect(cssWithExplicitOverride).not.toContain("counter(page");
   });
 
-  it("assigns TOC to zone-front with counter-reset and continues front zone body without double reset (#162)", () => {
+  it("assigns TOC to zone-front and continues front zone body without CSS counter resets (#162, #191)", () => {
     const zones = parseDocumentZones(
       [
         "<!-- frontmatter -->",
@@ -611,7 +622,7 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
       { zones }
     );
 
-    expect(css).toContain(".doc-toc {\n      page: zone-front;\n      counter-reset: page 1;\n    }");
+    expect(css).toContain(".doc-toc {\n      page: zone-front;\n    }");
     expect(css).toContain(".doc-toc {\n      page: zone-front;\n      break-after: page;\n    }");
     expect(css).not.toContain(".doc-toc {\n      page: toc;");
 
@@ -623,7 +634,7 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
     const mainRuleMatch = css.match(/\.doc-zone-main \{[\s\S]*?\n    \}/);
     expect(mainRuleMatch).not.toBeNull();
     expect(mainRuleMatch![0]).toContain("page: zone-main;");
-    expect(mainRuleMatch![0]).toContain("counter-reset: page 1;");
+    expect(mainRuleMatch![0]).not.toContain("counter-reset:");
   });
 
   it("reflects zone_page_numbering.front.style on @page toc and suppresses main placeholders when main.style is none (#175)", () => {
@@ -649,7 +660,7 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
     expect(basePageMatch![0]).not.toContain("__MD_PAGES__");
   });
 
-  it("activates zone-front for TOC even when markdown has no front zone content (#162)", () => {
+  it("activates zone-front for TOC even when markdown has no front zone content (#162, #191)", () => {
     const mainAndBackOnly = parseDocumentZones(
       [
         "<!-- mainmatter -->",
@@ -665,11 +676,12 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
       { includeToc: true }
     );
 
-    expect(css).toContain('@page zone-front {\n      @bottom-right {\n        content: "F-" counter(page, upper-roman);\n      }\n    }');
-    expect(css).toContain(".doc-toc {\n      page: zone-front;\n      counter-reset: page 3;\n    }");
+    expect(css).toContain("@page zone-front {\n    }");
+    expect(css).toContain(".doc-toc {\n      page: zone-front;\n    }");
     expect(css).not.toContain(".doc-zone-front");
     expect(css).toContain(".doc-zone-main {\n      page: zone-main;\n    }");
-    expect(css).not.toContain(".doc-zone-main {\n      page: zone-main;\n      counter-reset:");
+    expect(css).not.toContain("counter(page");
+    expect(css).not.toContain("counter-reset:");
 
     // Without zone directives, includeToc must still produce empty string and keep legacy TOC page
     expect(buildZonePagedCss(parseDocumentZones("# 本文のみ"), undefined, { includeToc: true })).toBe("");
@@ -681,7 +693,7 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
     expect(noZoneCss).toContain(".doc-toc {\n      page: toc;\n      break-after: page;\n    }");
   });
 
-  it("places TOC and frontmatter page numbers at @bottom-right consistently with and without zone directives (#181)", () => {
+  it("places TOC and frontmatter page numbers at @bottom-right consistently with and without zone directives (#181, #191)", () => {
     const noZoneCss = buildPagedMediaCss(
       { ...DEFAULT_FRONTMATTER, toc: true },
       {},
@@ -710,8 +722,21 @@ describe("buildZonePageCounterContent and buildZonePagedCss (#160)", () => {
       {},
       { zones: parseDocumentZones("<!-- mainmatter -->\n# 第1章") }
     );
-    expect(zonedCss).toContain(
-      "@page zone-front {\n      @bottom-right {\n        content: counter(page, lower-roman);\n      }\n    }"
+    expect(zonedCss).toContain("@page zone-front {\n    }");
+    expect(zonedCss).toContain('content: "__MD_PAGE__ / __MD_PAGES__";');
+    expect(zonedCss).not.toContain("counter(page");
+
+    const hiddenZonedCss = buildPagedMediaCss(
+      {
+        ...DEFAULT_FRONTMATTER,
+        toc: true,
+        zone_page_numbering: { front: { style: "none" } },
+      },
+      {},
+      { zones: parseDocumentZones("<!-- mainmatter -->\n# 第1章") }
+    );
+    expect(hiddenZonedCss).toContain(
+      "@page zone-front {\n      @bottom-right {\n        content: none;\n      }\n    }"
     );
 
     const hiddenNoZoneCss = buildPagedMediaCss({

@@ -3,16 +3,27 @@ import { describe, expect, it, vi } from "vitest";
 import { applyBodyPageNumbers } from "../PagedPreviewPane";
 import type { PageNumberingConfig } from "@/lib/page-numbering";
 
+interface MockMarginSpec {
+  marginClass: string;
+  afterContent?: string;
+  textContent?: string;
+}
+
 interface MockPageSpec {
   id: string;
   classes: string[];
   innerHtml?: string;
+  margins?: MockMarginSpec[];
 }
 
-function buildPagedRoot(specs: MockPageSpec[]): HTMLDivElement {
+function buildPagedRoot(
+  specs: MockPageSpec[],
+  defaultAfterContent = '"__MD_PAGE__ / __MD_PAGES__"'
+): { root: HTMLDivElement; afterContentMap: WeakMap<Element, string> } {
   const root = document.createElement("div");
   const pagesEl = document.createElement("div");
   pagesEl.className = "pagedjs_pages";
+  const afterContentMap = new WeakMap<Element, string>();
 
   for (const spec of specs) {
     const pageEl = document.createElement("div");
@@ -26,24 +37,65 @@ function buildPagedRoot(specs: MockPageSpec[]): HTMLDivElement {
     }
     pageEl.appendChild(area);
 
-    const marginBottomRight = document.createElement("div");
-    marginBottomRight.className = "pagedjs_margin-bottom-right hasContent";
-    const marginContent = document.createElement("div");
-    marginContent.className = "pagedjs_margin-content";
-    marginBottomRight.appendChild(marginContent);
-    pageEl.appendChild(marginBottomRight);
+    const margins: MockMarginSpec[] = spec.margins ?? [
+      {
+        marginClass: "pagedjs_margin-bottom-right",
+        afterContent: defaultAfterContent,
+      },
+    ];
+
+    for (const margin of margins) {
+      const marginBox = document.createElement("div");
+      marginBox.className = `pagedjs_margin ${margin.marginClass} hasContent`;
+      const marginContent = document.createElement("div");
+      marginContent.className = "pagedjs_margin-content";
+      if (margin.textContent !== undefined) {
+        marginContent.textContent = margin.textContent;
+      }
+      if (margin.afterContent !== undefined) {
+        afterContentMap.set(marginContent, margin.afterContent);
+      }
+      marginBox.appendChild(marginContent);
+      pageEl.appendChild(marginBox);
+    }
 
     pagesEl.appendChild(pageEl);
   }
 
   root.appendChild(pagesEl);
-  return root;
+  return { root, afterContentMap };
 }
 
-function extractBottomRightLabels(cssText: string): Record<string, string> {
+function withMockedAfterContent<T>(
+  afterContentMap: WeakMap<Element, string>,
+  fn: () => T
+): T {
+  const spy = vi.spyOn(window, "getComputedStyle").mockImplementation(
+    (el: Element, pseudo?: string | null) =>
+      ({
+        getPropertyValue: (prop: string) =>
+          pseudo === "::after" && prop === "content"
+            ? (afterContentMap.get(el) ?? "")
+            : "",
+      }) as unknown as CSSStyleDeclaration
+  );
+  try {
+    return fn();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+function extractMarginLabels(
+  cssText: string,
+  marginClass = "pagedjs_margin-bottom-right"
+): Record<string, string> {
   const result: Record<string, string> = {};
-  const regex =
-    /#(page-\d+)\s+\.pagedjs_margin-bottom-right\s+>\s+\.pagedjs_margin-content::after\s*\{\s*content:\s*"((?:\\.|[^"\\])*)"\s*!important;\s*\}/g;
+  const escapedClass = marginClass.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const regex = new RegExp(
+    `#(page-\\d+)\\s+\\.${escapedClass}\\s+>\\s+\\.pagedjs_margin-content::after\\s*\\{\\s*content:\\s*"((?:\\\\.|[^"\\\\])*)"\\s*!important;\\s*\\}`,
+    "g"
+  );
   let match: RegExpExecArray | null;
   while ((match = regex.exec(cssText)) !== null) {
     result[match[1]] = match[2];
@@ -51,16 +103,15 @@ function extractBottomRightLabels(cssText: string): Record<string, string> {
   return result;
 }
 
-function makePages(
-  counts: {
-    cover?: number;
-    toc?: number;
-    front?: number;
-    main?: number;
-    back?: number;
-    backcover?: number;
-  }
-): MockPageSpec[] {
+function makePages(counts: {
+  cover?: number;
+  toc?: number;
+  frontmatter?: number;
+  front?: number;
+  main?: number;
+  back?: number;
+  backcover?: number;
+}): MockPageSpec[] {
   const specs: MockPageSpec[] = [];
   let n = 1;
   const push = (classes: string[], innerHtml?: string) => {
@@ -71,6 +122,9 @@ function makePages(
   }
   for (let i = 0; i < (counts.toc ?? 0); i++) {
     push(["pagedjs_zone-front_page"], '<div class="doc-toc"></div>');
+  }
+  for (let i = 0; i < (counts.frontmatter ?? 0); i++) {
+    push(["pagedjs_frontmatter_page"], '<div class="doc-frontmatter"></div>');
   }
   for (let i = 0; i < (counts.front ?? 0); i++) {
     push(
@@ -96,10 +150,11 @@ function makePages(
   return specs;
 }
 
-describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
-  it("repro 1: cover + 1p TOC + 2p front + 3p main (restart) + 2p back (continue)", () => {
-    const root = buildPagedRoot(
-      makePages({ cover: 1, toc: 1, front: 2, main: 3, back: 2 })
+describe("applyBodyPageNumbers unified zone page number rendering (#183, #191)", () => {
+  it("repro 1: replaces '{page} / {pages}' for cover + 1p TOC + 2p front + 3p main (restart) + 2p back (continue)", () => {
+    const { root, afterContentMap } = buildPagedRoot(
+      makePages({ cover: 1, toc: 1, front: 2, main: 3, back: 2 }),
+      '"__MD_PAGE__ / __MD_PAGES__"'
     );
     const config: PageNumberingConfig = {
       zone_page_numbering: {
@@ -109,26 +164,29 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
       },
     };
 
-    const styleEl = applyBodyPageNumbers(root, 1, config);
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 1, config)
+    );
     expect(styleEl).not.toBeNull();
 
-    const labels = extractBottomRightLabels(styleEl!.textContent ?? "");
+    const labels = extractMarginLabels(styleEl!.textContent ?? "");
     expect(labels).toEqual({
-      "page-2": "i",
-      "page-3": "ii",
-      "page-4": "iii",
-      "page-5": "1",
-      "page-6": "2",
-      "page-7": "3",
-      "page-8": "4",
-      "page-9": "5",
+      "page-2": "i / iii",
+      "page-3": "ii / iii",
+      "page-4": "iii / iii",
+      "page-5": "1 / 5",
+      "page-6": "2 / 5",
+      "page-7": "3 / 5",
+      "page-8": "4 / 5",
+      "page-9": "5 / 5",
     });
     expect(labels["page-1"]).toBeUndefined();
   });
 
   it("repro 1 without TOC: cover + 2p front + 3p main (restart) + 2p back (continue)", () => {
-    const root = buildPagedRoot(
-      makePages({ cover: 1, front: 2, main: 3, back: 2 })
+    const { root, afterContentMap } = buildPagedRoot(
+      makePages({ cover: 1, front: 2, main: 3, back: 2 }),
+      '"__MD_PAGE__"'
     );
     const config: PageNumberingConfig = {
       zone_page_numbering: {
@@ -138,10 +196,12 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
       },
     };
 
-    const styleEl = applyBodyPageNumbers(root, 2, config);
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 2, config)
+    );
     expect(styleEl).not.toBeNull();
 
-    const labels = extractBottomRightLabels(styleEl!.textContent ?? "");
+    const labels = extractMarginLabels(styleEl!.textContent ?? "");
     expect(labels).toEqual({
       "page-2": "i",
       "page-3": "ii",
@@ -153,9 +213,10 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
     });
   });
 
-  it("repro 2: cover + 2p TOC + 2p front + 5p main (restart) + 2p back (restart)", () => {
-    const root = buildPagedRoot(
-      makePages({ cover: 1, toc: 2, front: 2, main: 5, back: 2 })
+  it("repro 2: cover + 2p TOC + 2p front + 5p main (restart) + 2p back (restart) with '{page} / {pages}'", () => {
+    const { root, afterContentMap } = buildPagedRoot(
+      makePages({ cover: 1, toc: 2, front: 2, main: 5, back: 2 }),
+      '"__MD_PAGE__ / __MD_PAGES__"'
     );
     const config: PageNumberingConfig = {
       zone_page_numbering: {
@@ -165,28 +226,31 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
       },
     };
 
-    const styleEl = applyBodyPageNumbers(root, 3, config);
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 3, config)
+    );
     expect(styleEl).not.toBeNull();
 
-    const labels = extractBottomRightLabels(styleEl!.textContent ?? "");
+    const labels = extractMarginLabels(styleEl!.textContent ?? "");
     expect(labels).toEqual({
-      "page-2": "i",
-      "page-3": "ii",
-      "page-4": "iii",
-      "page-5": "iv",
-      "page-6": "1",
-      "page-7": "2",
-      "page-8": "3",
-      "page-9": "4",
-      "page-10": "5",
-      "page-11": "1",
-      "page-12": "2",
+      "page-2": "i / iv",
+      "page-3": "ii / iv",
+      "page-4": "iii / iv",
+      "page-5": "iv / iv",
+      "page-6": "1 / 5",
+      "page-7": "2 / 5",
+      "page-8": "3 / 5",
+      "page-9": "4 / 5",
+      "page-10": "5 / 5",
+      "page-11": "1 / 2",
+      "page-12": "2 / 2",
     });
   });
 
   it("preserves front style none + main restart + back continue", () => {
-    const root = buildPagedRoot(
-      makePages({ cover: 1, toc: 1, front: 2, main: 3, back: 2 })
+    const { root, afterContentMap } = buildPagedRoot(
+      makePages({ cover: 1, toc: 1, front: 2, main: 3, back: 2 }),
+      '"__MD_PAGE__ / __MD_PAGES__"'
     );
     const config: PageNumberingConfig = {
       zone_page_numbering: {
@@ -196,16 +260,18 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
       },
     };
 
-    const styleEl = applyBodyPageNumbers(root, 4, config);
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 4, config)
+    );
     expect(styleEl).not.toBeNull();
 
-    const labels = extractBottomRightLabels(styleEl!.textContent ?? "");
+    const labels = extractMarginLabels(styleEl!.textContent ?? "");
     expect(labels).toEqual({
-      "page-5": "1",
-      "page-6": "2",
-      "page-7": "3",
-      "page-8": "4",
-      "page-9": "5",
+      "page-5": "1 / 5",
+      "page-6": "2 / 5",
+      "page-7": "3 / 5",
+      "page-8": "4 / 5",
+      "page-9": "5 / 5",
     });
     expect(labels["page-2"]).toBeUndefined();
     expect(labels["page-3"]).toBeUndefined();
@@ -213,8 +279,9 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
   });
 
   it("preserves TOC-only front (no frontmatter zone) + main restart + back continue", () => {
-    const root = buildPagedRoot(
-      makePages({ cover: 1, toc: 2, main: 3, back: 2 })
+    const { root, afterContentMap } = buildPagedRoot(
+      makePages({ cover: 1, toc: 2, main: 3, back: 2 }),
+      '"__MD_PAGE__"'
     );
     const config: PageNumberingConfig = {
       zone_page_numbering: {
@@ -224,10 +291,12 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
       },
     };
 
-    const styleEl = applyBodyPageNumbers(root, 5, config);
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 5, config)
+    );
     expect(styleEl).not.toBeNull();
 
-    const labels = extractBottomRightLabels(styleEl!.textContent ?? "");
+    const labels = extractMarginLabels(styleEl!.textContent ?? "");
     expect(labels).toEqual({
       "page-2": "i",
       "page-3": "ii",
@@ -240,8 +309,9 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
   });
 
   it("preserves back restart with prefix and sanitizes special characters in prefix", () => {
-    const root = buildPagedRoot(
-      makePages({ cover: 1, toc: 1, front: 2, main: 2, back: 2 })
+    const { root, afterContentMap } = buildPagedRoot(
+      makePages({ cover: 1, toc: 1, front: 2, main: 2, back: 2 }),
+      '"__MD_PAGE__ / __MD_PAGES__"'
     );
     const config: PageNumberingConfig = {
       zone_page_numbering: {
@@ -251,37 +321,192 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
       },
     };
 
-    const styleEl = applyBodyPageNumbers(root, 6, config);
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 6, config)
+    );
     expect(styleEl).not.toBeNull();
 
-    const labels = extractBottomRightLabels(styleEl!.textContent ?? "");
+    const labels = extractMarginLabels(styleEl!.textContent ?? "");
     expect(labels).toEqual({
-      "page-2": "i",
-      "page-3": "ii",
-      "page-4": "iii",
-      "page-5": "1",
-      "page-6": "2",
-      "page-7": "A-1",
-      "page-8": "A-2",
+      "page-2": "i / iii",
+      "page-3": "ii / iii",
+      "page-4": "iii / iii",
+      "page-5": "1 / 2",
+      "page-6": "2 / 2",
+      "page-7": "A-1 / A-2",
+      "page-8": "A-2 / A-2",
     });
 
-    const escapedStyleEl = applyBodyPageNumbers(root, 7, {
-      zone_page_numbering: {
-        back: {
-          style: "decimal",
-          startMode: "restart",
-          start: 1,
-          prefix: 'A-\n"</style>',
+    const escapedStyleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 7, {
+        zone_page_numbering: {
+          back: {
+            style: "decimal",
+            startMode: "restart",
+            start: 1,
+            prefix: 'A-\n"</style>',
+          },
         },
-      },
-    });
+      })
+    );
     expect(escapedStyleEl).not.toBeNull();
     const cssText = escapedStyleEl!.textContent ?? "";
     expect(cssText).not.toContain("</style>");
-    expect(cssText).toContain('content: "A-\\"<\\/style>1" !important;');
+    expect(cssText).toContain(
+      'content: "A-\\"<\\/style>1 / A-\\"<\\/style>2" !important;'
+    );
   });
 
-  it("skips chapter cover and backcover pages while keeping consecutive main numbering and updating TOC links", () => {
+  it("supports custom footer format 'P.{page} ({pages})' across margin boxes while writing only label to TOC (#191)", () => {
+    const customMargins: MockMarginSpec[] = [
+      {
+        marginClass: "pagedjs_margin-bottom-left",
+        afterContent: '"Doc | __MD_PAGE__"',
+      },
+      {
+        marginClass: "pagedjs_margin-bottom-right",
+        afterContent: '"P.__MD_PAGE__ (__MD_PAGES__)"',
+      },
+    ];
+    const specs: MockPageSpec[] = [
+      {
+        id: "page-1",
+        classes: ["pagedjs_zone-front_page"],
+        innerHtml:
+          '<div class="doc-toc"><span class="toc-page-num" data-target-id="h-preface"></span><span class="toc-page-num" data-target-id="h-ch1"></span><span class="toc-page-num" data-target-id="h-app1"></span></div>',
+        margins: customMargins,
+      },
+      {
+        id: "page-2",
+        classes: ["pagedjs_zone-front_page"],
+        innerHtml:
+          '<section class="doc-zone doc-zone-front"><h1 id="h-preface">Preface</h1></section>',
+        margins: customMargins,
+      },
+      {
+        id: "page-3",
+        classes: ["pagedjs_zone-main_page"],
+        innerHtml:
+          '<section class="doc-zone doc-zone-main"><h1 id="h-ch1">Ch1</h1></section>',
+        margins: customMargins,
+      },
+      {
+        id: "page-4",
+        classes: ["pagedjs_zone-main_page"],
+        innerHtml: '<section class="doc-zone doc-zone-main"><p>Body 2</p></section>',
+        margins: customMargins,
+      },
+      {
+        id: "page-5",
+        classes: ["pagedjs_zone-back_page"],
+        innerHtml:
+          '<section class="doc-zone doc-zone-back"><h1 id="h-app1">App1</h1></section>',
+        margins: customMargins,
+      },
+      {
+        id: "page-6",
+        classes: ["pagedjs_zone-back_page"],
+        innerHtml: '<section class="doc-zone doc-zone-back"><p>App2</p></section>',
+        margins: customMargins,
+      },
+    ];
+    const { root, afterContentMap } = buildPagedRoot(specs);
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 10, {
+        zone_page_numbering: {
+          front: { style: "lower-roman", startMode: "restart", start: 1 },
+          main: { style: "decimal", startMode: "restart", start: 1 },
+          back: { style: "decimal", startMode: "restart", start: 1, prefix: "A-" },
+        },
+      })
+    );
+    expect(styleEl).not.toBeNull();
+    const cssText = styleEl!.textContent ?? "";
+
+    expect(extractMarginLabels(cssText, "pagedjs_margin-bottom-right")).toEqual({
+      "page-1": "P.i (ii)",
+      "page-2": "P.ii (ii)",
+      "page-3": "P.1 (2)",
+      "page-4": "P.2 (2)",
+      "page-5": "P.A-1 (A-2)",
+      "page-6": "P.A-2 (A-2)",
+    });
+    expect(extractMarginLabels(cssText, "pagedjs_margin-bottom-left")).toEqual({
+      "page-1": "Doc | i",
+      "page-2": "Doc | ii",
+      "page-3": "Doc | 1",
+      "page-4": "Doc | 2",
+      "page-5": "Doc | A-1",
+      "page-6": "Doc | A-2",
+    });
+
+    const tocNums = Array.from(root.querySelectorAll(".toc-page-num")).map(
+      (el) => el.textContent
+    );
+    expect(tocNums).toEqual(["ii", "1", "A-1"]);
+  });
+
+  it("classifies .doc-frontmatter as front even inside a zoned document (#191)", () => {
+    const specs: MockPageSpec[] = [
+      { id: "page-1", classes: ["pagedjs_cover_page"], innerHtml: '<div class="doc-cover"></div>' },
+      {
+        id: "page-2",
+        classes: ["pagedjs_zone-front_page"],
+        innerHtml:
+          '<div class="doc-toc"><span class="toc-page-num" data-target-id="h-fm"></span><span class="toc-page-num" data-target-id="h-ch1"></span></div>',
+      },
+      {
+        id: "page-3",
+        classes: ["pagedjs_frontmatter_page"],
+        innerHtml: '<div class="doc-frontmatter"><h1 id="h-fm">Frontmatter</h1></div>',
+      },
+      {
+        id: "page-4",
+        classes: [],
+        innerHtml: '<div class="doc-frontmatter"><p>Frontmatter DOM only</p></div>',
+      },
+      {
+        id: "page-5",
+        classes: ["pagedjs_zone-main_page"],
+        innerHtml: '<section class="doc-zone doc-zone-main"><h1 id="h-ch1">Ch1</h1></section>',
+      },
+      {
+        id: "page-6",
+        classes: ["pagedjs_zone-back_page"],
+        innerHtml: '<section class="doc-zone doc-zone-back"><p>Appendix</p></section>',
+      },
+    ];
+    const { root, afterContentMap } = buildPagedRoot(
+      specs,
+      '"__MD_PAGE__ / __MD_PAGES__"'
+    );
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 11, {
+        zone_page_numbering: {
+          front: { style: "lower-roman", startMode: "restart", start: 1 },
+          main: { style: "decimal", startMode: "restart", start: 1 },
+          back: { style: "decimal", startMode: "continue" },
+        },
+      })
+    );
+    expect(styleEl).not.toBeNull();
+
+    const labels = extractMarginLabels(styleEl!.textContent ?? "");
+    expect(labels).toEqual({
+      "page-2": "i / iii",
+      "page-3": "ii / iii",
+      "page-4": "iii / iii",
+      "page-5": "1 / 2",
+      "page-6": "2 / 2",
+    });
+
+    const tocNums = Array.from(root.querySelectorAll(".toc-page-num")).map(
+      (el) => el.textContent
+    );
+    expect(tocNums).toEqual(["ii", "1"]);
+  });
+
+  it("skips chapter cover and backcover label rendering while keeping hidden-folio counting and updating TOC links", () => {
     const specs: MockPageSpec[] = [
       { id: "page-1", classes: ["pagedjs_cover_page"], innerHtml: '<div class="doc-cover"></div>' },
       {
@@ -311,27 +536,26 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
         innerHtml: '<div class="doc-backcover"></div>',
       },
     ];
-    const root = buildPagedRoot(specs);
-    const getComputedStyleSpy = vi
-      .spyOn(window, "getComputedStyle")
-      .mockReturnValue({
-        getPropertyValue: () => "",
-      } as unknown as CSSStyleDeclaration);
-    const styleEl = applyBodyPageNumbers(root, 8, {
-      zone_page_numbering: {
-        front: { style: "lower-roman", startMode: "restart", start: 1 },
-        main: { style: "decimal", startMode: "restart", start: 1 },
-        back: { style: "decimal", startMode: "restart", start: 1, prefix: "A-" },
-      },
-    });
-    getComputedStyleSpy.mockRestore();
+    const { root, afterContentMap } = buildPagedRoot(
+      specs,
+      '"__MD_PAGE__ / __MD_PAGES__"'
+    );
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 8, {
+        zone_page_numbering: {
+          front: { style: "lower-roman", startMode: "restart", start: 1 },
+          main: { style: "decimal", startMode: "restart", start: 1 },
+          back: { style: "decimal", startMode: "restart", start: 1, prefix: "A-" },
+        },
+      })
+    );
 
     expect(styleEl).not.toBeNull();
-    const labels = extractBottomRightLabels(styleEl!.textContent ?? "");
+    const labels = extractMarginLabels(styleEl!.textContent ?? "");
     expect(labels).toEqual({
-      "page-2": "i",
-      "page-4": "2",
-      "page-5": "A-1",
+      "page-2": "i / i",
+      "page-4": "2 / 2",
+      "page-5": "A-1 / A-1",
     });
     expect(labels["page-1"]).toBeUndefined();
     expect(labels["page-3"]).toBeUndefined();
@@ -343,37 +567,40 @@ describe("applyBodyPageNumbers zone page number overrides (#183)", () => {
     expect(tocNums).toEqual(["2", "A-1"]);
   });
 
-  it("replaces __MD_PAGE__ text tokens in zone bottom-right margin content alongside CSS ::after overrides", () => {
-    const root = buildPagedRoot(
-      makePages({ cover: 1, toc: 1, front: 1, main: 2, back: 1 })
+  it("replaces __MD_PAGE__ and __MD_PAGES__ text tokens in zone bottom-right margin content alongside CSS ::after overrides", () => {
+    const { root, afterContentMap } = buildPagedRoot(
+      makePages({ cover: 1, toc: 1, front: 1, main: 2, back: 1 }),
+      '"__MD_PAGE__ / __MD_PAGES__"'
     );
     root
       .querySelectorAll<HTMLElement>(".pagedjs_margin-bottom-right > .pagedjs_margin-content")
       .forEach((el) => {
-        el.textContent = "__MD_PAGE__";
+        el.textContent = "__MD_PAGE__ / __MD_PAGES__";
       });
 
-    const styleEl = applyBodyPageNumbers(root, 9, {
-      zone_page_numbering: {
-        front: { style: "lower-roman", startMode: "restart", start: 1 },
-        main: { style: "decimal", startMode: "restart", start: 1 },
-        back: { style: "decimal", startMode: "restart", start: 1, prefix: "A-" },
-      },
-    });
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 9, {
+        zone_page_numbering: {
+          front: { style: "lower-roman", startMode: "restart", start: 1 },
+          main: { style: "decimal", startMode: "restart", start: 1 },
+          back: { style: "decimal", startMode: "restart", start: 1, prefix: "A-" },
+        },
+      })
+    );
     expect(styleEl).not.toBeNull();
 
-    const labels = extractBottomRightLabels(styleEl!.textContent ?? "");
+    const labels = extractMarginLabels(styleEl!.textContent ?? "");
     expect(labels).toEqual({
-      "page-2": "i",
-      "page-3": "ii",
-      "page-4": "1",
-      "page-5": "2",
-      "page-6": "A-1",
+      "page-2": "i / ii",
+      "page-3": "ii / ii",
+      "page-4": "1 / 2",
+      "page-5": "2 / 2",
+      "page-6": "A-1 / A-1",
     });
 
     const texts = ["#page-2", "#page-3", "#page-4", "#page-5", "#page-6"].map(
       (sel) => root.querySelector(`${sel} .pagedjs_margin-content`)?.textContent
     );
-    expect(texts).toEqual(["i", "ii", "1", "2", "A-1"]);
+    expect(texts).toEqual(["i / ii", "ii / ii", "1 / 2", "2 / 2", "A-1 / A-1"]);
   });
 });
