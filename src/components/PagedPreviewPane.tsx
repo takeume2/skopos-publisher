@@ -28,11 +28,7 @@ import { isFileDragEvent } from "@/lib/editor-drop";
 import { compileMarkdownToHtml, resolveAssetSrc } from "@/lib/markdown";
 import { buildPagedMediaCss } from "@/lib/paged-css";
 import {
-  compactZonePageNumberingOverrides,
-  computePageNumbers,
-  computeZonePageNumbers,
-  resolvePageNumberingConfig,
-  type PageKind,
+  computeUnifiedPageNumbers,
   type PageNumberingConfig,
   type ZonePageKind,
 } from "@/lib/page-numbering";
@@ -721,20 +717,26 @@ async function yieldToMain(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-function classifyPageKind(pageEl: HTMLElement): PageKind {
-  if (pageEl.classList.contains("pagedjs_cover_page") || pageEl.querySelector(".doc-cover")) return "cover";
-  if (pageEl.classList.contains("pagedjs_backcover_page") || pageEl.querySelector(".doc-backcover")) return "backcover";
-  if (pageEl.classList.contains("pagedjs_toc_page") || pageEl.classList.contains("pagedjs_frontmatter_page") || pageEl.querySelector(".doc-toc, .doc-frontmatter")) return "frontmatter";
-  return "body";
-}
-
-function classifyZonePageKind(pageEl: HTMLElement): ZonePageKind {
-  if (pageEl.classList.contains("pagedjs_cover_page") || pageEl.querySelector(".doc-cover")) return "cover";
-  if (pageEl.classList.contains("pagedjs_backcover_page") || pageEl.querySelector(".doc-backcover")) return "backcover";
+function classifyPageKind(pageEl: HTMLElement): ZonePageKind {
+  if (
+    pageEl.classList.contains("pagedjs_cover_page") ||
+    pageEl.querySelector(".doc-cover")
+  ) {
+    return "cover";
+  }
+  if (
+    pageEl.classList.contains("pagedjs_backcover_page") ||
+    pageEl.querySelector(".doc-backcover")
+  ) {
+    return "backcover";
+  }
   if (
     pageEl.classList.contains("pagedjs_zone-front_page") ||
     pageEl.classList.contains("pagedjs_toc_page") ||
-    pageEl.querySelector('.doc-zone-front, .doc-toc, [data-doc-zone="front"]')
+    pageEl.classList.contains("pagedjs_frontmatter_page") ||
+    pageEl.querySelector(
+      '.doc-zone-front, .doc-toc, .doc-frontmatter, [data-doc-zone="front"]'
+    )
   ) {
     return "front";
   }
@@ -745,6 +747,13 @@ function classifyZonePageKind(pageEl: HTMLElement): ZonePageKind {
     return "back";
   }
   return "main";
+}
+
+function isChapterCoverPage(pageEl: HTMLElement): boolean {
+  return (
+    pageEl.classList.contains("pagedjs_chapter_page") ||
+    Boolean(pageEl.querySelector(".doc-chapter-cover"))
+  );
 }
 
 export function applyBodyPageNumbers(
@@ -764,35 +773,11 @@ export function applyBodyPageNumbers(
     renderScopeEl.setAttribute("data-paged-render", String(renderId));
   }
 
-  const hasZonePages = pages.some(
-    (p) =>
-      p.classList.contains("pagedjs_zone-front_page") ||
-      p.classList.contains("pagedjs_zone-main_page") ||
-      p.classList.contains("pagedjs_zone-back_page") ||
-      Boolean(p.querySelector(".doc-zone, [data-doc-zone]"))
+  const pageInfoMap = new Map(
+    computeUnifiedPageNumbers(pages.map(classifyPageKind), config).map(
+      (info, i) => [pages[i], info]
+    )
   );
-  const effectiveZoneOverrides = compactZonePageNumberingOverrides(
-    resolvePageNumberingConfig(config)
-  );
-  const pageInfoMap: Map<
-    HTMLElement,
-    { kind: PageKind | ZonePageKind; label: string | null; totalLabel: string | null }
-  > = hasZonePages
-    ? new Map(
-        computeZonePageNumbers(
-          pages.map(classifyZonePageKind),
-          effectiveZoneOverrides
-        ).map((info, i) => [
-          pages[i],
-          { kind: info.kind, label: info.label, totalLabel: null },
-        ])
-      )
-    : new Map(
-        computePageNumbers(pages.map(classifyPageKind), config).map((info, i) => [
-          pages[i],
-          info,
-        ])
-      );
 
   const tocNumNodes = rootContainer.querySelectorAll<HTMLElement>(
     ".toc-page-num[data-target-id]"
@@ -820,13 +805,13 @@ export function applyBodyPageNumbers(
 
   pageInfoMap.forEach((info, pageEl) => {
     if (!pageEl.id) return;
-    const shouldClearBodyPlaceholder =
-      !info.label && (info.kind === "body" || info.kind === "main");
-    if (!info.label && !shouldClearBodyPlaceholder) return;
+    if (isChapterCoverPage(pageEl)) return;
+    const shouldClearMainPlaceholder = !info.label && info.kind === "main";
+    if (!info.label && !shouldClearMainPlaceholder) return;
     const pageNum = info.label ?? "";
-    const totalBodyPages = info.totalLabel ?? "";
+    const totalPages = info.totalLabel ?? "";
     const replaceTokens = (text: string): string => {
-      if (shouldClearBodyPlaceholder) {
+      if (shouldClearMainPlaceholder) {
         return text
           .replace(/\s*\/\s*__MD_PAGES__|__MD_PAGES__\s*\/\s*/g, "")
           .replaceAll("__MD_PAGE__", "")
@@ -835,16 +820,9 @@ export function applyBodyPageNumbers(
           .trim();
       }
       return text
-        .replaceAll("__MD_PAGE__", String(pageNum))
-        .replaceAll("__MD_PAGES__", String(totalBodyPages));
+        .replaceAll("__MD_PAGE__", pageNum)
+        .replaceAll("__MD_PAGES__", totalPages);
     };
-
-    const isZoneNumberedPage =
-      hasZonePages &&
-      Boolean(info.label) &&
-      (info.kind === "front" || info.kind === "main" || info.kind === "back") &&
-      !isSinglePageNamedPage(pageEl) &&
-      !pageEl.querySelector(".doc-chapter-cover");
 
     const marginBoxes = pageEl.querySelectorAll<HTMLElement>(
       ".pagedjs_margin-content"
@@ -859,18 +837,6 @@ export function applyBodyPageNumbers(
         contentEl.textContent = replaceTokens(rawText);
       }
 
-      const parentMargin = contentEl.parentElement;
-      const isZoneBottomRight =
-        isZoneNumberedPage &&
-        Boolean(parentMargin?.classList.contains("pagedjs_margin-bottom-right"));
-
-      if (isZoneBottomRight && info.label) {
-        overrideRules.push(
-          `${scopePrefix}#${escapeCssId(pageEl.id)} .pagedjs_margin-bottom-right > .pagedjs_margin-content::after { content: "${escapeCssContent(info.label)}" !important; }`
-        );
-        return;
-      }
-
       const afterContent = window
         .getComputedStyle(contentEl, "::after")
         .getPropertyValue("content");
@@ -882,6 +848,7 @@ export function applyBodyPageNumbers(
         const cleaned = afterContent.replace(/^["']|["']$/g, "");
         const replaced = replaceTokens(cleaned);
 
+        const parentMargin = contentEl.parentElement;
         if (parentMargin) {
           const marginClass = Array.from(parentMargin.classList).find((c) =>
             c.startsWith("pagedjs_margin-")

@@ -1071,9 +1071,12 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
     const cssEntry = (current.stylesheets as Array<Record<string, string>>)[0][
       "paged-media.css"
     ];
-    expect(cssEntry).toContain('content: "F-" counter(page, decimal);');
-    expect(cssEntry).toContain('content: "A-" counter(page, decimal);');
-    expect(cssEntry).toContain(".doc-zone-back {\n      page: zone-back;\n      counter-reset: page 1;\n    }");
+    expect(cssEntry).toContain("@page zone-front {\n    }");
+    expect(cssEntry).toContain("@page zone-main {\n    }");
+    expect(cssEntry).toContain("@page zone-back {\n    }");
+    expect(cssEntry).toContain(".doc-zone-back {\n      page: zone-back;\n    }");
+    expect(cssEntry).not.toContain("counter(page");
+    expect(cssEntry).not.toContain("counter-reset: page");
 
     await act(async () => {
       current.resolve([
@@ -1161,7 +1164,8 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
     const cssEntry = (current.stylesheets as Array<Record<string, string>>)[0][
       "paged-media.css"
     ];
-    expect(cssEntry).toContain(".doc-toc {\n      page: zone-front;\n      counter-reset: page 1;\n    }");
+    expect(cssEntry).toContain(".doc-toc {\n      page: zone-front;\n    }");
+    expect(cssEntry).not.toContain("counter-reset: page");
     expect(cssEntry).toContain(".doc-zone-front {\n      page: zone-front;\n    }");
 
     await act(async () => {

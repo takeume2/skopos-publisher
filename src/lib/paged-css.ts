@@ -18,7 +18,6 @@ import {
   resolvePageNumberingConfig,
   resolveZonePageNumberingConfig,
   type ZonePageNumberingOverrides,
-  type ZonePageNumberingRule,
 } from "./page-numbering";
 
 const PAGE_SIZE_METRICS: Record<PageSize, { width: string; height: string }> = {
@@ -439,18 +438,26 @@ const VALID_ZONE_KINDS: ReadonlySet<DocumentZoneKind> = new Set([
   "back",
 ]);
 
-export function buildZonePageCounterContent(
-  rule: ZonePageNumberingRule
-): string {
-  if (rule.style === "none") return "none";
-  const counterExpr = `counter(page, ${rule.style})`;
-  if (!rule.prefix) return counterExpr;
-  return `"${escapeCssString(rule.prefix)}" ${counterExpr}`;
+export interface SuppressedZoneMargins {
+  topLeft?: string;
+  topRight?: string;
+  bottomLeft?: string;
+  bottomRight?: string;
 }
 
 export interface BuildZonePagedCssOptions {
   includeToc?: boolean;
+  suppressedMargins?: SuppressedZoneMargins;
 }
+
+const ZONE_MARGIN_ENTRIES: ReadonlyArray<
+  readonly [keyof SuppressedZoneMargins, string]
+> = [
+  ["topLeft", "@top-left"],
+  ["topRight", "@top-right"],
+  ["bottomLeft", "@bottom-left"],
+  ["bottomRight", "@bottom-right"],
+];
 
 export function buildZonePagedCss(
   zones: readonly DocumentZone[] | undefined,
@@ -460,6 +467,7 @@ export function buildZonePagedCss(
   if (!hasExplicitDocumentZones(zones)) return "";
   const resolved = resolveZonePageNumberingConfig(config);
   const includeToc = Boolean(options?.includeToc);
+  const suppressedMargins = options?.suppressedMargins;
   const seen = new Set<DocumentZoneKind>();
   const activeZones: DocumentZoneKind[] = [];
   for (const item of zones ?? []) {
@@ -480,23 +488,34 @@ export function buildZonePagedCss(
   if (activeZones.length === 0) return "";
 
   return activeZones
-    .map((zone, idx) => {
+    .map((zone) => {
       const rule = resolved[zone];
       const pageName = `zone-${zone}`;
-      const counterContent = buildZonePageCounterContent(rule);
-      const shouldReset = idx === 0 || rule.startMode === "restart";
-      const resetLine = shouldReset
-        ? `\n      counter-reset: page ${rule.start};`
-        : "";
-      const pageRule = `    @page ${pageName} {
-      @bottom-right {
-        content: ${counterContent};
+      const marginRules: string[] = [];
+      if (rule.style === "none") {
+        if (suppressedMargins === undefined) {
+          marginRules.push(
+            `      @bottom-right {\n        content: none;\n      }`
+          );
+        } else {
+          for (const [key, atRule] of ZONE_MARGIN_ENTRIES) {
+            const content = suppressedMargins[key];
+            if (content !== undefined) {
+              marginRules.push(
+                `      ${atRule} {\n        content: ${content};\n      }`
+              );
+            }
+          }
+        }
       }
-    }`;
+      const pageRule =
+        marginRules.length > 0
+          ? `    @page ${pageName} {\n${marginRules.join("\n")}\n    }`
+          : `    @page ${pageName} {\n    }`;
 
       if (zone === "front" && includeToc) {
         const tocRule = `    .doc-toc {
-      page: ${pageName};${resetLine}
+      page: ${pageName};
     }`;
         const frontZoneRule = hasFrontContent
           ? `\n\n    .doc-zone-front {
@@ -509,7 +528,7 @@ export function buildZonePagedCss(
       return `${pageRule}
 
     .doc-zone-${zone} {
-      page: ${pageName};${resetLine}
+      page: ${pageName};
     }`;
     })
     .join("\n\n");
@@ -629,10 +648,27 @@ export function buildPagedMediaCss(
       : "";
 
   const tocInFrontZone = fm.toc && hasExplicitZones;
+  const suppressedMargins: SuppressedZoneMargins = {};
+  const suppressedHeaderLeft = formatMarginContent(fm.header_left, fm, true);
+  if (suppressedHeaderLeft !== headerLeft) {
+    suppressedMargins.topLeft = suppressedHeaderLeft;
+  }
+  const suppressedHeaderRight = formatMarginContent(effectiveHeaderRight, fm, true);
+  if (suppressedHeaderRight !== headerRight) {
+    suppressedMargins.topRight = suppressedHeaderRight;
+  }
+  const suppressedFooterLeft = formatMarginContent(effectiveFooterLeft, fm, true);
+  if (suppressedFooterLeft !== footerLeft) {
+    suppressedMargins.bottomLeft = suppressedFooterLeft;
+  }
+  const suppressedFooterRight = formatMarginContent(fm.footer_right, fm, true);
+  if (suppressedFooterRight !== footerRight) {
+    suppressedMargins.bottomRight = suppressedFooterRight;
+  }
   const zonePagedCss = buildZonePagedCss(
     options.zones,
     effectiveZoneOverrides,
-    { includeToc: fm.toc }
+    { includeToc: fm.toc, suppressedMargins }
   );
 
   const coverImageCss = `
