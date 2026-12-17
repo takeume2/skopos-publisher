@@ -462,6 +462,46 @@ describe("buildPagedMediaCss", () => {
     expect(backRuleMatch![0]).toContain("page: zone-back;");
     expect(backRuleMatch![0]).not.toContain("counter-reset: page");
   });
+
+  it("applies subtle default heading highlight rules to h3 in tinted and solid modes while preserving none/custom overrides (#194)", () => {
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const tintedH3Match = css.match(
+      /\.doc-root\.heading-hl-tinted \.doc-body h3:not\(\.doc-hl-none\):not\(\.doc-hl-custom\) \{[\s\S]*?\n    \}/
+    );
+    expect(tintedH3Match).not.toBeNull();
+    const tintedH3Rule = tintedH3Match![0];
+    expect(tintedH3Rule).toContain(
+      "background-color: color-mix(in srgb, var(--doc-accent) 4%, #ffffff);"
+    );
+    expect(tintedH3Rule).toContain("color: var(--doc-primary);");
+    expect(tintedH3Rule).toContain(
+      "border-left: 2pt solid color-mix(in srgb, var(--doc-accent) 65%, #ffffff);"
+    );
+    expect(tintedH3Rule).toContain("padding: 1.2mm 3mm;");
+
+    const solidH3Match = css.match(
+      /\.doc-root\.heading-hl-solid \.doc-body h3:not\(\.doc-hl-none\):not\(\.doc-hl-custom\) \{[\s\S]*?\n    \}/
+    );
+    expect(solidH3Match).not.toBeNull();
+    const solidH3Rule = solidH3Match![0];
+    expect(solidH3Rule).toContain("background-color: transparent;");
+    expect(solidH3Rule).toContain("color: var(--doc-primary);");
+    expect(solidH3Rule).toContain("border-left: 2.5pt solid var(--doc-accent);");
+    expect(solidH3Rule).toContain("padding: 0.8mm 0 0.8mm 3mm;");
+
+    // heading_highlight: none ではデフォルトハイライトが適用されないこと
+    expect(css).not.toContain(".heading-hl-none .doc-body h3");
+
+    // 明示指定（doc-hl-custom）の h3 ルールが引き続き有効であること
+    const customH3Match = css.match(
+      /\.doc-root:not\(\.heading-hl-none\) \.doc-body h3\.doc-hl-custom \{[\s\S]*?\n    \}/
+    );
+    expect(customH3Match).not.toBeNull();
+    expect(css.indexOf(solidH3Rule)).toBeLessThan(
+      css.indexOf(customH3Match![0])
+    );
+  });
 });
 
 describe("buildZonePagedCss (#160, #191)", () => {
