@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { describe, it, expect } from "vitest";
 import {
+  buildBadgeCss,
+  buildCardCss,
+  buildColorBarCss,
   buildCoverCss,
   buildPagedMediaCss,
   buildTocCss,
@@ -937,5 +940,69 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         testCase.expectedSha256
       );
     }
+  });
+});
+
+describe("buildBadgeCss, buildColorBarCss & buildCardCss (#202)", () => {
+  it("generates badge CSS with base badge styles and severity/status/generic variants", () => {
+    const css = buildBadgeCss();
+
+    expect(css).toContain("/* 特定単語バッジ */");
+    expect(css).toContain(".doc-badge {");
+    expect(css).toContain(".doc-badge-critical {");
+    expect(css).toContain(".doc-badge-high {");
+    expect(css).toContain(".doc-badge-open {");
+    expect(css).toContain(".doc-badge-fixed {");
+    expect(css).toContain(".doc-badge-not-retested {");
+    expect(css).toContain(".doc-badge-generic {");
+  });
+
+  it("generates color bar CSS with Flexbox track, segments, legend, and print color preservation", () => {
+    const css = buildColorBarCss();
+
+    expect(css).toContain("/* カラーバー（割合積み上げ棒） */");
+    expect(css).toContain(".doc-colorbar {");
+    expect(css).toContain(".doc-colorbar-track {");
+    expect(css).toContain(".doc-colorbar-segment {");
+    expect(css).toContain(".doc-colorbar-segment-label {");
+    expect(css).toContain(".doc-colorbar-empty {");
+    expect(css).toContain(".doc-colorbar-legend {");
+    expect(css).toContain(".doc-colorbar-swatch {");
+    expect(css).toContain(".doc-colorbar-total {");
+    expect(css).toContain("print-color-adjust: exact;");
+  });
+
+  it("generates card CSS with 2-4 column grid layouts, card typography, and accent variants", () => {
+    const css = buildCardCss();
+
+    expect(css).toContain("/* カードブロック（サマリー／KPIカード） */");
+    expect(css).toContain(".doc-cards {");
+    expect(css).toContain(".doc-cards-cols-2 {");
+    expect(css).toContain(".doc-cards-cols-3 {");
+    expect(css).toContain(".doc-cards-cols-4 {");
+    expect(css).toContain(".doc-card {");
+    expect(css).toContain(".doc-card-label {");
+    expect(css).toContain(".doc-card-value {");
+    expect(css).toContain(".doc-card-note {");
+    expect(css).toContain(".doc-card-accent-critical {");
+    expect(css).toContain(".doc-card-accent-none {");
+  });
+
+  it("embeds badge, color bar, and card CSS consecutively inside buildPagedMediaCss", () => {
+    const badgeCss = buildBadgeCss();
+    const colorBarCss = buildColorBarCss();
+    const cardCss = buildCardCss();
+    const fullCss = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const badgeIdx = fullCss.indexOf(badgeCss);
+    const colorBarIdx = fullCss.indexOf(colorBarCss);
+    const cardIdx = fullCss.indexOf(cardCss);
+
+    expect(badgeIdx).toBeGreaterThan(-1);
+    expect(colorBarIdx).toBeGreaterThan(badgeIdx);
+    expect(cardIdx).toBeGreaterThan(colorBarIdx);
+    expect(fullCss).toContain(
+      `    ${badgeCss}\n\n    ${colorBarCss}\n\n    ${cardCss}`
+    );
   });
 });

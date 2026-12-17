@@ -975,327 +975,11 @@ export function buildPagedMediaCss(
       color: var(--doc-muted);
     }
 
-    /* 特定単語バッジ */
-    .doc-badge {
-      display: inline-block;
-      padding: 0.4mm 2mm;
-      margin: 0 0.8mm;
-      border-radius: 1mm;
-      font-family: var(--doc-font-heading);
-      font-size: 7.8pt;
-      font-weight: 700;
-      line-height: 1.3;
-      vertical-align: baseline;
-      letter-spacing: 0.02em;
-    }
+    ${buildBadgeCss()}
 
-    .doc-badge-critical {
-      background-color: #9f1239;
-      color: #ffffff;
-    }
+    ${buildColorBarCss()}
 
-    .doc-badge-high {
-      background-color: #ea580c;
-      color: #ffffff;
-    }
-
-    .doc-badge-medium {
-      background-color: #d97706;
-      color: #ffffff;
-    }
-
-    .doc-badge-low {
-      background-color: #16a34a;
-      color: #ffffff;
-    }
-
-    .doc-badge-info {
-      background-color: #2563eb;
-      color: #ffffff;
-    }
-
-    .doc-badge-scoping {
-      background-color: #7c3aed;
-      color: #ffffff;
-    }
-
-    .doc-badge-active {
-      background-color: #0284c7;
-      color: #ffffff;
-    }
-
-    .doc-badge-draft {
-      background-color: #64748b;
-      color: #ffffff;
-    }
-
-    .doc-badge-final {
-      background-color: #059669;
-      color: #ffffff;
-    }
-
-    .doc-badge-closed {
-      background-color: #334155;
-      color: #ffffff;
-    }
-
-    .doc-badge-open {
-      background-color: #dc2626;
-      color: #ffffff;
-    }
-
-    .doc-badge-in-progress {
-      background-color: #ca8a04;
-      color: #ffffff;
-    }
-
-    .doc-badge-awaiting-retest {
-      background-color: #1d4ed8;
-      color: #ffffff;
-    }
-
-    .doc-badge-fixed {
-      background-color: #15803d;
-      color: #ffffff;
-    }
-
-    .doc-badge-partially-fixed {
-      background-color: #65a30d;
-      color: #ffffff;
-    }
-
-    .doc-badge-risk-accepted {
-      background-color: #6b7280;
-      color: #ffffff;
-    }
-
-    .doc-badge-not-retested {
-      background-color: #ffffff;
-      color: #475569;
-      border: 0.5pt solid #94a3b8;
-    }
-
-    .doc-badge-generic {
-      background-color: #e2e8f0;
-      color: #334155;
-      border: 0.5pt solid #cbd5e1;
-    }
-
-    /* カラーバー（割合積み上げ棒） */
-    .doc-colorbar {
-      margin: 4.5mm 0;
-      padding: 3mm 3.5mm;
-      border: 0.5pt solid var(--doc-border);
-      border-radius: 1.5mm;
-      background-color: var(--doc-bg-subtle);
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
-
-    .doc-colorbar-track {
-      display: flex;
-      flex-direction: row;
-      flex-wrap: nowrap;
-      width: 100%;
-      height: 7.5mm;
-      border-radius: 1.2mm;
-      overflow: hidden;
-      background-color: #e2e8f0;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-
-    .doc-colorbar-segment {
-      flex: 0 0 auto;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      height: 100%;
-      min-width: 0;
-      overflow: hidden;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-
-    .doc-colorbar-segment + .doc-colorbar-segment {
-      border-left: 0.5pt solid rgba(255, 255, 255, 0.78);
-    }
-
-    .doc-colorbar-segment-label {
-      padding: 0 1mm;
-      font-family: var(--doc-font-heading);
-      font-size: 7.2pt;
-      font-weight: 700;
-      line-height: 1;
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .doc-colorbar-empty {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 100%;
-      height: 100%;
-      font-size: 7.5pt;
-      color: var(--doc-muted);
-    }
-
-    .doc-colorbar-legend {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 1.5mm 4mm;
-      margin-top: 2.5mm;
-      font-size: 8pt;
-      line-height: 1.35;
-      color: var(--doc-text);
-    }
-
-    .doc-colorbar-legend-item {
-      display: inline-flex;
-      align-items: center;
-      gap: 1.2mm;
-      white-space: nowrap;
-    }
-
-    .doc-colorbar-swatch {
-      display: inline-block;
-      width: 2.6mm;
-      height: 2.6mm;
-      border-radius: 0.6mm;
-      flex-shrink: 0;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-
-    .doc-colorbar-legend-label {
-      font-weight: 600;
-      color: var(--doc-text);
-    }
-
-    .doc-colorbar-legend-value {
-      font-variant-numeric: tabular-nums;
-      color: var(--doc-muted);
-    }
-
-    .doc-colorbar-total {
-      margin-left: auto;
-      font-size: 7.5pt;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      color: var(--doc-muted);
-    }
-
-    /* カードブロック（サマリー／KPIカード） */
-    .doc-cards {
-      display: grid;
-      gap: 3mm;
-      margin: 4.5mm 0;
-      break-inside: avoid;
-      page-break-inside: avoid;
-    }
-
-    .doc-cards-cols-2 {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .doc-cards-cols-3 {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-    .doc-cards-cols-4 {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-    }
-
-    .doc-card {
-      display: flex;
-      flex-direction: column;
-      gap: 1.2mm;
-      min-width: 0;
-      padding: 3mm 3.5mm;
-      border: 0.5pt solid var(--doc-border);
-      border-top: 2.5pt solid var(--card-accent, var(--doc-accent));
-      border-radius: 1.5mm;
-      background-color: var(--doc-bg-subtle);
-      break-inside: avoid;
-      page-break-inside: avoid;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-
-    .doc-card-label {
-      font-family: var(--doc-font-heading);
-      font-size: 7.8pt;
-      font-weight: 600;
-      line-height: 1.3;
-      color: var(--doc-muted);
-      overflow-wrap: anywhere;
-    }
-
-    .doc-card-value {
-      font-family: var(--doc-font-heading);
-      font-size: 15pt;
-      font-weight: 700;
-      line-height: 1.2;
-      font-variant-numeric: tabular-nums;
-      color: var(--card-accent, var(--doc-primary));
-      overflow-wrap: anywhere;
-    }
-
-    .doc-card-note {
-      font-size: 7.5pt;
-      line-height: 1.35;
-      color: var(--doc-muted);
-      overflow-wrap: anywhere;
-    }
-
-    .doc-card-accent-critical {
-      --card-accent: #9f1239;
-      background-color: #fff1f2;
-    }
-
-    .doc-card-accent-high {
-      --card-accent: #ea580c;
-      background-color: #fff7ed;
-    }
-
-    .doc-card-accent-medium,
-    .doc-card-accent-warning {
-      --card-accent: #d97706;
-      background-color: #fffbeb;
-    }
-
-    .doc-card-accent-low,
-    .doc-card-accent-success {
-      --card-accent: #16a34a;
-      background-color: #f0fdf4;
-    }
-
-    .doc-card-accent-info {
-      --card-accent: #2563eb;
-      background-color: #eff6ff;
-    }
-
-    .doc-card-accent-primary {
-      --card-accent: var(--doc-primary);
-    }
-
-    .doc-card-accent-accent {
-      --card-accent: var(--doc-accent);
-    }
-
-    .doc-card-accent-neutral {
-      --card-accent: #64748b;
-    }
-
-    .doc-card-accent-none {
-      border-top-width: 0.5pt;
-      border-top-color: var(--doc-border);
-      --card-accent: var(--doc-primary);
-    }
+    ${buildCardCss()}
 
     /* 円グラフ／ドーナツグラフ（純SVGベクター） */
     .doc-chart {
@@ -2098,6 +1782,334 @@ export function buildPagedMediaCss(
       color: var(--doc-muted);
     }
   `;
+}
+
+export function buildBadgeCss(): string {
+  return `/* 特定単語バッジ */
+    .doc-badge {
+      display: inline-block;
+      padding: 0.4mm 2mm;
+      margin: 0 0.8mm;
+      border-radius: 1mm;
+      font-family: var(--doc-font-heading);
+      font-size: 7.8pt;
+      font-weight: 700;
+      line-height: 1.3;
+      vertical-align: baseline;
+      letter-spacing: 0.02em;
+    }
+
+    .doc-badge-critical {
+      background-color: #9f1239;
+      color: #ffffff;
+    }
+
+    .doc-badge-high {
+      background-color: #ea580c;
+      color: #ffffff;
+    }
+
+    .doc-badge-medium {
+      background-color: #d97706;
+      color: #ffffff;
+    }
+
+    .doc-badge-low {
+      background-color: #16a34a;
+      color: #ffffff;
+    }
+
+    .doc-badge-info {
+      background-color: #2563eb;
+      color: #ffffff;
+    }
+
+    .doc-badge-scoping {
+      background-color: #7c3aed;
+      color: #ffffff;
+    }
+
+    .doc-badge-active {
+      background-color: #0284c7;
+      color: #ffffff;
+    }
+
+    .doc-badge-draft {
+      background-color: #64748b;
+      color: #ffffff;
+    }
+
+    .doc-badge-final {
+      background-color: #059669;
+      color: #ffffff;
+    }
+
+    .doc-badge-closed {
+      background-color: #334155;
+      color: #ffffff;
+    }
+
+    .doc-badge-open {
+      background-color: #dc2626;
+      color: #ffffff;
+    }
+
+    .doc-badge-in-progress {
+      background-color: #ca8a04;
+      color: #ffffff;
+    }
+
+    .doc-badge-awaiting-retest {
+      background-color: #1d4ed8;
+      color: #ffffff;
+    }
+
+    .doc-badge-fixed {
+      background-color: #15803d;
+      color: #ffffff;
+    }
+
+    .doc-badge-partially-fixed {
+      background-color: #65a30d;
+      color: #ffffff;
+    }
+
+    .doc-badge-risk-accepted {
+      background-color: #6b7280;
+      color: #ffffff;
+    }
+
+    .doc-badge-not-retested {
+      background-color: #ffffff;
+      color: #475569;
+      border: 0.5pt solid #94a3b8;
+    }
+
+    .doc-badge-generic {
+      background-color: #e2e8f0;
+      color: #334155;
+      border: 0.5pt solid #cbd5e1;
+    }`;
+}
+
+export function buildColorBarCss(): string {
+  return `/* カラーバー（割合積み上げ棒） */
+    .doc-colorbar {
+      margin: 4.5mm 0;
+      padding: 3mm 3.5mm;
+      border: 0.5pt solid var(--doc-border);
+      border-radius: 1.5mm;
+      background-color: var(--doc-bg-subtle);
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .doc-colorbar-track {
+      display: flex;
+      flex-direction: row;
+      flex-wrap: nowrap;
+      width: 100%;
+      height: 7.5mm;
+      border-radius: 1.2mm;
+      overflow: hidden;
+      background-color: #e2e8f0;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .doc-colorbar-segment {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      min-width: 0;
+      overflow: hidden;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .doc-colorbar-segment + .doc-colorbar-segment {
+      border-left: 0.5pt solid rgba(255, 255, 255, 0.78);
+    }
+
+    .doc-colorbar-segment-label {
+      padding: 0 1mm;
+      font-family: var(--doc-font-heading);
+      font-size: 7.2pt;
+      font-weight: 700;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .doc-colorbar-empty {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+      font-size: 7.5pt;
+      color: var(--doc-muted);
+    }
+
+    .doc-colorbar-legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1.5mm 4mm;
+      margin-top: 2.5mm;
+      font-size: 8pt;
+      line-height: 1.35;
+      color: var(--doc-text);
+    }
+
+    .doc-colorbar-legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 1.2mm;
+      white-space: nowrap;
+    }
+
+    .doc-colorbar-swatch {
+      display: inline-block;
+      width: 2.6mm;
+      height: 2.6mm;
+      border-radius: 0.6mm;
+      flex-shrink: 0;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .doc-colorbar-legend-label {
+      font-weight: 600;
+      color: var(--doc-text);
+    }
+
+    .doc-colorbar-legend-value {
+      font-variant-numeric: tabular-nums;
+      color: var(--doc-muted);
+    }
+
+    .doc-colorbar-total {
+      margin-left: auto;
+      font-size: 7.5pt;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--doc-muted);
+    }`;
+}
+
+export function buildCardCss(): string {
+  return `/* カードブロック（サマリー／KPIカード） */
+    .doc-cards {
+      display: grid;
+      gap: 3mm;
+      margin: 4.5mm 0;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .doc-cards-cols-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .doc-cards-cols-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .doc-cards-cols-4 {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .doc-card {
+      display: flex;
+      flex-direction: column;
+      gap: 1.2mm;
+      min-width: 0;
+      padding: 3mm 3.5mm;
+      border: 0.5pt solid var(--doc-border);
+      border-top: 2.5pt solid var(--card-accent, var(--doc-accent));
+      border-radius: 1.5mm;
+      background-color: var(--doc-bg-subtle);
+      break-inside: avoid;
+      page-break-inside: avoid;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .doc-card-label {
+      font-family: var(--doc-font-heading);
+      font-size: 7.8pt;
+      font-weight: 600;
+      line-height: 1.3;
+      color: var(--doc-muted);
+      overflow-wrap: anywhere;
+    }
+
+    .doc-card-value {
+      font-family: var(--doc-font-heading);
+      font-size: 15pt;
+      font-weight: 700;
+      line-height: 1.2;
+      font-variant-numeric: tabular-nums;
+      color: var(--card-accent, var(--doc-primary));
+      overflow-wrap: anywhere;
+    }
+
+    .doc-card-note {
+      font-size: 7.5pt;
+      line-height: 1.35;
+      color: var(--doc-muted);
+      overflow-wrap: anywhere;
+    }
+
+    .doc-card-accent-critical {
+      --card-accent: #9f1239;
+      background-color: #fff1f2;
+    }
+
+    .doc-card-accent-high {
+      --card-accent: #ea580c;
+      background-color: #fff7ed;
+    }
+
+    .doc-card-accent-medium,
+    .doc-card-accent-warning {
+      --card-accent: #d97706;
+      background-color: #fffbeb;
+    }
+
+    .doc-card-accent-low,
+    .doc-card-accent-success {
+      --card-accent: #16a34a;
+      background-color: #f0fdf4;
+    }
+
+    .doc-card-accent-info {
+      --card-accent: #2563eb;
+      background-color: #eff6ff;
+    }
+
+    .doc-card-accent-primary {
+      --card-accent: var(--doc-primary);
+    }
+
+    .doc-card-accent-accent {
+      --card-accent: var(--doc-accent);
+    }
+
+    .doc-card-accent-neutral {
+      --card-accent: #64748b;
+    }
+
+    .doc-card-accent-none {
+      border-top-width: 0.5pt;
+      border-top-color: var(--doc-border);
+      --card-accent: var(--doc-primary);
+    }`;
 }
 
 export interface BuildCoverCssParams {
