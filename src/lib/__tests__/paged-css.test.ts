@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildBadgeCss,
   buildCardCss,
+  buildChartCss,
   buildColorBarCss,
   buildCoverCss,
   buildPagedMediaCss,
@@ -1004,5 +1005,37 @@ describe("buildBadgeCss, buildColorBarCss & buildCardCss (#202)", () => {
     expect(fullCss).toContain(
       `    ${badgeCss}\n\n    ${colorBarCss}\n\n    ${cardCss}`
     );
+  });
+});
+
+describe("buildChartCss (#205)", () => {
+  it("generates chart CSS with SVG layout, legend, swatch print color preservation, and total row", () => {
+    const css = buildChartCss();
+
+    expect(css).toContain("/* 円グラフ／ドーナツグラフ（純SVGベクター） */");
+    expect(css).toContain(".doc-chart {");
+    expect(css).toContain(".doc-chart-title {");
+    expect(css).toContain(".doc-chart-body {");
+    expect(css).toContain(".doc-chart-svg {");
+    expect(css).toContain(".doc-chart-legend {");
+    expect(css).toContain(".doc-chart-legend-item {");
+    expect(css).toContain(".doc-chart-swatch {");
+    expect(css).toContain(".doc-chart-legend-label {");
+    expect(css).toContain(".doc-chart-legend-value {");
+    expect(css).toContain(".doc-chart-total {");
+    expect(css).toContain("print-color-adjust: exact;");
+  });
+
+  it("embeds chart CSS immediately after card CSS inside buildPagedMediaCss", () => {
+    const cardCss = buildCardCss();
+    const chartCss = buildChartCss();
+    const fullCss = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const cardIdx = fullCss.indexOf(cardCss);
+    const chartIdx = fullCss.indexOf(chartCss);
+
+    expect(cardIdx).toBeGreaterThan(-1);
+    expect(chartIdx).toBeGreaterThan(cardIdx);
+    expect(fullCss).toContain(`    ${cardCss}\n\n    ${chartCss}`);
   });
 });
