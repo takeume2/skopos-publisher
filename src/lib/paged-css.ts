@@ -671,103 +671,6 @@ export function buildPagedMediaCss(
     { includeToc: fm.toc, suppressedMargins }
   );
 
-  const coverImageCss = `
-      .doc-cover.has-cover-image {
-        position: relative;
-        background-color: transparent !important;
-        border-left: none !important;
-        padding: 24mm 22mm;
-      }
-      .doc-cover .cover-bg-img {
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        z-index: 0;
-      }
-      .doc-cover.has-cover-image .cover-inner {
-        position: relative;
-        z-index: 2;
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 0;
-      }
-      .doc-cover.has-cover-image .cover-top {
-        min-height: 14mm;
-        display: flex;
-        align-items: flex-start;
-      }
-      .doc-cover.has-cover-image .cover-center {
-        display: flex;
-        flex-direction: column;
-        gap: 5mm;
-        max-width: 78%;
-        margin: auto 0;
-        padding-top: 8mm;
-      }
-      .doc-cover.has-cover-image .cover-accent-bar {
-        display: none;
-      }
-      .doc-cover.has-cover-image .cover-title {
-        font-size: 22pt;
-      }
-      .doc-cover.has-cover-image .cover-recipient {
-        margin-top: 6mm;
-      }
-      .doc-cover.has-cover-image .cover-meta {
-        margin-top: 0;
-        padding-top: 5mm;
-        max-width: 65%;
-      }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-title {
-        color: var(--doc-primary);
-      }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-subtitle {
-        color: #334155;
-        opacity: 1;
-      }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-recipient {
-        color: #0f172a;
-        opacity: 1;
-      }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-author {
-        color: #1e293b;
-        opacity: 1;
-      }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-date {
-        color: #475569;
-        opacity: 1;
-      }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-meta {
-        border-top: 0.5pt solid rgba(15, 23, 42, 0.16);
-      }
-      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-title,
-      .doc-cover.has-cover-image.cover-overlay-none .cover-title {
-        color: #ffffff;
-        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
-      }
-      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-subtitle,
-      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-recipient,
-      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-author,
-      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-date,
-      .doc-cover.has-cover-image.cover-overlay-none .cover-subtitle,
-      .doc-cover.has-cover-image.cover-overlay-none .cover-recipient,
-      .doc-cover.has-cover-image.cover-overlay-none .cover-author,
-      .doc-cover.has-cover-image.cover-overlay-none .cover-date {
-        color: #f8fafc;
-        opacity: 0.95;
-        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.30);
-      }
-      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-meta,
-      .doc-cover.has-cover-image.cover-overlay-none .cover-meta {
-        border-top: 0.5pt solid rgba(255, 255, 255, 0.26);
-      }
-    `;
-
   const backCoverImageCss = `
       .doc-backcover.has-backcover-image {
         position: relative;
@@ -951,103 +854,7 @@ export function buildPagedMediaCss(
       print-color-adjust: exact !important;
     }
 
-    .doc-cover {
-      page: cover;
-      break-after: page;
-      break-inside: avoid;
-      page-break-inside: avoid;
-      width: 100%;
-      height: ${fullPageHeight};
-      max-height: 100%;
-      overflow: hidden;
-      background-color: var(--doc-cover-bg);
-      color: var(--doc-cover-text);
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      padding: 28mm 24mm;
-    }
-
-    .theme-minimal .doc-cover {
-      border-left: 6mm solid var(--doc-primary);
-    }
-
-    ${coverImageCss}
-
-    .cover-inner {
-      display: flex;
-      flex-direction: column;
-      gap: 10mm;
-    }
-
-    .cover-center {
-      display: flex;
-      flex-direction: column;
-      gap: 6mm;
-    }
-
-    .cover-logo img {
-      max-height: 18mm;
-      max-width: 60mm;
-      object-fit: contain;
-    }
-
-    .cover-accent-bar {
-      width: 24mm;
-      height: 1.5mm;
-      background-color: var(--doc-cover-accent);
-    }
-
-    .cover-title {
-      font-family: var(--doc-font-heading);
-      font-size: 26pt;
-      font-weight: 700;
-      line-height: 1.3;
-      margin: 0;
-      color: var(--doc-cover-text);
-      overflow-wrap: break-word;
-      line-break: ${coverLineBreak};
-      word-break: ${coverWordBreak};
-    }
-
-    .cover-subtitle {
-      font-size: 13pt;
-      line-height: 1.5;
-      margin: 0;
-      opacity: 0.86;
-      overflow-wrap: break-word;
-      line-break: ${coverLineBreak};
-      word-break: ${coverWordBreak};
-    }
-
-    .cover-recipient {
-      margin-top: 10mm;
-      font-size: 13pt;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      color: var(--doc-cover-text);
-      opacity: 0.95;
-    }
-
-    .cover-meta {
-      margin-top: 18mm;
-      padding-top: 6mm;
-      border-top: 0.5pt solid rgba(255, 255, 255, 0.28);
-      font-size: 10.5pt;
-      line-height: 1.8;
-    }
-
-    .theme-minimal .cover-meta {
-      border-top-color: var(--doc-border);
-    }
-
-    .cover-author {
-      font-weight: 600;
-    }
-
-    .cover-date {
-      opacity: 0.8;
-    }
+    ${buildCoverCss({ fullPageHeight, coverLineBreak, coverWordBreak })}
 
     .doc-chapter-cover {
       page: chapter;
@@ -1106,95 +913,7 @@ export function buildPagedMediaCss(
       margin-bottom: 0;
     }
 
-    .doc-toc {
-      page: ${tocInFrontZone ? "zone-front" : "toc"};
-      break-after: page;
-    }
-
-    .doc-frontmatter {
-      page: frontmatter;
-      break-before: page;
-      break-after: page;
-    }
-
-    .toc-heading {
-      font-family: var(--doc-font-heading);
-      font-size: 18pt;
-      font-weight: 700;
-      color: var(--doc-primary);
-      border-bottom: 1.5pt solid var(--doc-primary);
-      padding-bottom: 3mm;
-      margin: 0 0 8mm 0;
-    }
-
-    .toc-list {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-    }
-
-    .toc-item {
-      margin: 2.2mm 0;
-      break-inside: avoid;
-    }
-
-    .toc-level-1 {
-      font-weight: 700;
-      font-size: 10.5pt;
-      margin-top: 4mm;
-    }
-
-    .toc-level-2 {
-      padding-left: 6mm;
-      font-size: 9.5pt;
-    }
-
-    .toc-level-3 {
-      padding-left: 12mm;
-      font-size: 9pt;
-      color: var(--doc-muted);
-    }
-
-    .toc-link {
-      display: flex;
-      align-items: baseline;
-      width: 100%;
-      text-decoration: none;
-      color: inherit;
-    }
-
-    .toc-text {
-      flex-shrink: 1;
-      padding-right: 1.5mm;
-    }
-
-    .toc-text .doc-badge {
-      font-size: 6.8pt;
-      padding: 0.2mm 1.4mm;
-      margin: 0 1.2mm 0 0;
-      vertical-align: 0.5pt;
-    }
-
-    .toc-dots {
-      flex: 1;
-      min-width: 8mm;
-      border-bottom: 1pt dotted var(--doc-border);
-      margin: 0 1.5mm;
-      transform: translateY(-2pt);
-    }
-
-    .toc-page-num {
-      flex-shrink: 0;
-      font-variant-numeric: tabular-nums;
-      color: var(--doc-muted);
-      min-width: 1.5em;
-      text-align: right;
-    }
-
-    .toc-empty {
-      color: var(--doc-muted);
-      font-size: 9.5pt;
-    }
+    ${buildTocCss(tocInFrontZone)}
 
     .doc-backcover {
       page: backcover;
@@ -2379,4 +2098,300 @@ export function buildPagedMediaCss(
       color: var(--doc-muted);
     }
   `;
+}
+
+export interface BuildCoverCssParams {
+  fullPageHeight: string;
+  coverLineBreak: "auto" | "strict";
+  coverWordBreak: "normal" | "auto-phrase";
+}
+
+export function buildCoverCss(params: BuildCoverCssParams): string {
+  const { fullPageHeight, coverLineBreak, coverWordBreak } = params;
+  const coverImageCss = `
+      .doc-cover.has-cover-image {
+        position: relative;
+        background-color: transparent !important;
+        border-left: none !important;
+        padding: 24mm 22mm;
+      }
+      .doc-cover .cover-bg-img {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        z-index: 0;
+      }
+      .doc-cover.has-cover-image .cover-inner {
+        position: relative;
+        z-index: 2;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 0;
+      }
+      .doc-cover.has-cover-image .cover-top {
+        min-height: 14mm;
+        display: flex;
+        align-items: flex-start;
+      }
+      .doc-cover.has-cover-image .cover-center {
+        display: flex;
+        flex-direction: column;
+        gap: 5mm;
+        max-width: 78%;
+        margin: auto 0;
+        padding-top: 8mm;
+      }
+      .doc-cover.has-cover-image .cover-accent-bar {
+        display: none;
+      }
+      .doc-cover.has-cover-image .cover-title {
+        font-size: 22pt;
+      }
+      .doc-cover.has-cover-image .cover-recipient {
+        margin-top: 6mm;
+      }
+      .doc-cover.has-cover-image .cover-meta {
+        margin-top: 0;
+        padding-top: 5mm;
+        max-width: 65%;
+      }
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-title {
+        color: var(--doc-primary);
+      }
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-subtitle {
+        color: #334155;
+        opacity: 1;
+      }
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-recipient {
+        color: #0f172a;
+        opacity: 1;
+      }
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-author {
+        color: #1e293b;
+        opacity: 1;
+      }
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-date {
+        color: #475569;
+        opacity: 1;
+      }
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-meta {
+        border-top: 0.5pt solid rgba(15, 23, 42, 0.16);
+      }
+      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-title,
+      .doc-cover.has-cover-image.cover-overlay-none .cover-title {
+        color: #ffffff;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+      }
+      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-subtitle,
+      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-recipient,
+      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-author,
+      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-date,
+      .doc-cover.has-cover-image.cover-overlay-none .cover-subtitle,
+      .doc-cover.has-cover-image.cover-overlay-none .cover-recipient,
+      .doc-cover.has-cover-image.cover-overlay-none .cover-author,
+      .doc-cover.has-cover-image.cover-overlay-none .cover-date {
+        color: #f8fafc;
+        opacity: 0.95;
+        text-shadow: 0 1px 3px rgba(0, 0, 0, 0.30);
+      }
+      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-meta,
+      .doc-cover.has-cover-image.cover-overlay-none .cover-meta {
+        border-top: 0.5pt solid rgba(255, 255, 255, 0.26);
+      }
+    `;
+
+  return `.doc-cover {
+      page: cover;
+      break-after: page;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      width: 100%;
+      height: ${fullPageHeight};
+      max-height: 100%;
+      overflow: hidden;
+      background-color: var(--doc-cover-bg);
+      color: var(--doc-cover-text);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 28mm 24mm;
+    }
+
+    .theme-minimal .doc-cover {
+      border-left: 6mm solid var(--doc-primary);
+    }
+
+    ${coverImageCss}
+
+    .cover-inner {
+      display: flex;
+      flex-direction: column;
+      gap: 10mm;
+    }
+
+    .cover-center {
+      display: flex;
+      flex-direction: column;
+      gap: 6mm;
+    }
+
+    .cover-logo img {
+      max-height: 18mm;
+      max-width: 60mm;
+      object-fit: contain;
+    }
+
+    .cover-accent-bar {
+      width: 24mm;
+      height: 1.5mm;
+      background-color: var(--doc-cover-accent);
+    }
+
+    .cover-title {
+      font-family: var(--doc-font-heading);
+      font-size: 26pt;
+      font-weight: 700;
+      line-height: 1.3;
+      margin: 0;
+      color: var(--doc-cover-text);
+      overflow-wrap: break-word;
+      line-break: ${coverLineBreak};
+      word-break: ${coverWordBreak};
+    }
+
+    .cover-subtitle {
+      font-size: 13pt;
+      line-height: 1.5;
+      margin: 0;
+      opacity: 0.86;
+      overflow-wrap: break-word;
+      line-break: ${coverLineBreak};
+      word-break: ${coverWordBreak};
+    }
+
+    .cover-recipient {
+      margin-top: 10mm;
+      font-size: 13pt;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--doc-cover-text);
+      opacity: 0.95;
+    }
+
+    .cover-meta {
+      margin-top: 18mm;
+      padding-top: 6mm;
+      border-top: 0.5pt solid rgba(255, 255, 255, 0.28);
+      font-size: 10.5pt;
+      line-height: 1.8;
+    }
+
+    .theme-minimal .cover-meta {
+      border-top-color: var(--doc-border);
+    }
+
+    .cover-author {
+      font-weight: 600;
+    }
+
+    .cover-date {
+      opacity: 0.8;
+    }`;
+}
+
+export function buildTocCss(tocInFrontZone: boolean): string {
+  return `.doc-toc {
+      page: ${tocInFrontZone ? "zone-front" : "toc"};
+      break-after: page;
+    }
+
+    .doc-frontmatter {
+      page: frontmatter;
+      break-before: page;
+      break-after: page;
+    }
+
+    .toc-heading {
+      font-family: var(--doc-font-heading);
+      font-size: 18pt;
+      font-weight: 700;
+      color: var(--doc-primary);
+      border-bottom: 1.5pt solid var(--doc-primary);
+      padding-bottom: 3mm;
+      margin: 0 0 8mm 0;
+    }
+
+    .toc-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .toc-item {
+      margin: 2.2mm 0;
+      break-inside: avoid;
+    }
+
+    .toc-level-1 {
+      font-weight: 700;
+      font-size: 10.5pt;
+      margin-top: 4mm;
+    }
+
+    .toc-level-2 {
+      padding-left: 6mm;
+      font-size: 9.5pt;
+    }
+
+    .toc-level-3 {
+      padding-left: 12mm;
+      font-size: 9pt;
+      color: var(--doc-muted);
+    }
+
+    .toc-link {
+      display: flex;
+      align-items: baseline;
+      width: 100%;
+      text-decoration: none;
+      color: inherit;
+    }
+
+    .toc-text {
+      flex-shrink: 1;
+      padding-right: 1.5mm;
+    }
+
+    .toc-text .doc-badge {
+      font-size: 6.8pt;
+      padding: 0.2mm 1.4mm;
+      margin: 0 1.2mm 0 0;
+      vertical-align: 0.5pt;
+    }
+
+    .toc-dots {
+      flex: 1;
+      min-width: 8mm;
+      border-bottom: 1pt dotted var(--doc-border);
+      margin: 0 1.5mm;
+      transform: translateY(-2pt);
+    }
+
+    .toc-page-num {
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+      color: var(--doc-muted);
+      min-width: 1.5em;
+      text-align: right;
+    }
+
+    .toc-empty {
+      color: var(--doc-muted);
+      font-size: 9.5pt;
+    }`;
 }
