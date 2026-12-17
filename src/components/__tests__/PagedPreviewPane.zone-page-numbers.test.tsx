@@ -603,4 +603,37 @@ describe("applyBodyPageNumbers unified zone page number rendering (#183, #191)",
     );
     expect(texts).toEqual(["i / ii", "ii / ii", "1 / 2", "2 / 2", "A-1 / A-1"]);
   });
+
+  it("repro #198: numbers main sequentially 1..18 in 2-zone docs (frontmatter/mainmatter only, without backmatter)", () => {
+    const { root, afterContentMap } = buildPagedRoot(
+      makePages({ cover: 1, toc: 1, front: 3, main: 18 }),
+      '"__MD_PAGE__"'
+    );
+    const config: PageNumberingConfig = {
+      frontmatter_page_number: "lower-roman",
+      page_number_mode: "body-reset",
+      body_page_start: 1,
+    };
+
+    const styleEl = withMockedAfterContent(afterContentMap, () =>
+      applyBodyPageNumbers(root, 10, config)
+    );
+    expect(styleEl).not.toBeNull();
+
+    const labels = extractMarginLabels(styleEl!.textContent ?? "");
+    const expected: Record<string, string> = {
+      "page-2": "i",
+      "page-3": "ii",
+      "page-4": "iii",
+      "page-5": "iv",
+    };
+    for (let i = 1; i <= 18; i++) {
+      expected[`page-${5 + i}`] = String(i);
+    }
+
+    expect(labels).toEqual(expected);
+    expect(labels["page-1"]).toBeUndefined();
+    expect(labels["page-6"]).toBe("1");
+    expect(labels["page-7"]).toBe("2");
+  });
 });

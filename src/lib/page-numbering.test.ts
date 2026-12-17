@@ -1312,3 +1312,92 @@ describe("page numbering invariants (#189)", () => {
     }
   });
 });
+
+describe("2-zone frontmatter/mainmatter without backmatter (#198)", () => {
+  const twoZonePages: readonly ZonePageKind[] = [
+    "cover",
+    "front", // TOC (1p)
+    "front", // frontmatter p1
+    "front", // frontmatter p2
+    "front", // frontmatter p3
+    ...Array.from({ length: 18 }, (): ZonePageKind => "main"),
+  ];
+
+  const expectedTwoZoneDefault: ComputedZonePageNumber[] = [
+    { kind: "cover", pageNumber: null, label: null, totalLabel: null },
+    { kind: "front", pageNumber: 1, label: "i", totalLabel: "iv" },
+    { kind: "front", pageNumber: 2, label: "ii", totalLabel: "iv" },
+    { kind: "front", pageNumber: 3, label: "iii", totalLabel: "iv" },
+    { kind: "front", pageNumber: 4, label: "iv", totalLabel: "iv" },
+    ...Array.from({ length: 18 }, (_, i): ComputedZonePageNumber => ({
+      kind: "main",
+      pageNumber: i + 1,
+      label: String(i + 1),
+      totalLabel: "18",
+    })),
+  ];
+
+  it("numbers main sequentially 1..18 without jumping to 5 after cover + 1p TOC + 3p front", () => {
+    const configs: readonly PageNumberingConfig[] = [
+      {},
+      {
+        frontmatter_page_number: "lower-roman",
+        page_number_mode: "body-reset",
+        body_page_start: 1,
+      },
+      {
+        zone_page_numbering: {
+          front: { style: "lower-roman", startMode: "restart", start: 1 },
+          main: { style: "decimal", startMode: "restart", start: 1 },
+        },
+      },
+    ];
+
+    for (const config of configs) {
+      const result = computeUnifiedPageNumbers(twoZonePages, config);
+      expect(result).toEqual(expectedTwoZoneDefault);
+      expect(result[5].label).toBe("1");
+      expect(result[6].label).toBe("2");
+      expect(result[22].label).toBe("18");
+    }
+
+    expect(
+      computeZonePageNumbers(twoZonePages, {
+        front: { style: "lower-roman", startMode: "restart", start: 1 },
+        main: { style: "decimal", startMode: "restart", start: 1 },
+      })
+    ).toEqual(expectedTwoZoneDefault);
+  });
+
+  it("keeps main sequential from 1 (or custom start) when front style is none in 2-zone docs", () => {
+    const hiddenFront = computeUnifiedPageNumbers(twoZonePages, {
+      zone_page_numbering: {
+        front: { style: "none", startMode: "restart", start: 1 },
+        main: { style: "decimal", startMode: "restart", start: 1 },
+      },
+    });
+    expect(hiddenFront.slice(0, 5).every((entry) => entry.label === null)).toBe(true);
+    expect(hiddenFront.slice(5).map((entry) => entry.label)).toEqual(
+      Array.from({ length: 18 }, (_, i) => String(i + 1))
+    );
+
+    const customMainStart = computeUnifiedPageNumbers(twoZonePages, {
+      zone_page_numbering: {
+        front: { style: "lower-roman", startMode: "restart", start: 1 },
+        main: { style: "decimal", startMode: "restart", start: 5 },
+      },
+    });
+    expect(customMainStart.slice(5).map((entry) => entry.label)).toEqual(
+      Array.from({ length: 18 }, (_, i) => String(i + 5))
+    );
+    expect(customMainStart[5].totalLabel).toBe("22");
+  });
+
+  it("recognizes 2-zone frontmatter/mainmatter without backmatter as explicit zones", () => {
+    const zones: readonly DocumentZone[] = [
+      { zone: "front", startLine: 2, endLine: 40, directiveLine: 1, content: "front" },
+      { zone: "main", startLine: 42, endLine: 400, directiveLine: 41, content: "main" },
+    ];
+    expect(hasExplicitDocumentZones(zones)).toBe(true);
+  });
+});
