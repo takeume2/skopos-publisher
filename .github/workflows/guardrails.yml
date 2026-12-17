@@ -50,10 +50,15 @@ jobs:
             exit 1
           fi
 
-          # 4. プロダクションコードのみの変更行数制限（上限 300行）
+          # 4. プロダクションコードのみの変更行数制限（通常 300行 / refactor-move ラベル付与時 800行）
+          IS_REFACTOR_MOVE="${{ contains(github.event.pull_request.labels.*.name, 'refactor-move') }}"
+          MAX_PROD_CHANGES=300
+          if [ "$IS_REFACTOR_MOVE" = "true" ]; then
+            MAX_PROD_CHANGES=800
+          fi
           PROD_CHANGES=$(git diff --numstat "$BASE_SHA" "$HEAD_SHA" -- ':(exclude)*.test.*' ':(exclude)*.spec.*' ':(exclude)*__tests__/*' | awk '{add+=$1; del+=$2} END {print add+del+0}')
-          echo "Production code changed lines: $PROD_CHANGES"
-          if [ "$PROD_CHANGES" -gt 300 ]; then
-            echo "::error::Guardrail Violation: プロダクションコードの変更行数 ($PROD_CHANGES) が上限300行を超えています。"
+          echo "Production code changed lines: $PROD_CHANGES (limit: $MAX_PROD_CHANGES)"
+          if [ "$PROD_CHANGES" -gt "$MAX_PROD_CHANGES" ]; then
+            echo "::error::Guardrail Violation: プロダクションコードの変更行数 ($PROD_CHANGES) が上限${MAX_PROD_CHANGES}行を超えています。"
             exit 1
           fi
