@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
 import { describe, it, expect } from "vitest";
 import {
+  buildCoverCss,
   buildPagedMediaCss,
+  buildTocCss,
   buildZonePagedCss,
 } from "@/lib/paged-css";
 import { parseDocumentZones } from "@/lib/document-zones";
@@ -793,5 +796,146 @@ describe("buildZonePagedCss (#160, #191)", () => {
       "@bottom-right { content: none; border: none; background-image: none; }"
     );
     expect(hiddenTocBlock).not.toContain("__MD_PAGE__");
+  });
+});
+
+describe("buildCoverCss & buildTocCss (#195)", () => {
+  it("generates cover CSS with page height, language-specific line/word breaks, and cover-image overlays", () => {
+    const jaCoverCss = buildCoverCss({
+      fullPageHeight: "calc(var(--pagedjs-pagebox-height, 297mm) - 0.5mm)",
+      coverLineBreak: "strict",
+      coverWordBreak: "auto-phrase",
+    });
+
+    expect(jaCoverCss).toContain("height: calc(var(--pagedjs-pagebox-height, 297mm) - 0.5mm);");
+    expect(jaCoverCss).toContain("line-break: strict;");
+    expect(jaCoverCss).toContain("word-break: auto-phrase;");
+    expect(jaCoverCss).toContain(".doc-cover.has-cover-image {");
+    expect(jaCoverCss).toContain(".theme-minimal .cover-meta {");
+
+    const enCoverCss = buildCoverCss({
+      fullPageHeight: "calc(var(--pagedjs-pagebox-height, 182mm) - 0.5mm)",
+      coverLineBreak: "auto",
+      coverWordBreak: "normal",
+    });
+
+    expect(enCoverCss).toContain("height: calc(var(--pagedjs-pagebox-height, 182mm) - 0.5mm);");
+    expect(enCoverCss).toContain("line-break: auto;");
+    expect(enCoverCss).toContain("word-break: normal;");
+  });
+
+  it("generates TOC CSS switching named page between toc and zone-front", () => {
+    const defaultTocCss = buildTocCss(false);
+    expect(defaultTocCss).toContain(".doc-toc {\n      page: toc;");
+    expect(defaultTocCss).toContain(".doc-frontmatter {");
+    expect(defaultTocCss).toContain(".toc-heading {");
+    expect(defaultTocCss).toContain(".toc-empty {");
+
+    const zonedTocCss = buildTocCss(true);
+    expect(zonedTocCss).toContain(".doc-toc {\n      page: zone-front;");
+    expect(zonedTocCss).not.toContain("page: toc;");
+  });
+
+  it("produces byte-for-byte identical CSS to pre-split output across representative cover, TOC, and theme combinations", () => {
+    const sha256 = (value: string) =>
+      createHash("sha256").update(value, "utf8").digest("hex");
+
+    const cases = [
+      {
+        name: "business theme / cover on (with cover_image) / TOC on / ja",
+        fm: {
+          ...DEFAULT_FRONTMATTER,
+          theme: "business" as const,
+          cover: true,
+          cover_image: "https://example.com/cover.png",
+          toc: true,
+          lang: "ja" as const,
+        },
+        assets: {},
+        options: {},
+        expectedLength: 43991,
+        expectedSha256:
+          "ad3a42abba56fcee8323458ebd64fed0369ad0f7d1edac180274ee4e72bac0d3",
+      },
+      {
+        name: "business theme / cover off / TOC off / ja",
+        fm: {
+          ...DEFAULT_FRONTMATTER,
+          theme: "business" as const,
+          cover: false,
+          cover_image: "",
+          toc: false,
+          lang: "ja" as const,
+        },
+        assets: {},
+        options: {},
+        expectedLength: 43999,
+        expectedSha256:
+          "93205126db720f97f71cedd3f135a106bac327d15003edb09c092a23de4920fb",
+      },
+      {
+        name: "minimal theme / cover on / TOC on in front zone / en",
+        fm: {
+          ...DEFAULT_FRONTMATTER,
+          theme: "minimal" as const,
+          cover: true,
+          cover_image: "",
+          toc: true,
+          lang: "en" as const,
+        },
+        assets: {},
+        options: {
+          zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
+        },
+        expectedLength: 44150,
+        expectedSha256:
+          "8d15f5cd3eb5c33771e77ff04e845ab3de4abbf4a16cd8b220a9db9855cfd922",
+      },
+      {
+        name: "technical theme / cover off / TOC on / B5 landscape",
+        fm: {
+          ...DEFAULT_FRONTMATTER,
+          theme: "technical" as const,
+          cover: false,
+          cover_image: "",
+          toc: true,
+          page_size: "B5" as const,
+          orientation: "landscape" as const,
+        },
+        assets: {},
+        options: {},
+        expectedLength: 44019,
+        expectedSha256:
+          "43f951c051ab92e9cedc221e05fce311d997eb2792c8f02654ee3067c316f8ef",
+      },
+      {
+        name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
+        fm: {
+          ...DEFAULT_FRONTMATTER,
+          theme: "technical" as const,
+          cover: true,
+          toc: false,
+        },
+        assets: { coverImageUrl: "https://example.com/asset-cover.png" },
+        options: {},
+        expectedLength: 44010,
+        expectedSha256:
+          "1a8418e91c72bd46f811b5a0fee972e3991bdc6c5929f7be095f14602f8e5f92",
+      },
+    ];
+
+    for (const testCase of cases) {
+      const css = buildPagedMediaCss(
+        testCase.fm,
+        testCase.assets,
+        testCase.options
+      );
+      expect(css.length, `${testCase.name}: byte length`).toBe(
+        testCase.expectedLength
+      );
+      expect(sha256(css), `${testCase.name}: sha256`).toBe(
+        testCase.expectedSha256
+      );
+    }
   });
 });
