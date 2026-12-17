@@ -1320,6 +1320,48 @@ export function buildPagedMediaCss(
       color: #ffffff;
     }
 
+    .doc-badge-open {
+      background-color: #dc2626;
+      color: #ffffff;
+    }
+
+    .doc-badge-in-progress {
+      background-color: #ca8a04;
+      color: #ffffff;
+    }
+
+    .doc-badge-awaiting-retest {
+      background-color: #1d4ed8;
+      color: #ffffff;
+    }
+
+    .doc-badge-fixed {
+      background-color: #15803d;
+      color: #ffffff;
+    }
+
+    .doc-badge-partially-fixed {
+      background-color: #65a30d;
+      color: #ffffff;
+    }
+
+    .doc-badge-risk-accepted {
+      background-color: #6b7280;
+      color: #ffffff;
+    }
+
+    .doc-badge-not-retested {
+      background-color: #ffffff;
+      color: #475569;
+      border: 0.5pt solid #94a3b8;
+    }
+
+    .doc-badge-generic {
+      background-color: #e2e8f0;
+      color: #334155;
+      border: 0.5pt solid #cbd5e1;
+    }
+
     /* カラーバー（割合積み上げ棒） */
     .doc-colorbar {
       margin: 4.5mm 0;

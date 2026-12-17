@@ -252,7 +252,14 @@ const CALLOUT_LABELS: Record<CalloutType, string> = {
   success: "SUCCESS",
 };
 
-const BADGE_SPEC_MAP: Record<string, { className: string; label: string }> = {
+interface BadgeSpec {
+  className: string;
+  label: string;
+}
+
+const GENERIC_BADGE_CLASS = "doc-badge-generic";
+
+const BADGE_SPEC_MAP: Record<string, BadgeSpec> = {
   critical: { className: "doc-badge-critical", label: "Critical" },
   "緊急": { className: "doc-badge-critical", label: "緊急" },
   high: { className: "doc-badge-high", label: "High" },
@@ -268,10 +275,60 @@ const BADGE_SPEC_MAP: Record<string, { className: string; label: string }> = {
   draft: { className: "doc-badge-draft", label: "Draft" },
   final: { className: "doc-badge-final", label: "Final" },
   closed: { className: "doc-badge-closed", label: "Closed" },
+  open: { className: "doc-badge-open", label: "Open" },
+  "未対応": { className: "doc-badge-open", label: "未対応" },
+  "in progress": { className: "doc-badge-in-progress", label: "In Progress" },
+  "対応中": { className: "doc-badge-in-progress", label: "対応中" },
+  "awaiting retest": {
+    className: "doc-badge-awaiting-retest",
+    label: "Awaiting Retest",
+  },
+  "再テスト待ち": {
+    className: "doc-badge-awaiting-retest",
+    label: "再テスト待ち",
+  },
+  fixed: { className: "doc-badge-fixed", label: "Fixed" },
+  "修正済み": { className: "doc-badge-fixed", label: "修正済み" },
+  "partially fixed": {
+    className: "doc-badge-partially-fixed",
+    label: "Partially Fixed",
+  },
+  "部分的に修正": {
+    className: "doc-badge-partially-fixed",
+    label: "部分的に修正",
+  },
+  "risk accepted": {
+    className: "doc-badge-risk-accepted",
+    label: "Risk Accepted",
+  },
+  "リスク受容": {
+    className: "doc-badge-risk-accepted",
+    label: "リスク受容",
+  },
+  "not retested": {
+    className: "doc-badge-not-retested",
+    label: "Not Retested",
+  },
+  "再テスト未実施": {
+    className: "doc-badge-not-retested",
+    label: "再テスト未実施",
+  },
 };
 
 const BADGE_REGEX =
-  /:(Critical|High|Medium|Low|Info|緊急|高|中|低|参考|Scoping|Active|Draft|Final|Closed):/gi;
+  /::((?:[^:\r\n](?:[^:\r\n]|:(?!:))*?)?)::|:(Critical|High|Medium|Low|Info|緊急|高|中|低|参考|Scoping|Active|Draft|Final|Closed|Open|未対応|In Progress|対応中|Awaiting Retest|再テスト待ち|Fixed|修正済み|Partially Fixed|部分的に修正|Risk Accepted|リスク受容|Not Retested|再テスト未実施):/gi;
+
+function resolveBadgeMatch(match: RegExpExecArray): BadgeSpec | null {
+  if (match[1] !== undefined) {
+    const label = match[1].trim();
+    if (!label) return null;
+    return { className: GENERIC_BADGE_CLASS, label };
+  }
+  if (match[2] !== undefined) {
+    return BADGE_SPEC_MAP[match[2].toLowerCase()] ?? null;
+  }
+  return null;
+}
 
 function escapeHtml(str: string): string {
   return str
@@ -866,8 +923,7 @@ function rehypeBadges() {
         let match: RegExpExecArray | null;
 
         while ((match = BADGE_REGEX.exec(text)) !== null) {
-          const key = match[1].toLowerCase();
-          const spec = BADGE_SPEC_MAP[key];
+          const spec = resolveBadgeMatch(match);
           if (!spec) continue;
 
           if (match.index > lastIndex) {
@@ -1710,7 +1766,7 @@ function formatTocTextHtml(text: string): string {
     if (match.index > lastIndex) {
       result += escapeHtml(text.slice(lastIndex, match.index));
     }
-    const spec = BADGE_SPEC_MAP[match[1].toLowerCase()];
+    const spec = resolveBadgeMatch(match);
     if (spec) {
       result += `<span class="doc-badge ${spec.className}">${escapeHtml(spec.label)}</span>`;
     } else {

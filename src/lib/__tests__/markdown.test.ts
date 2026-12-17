@@ -935,4 +935,129 @@ line1
     const plainLines = extractCodeBlockLines(plain.html);
     expect(plainLines.lineTexts).toEqual(["line1", "  indented"]);
   });
+
+  it("renders findings status badges (English/Japanese, case-insensitive) without breaking existing badges", async () => {
+    const md = `---
+title: "Findings Status Badges"
+cover: false
+toc: true
+back_cover: false
+---
+
+## :Open: 未修正の指摘
+
+EN: :Open: :In Progress: :Awaiting Retest: :Fixed: :Partially Fixed: :Risk Accepted: :Not Retested:
+
+JA: :未対応: :対応中: :再テスト待ち: :修正済み: :部分的に修正: :リスク受容: :再テスト未実施:
+
+CASE: :open: :OPEN: :in progress: :AWAITING RETEST: :fixed: :partially fixed: :RISK ACCEPTED: :not retested:
+
+EXISTING: :Critical: :緊急: :High: :高: :Medium: :中: :Low: :低: :Info: :参考: :Scoping: :Active: :Draft: :Final: :Closed:
+
+CODE: \`:Open:\` \`:未対応:\`
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    // 7種のfindingsステータス（英語）
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-open">Open</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-in-progress">In Progress</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-awaiting-retest">Awaiting Retest</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-fixed">Fixed</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-partially-fixed">Partially Fixed</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-risk-accepted">Risk Accepted</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-not-retested">Not Retested</span>');
+
+    // 7種のfindingsステータス（日本語）
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-open">未対応</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-in-progress">対応中</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-awaiting-retest">再テスト待ち</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-fixed">修正済み</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-partially-fixed">部分的に修正</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-risk-accepted">リスク受容</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-not-retested">再テスト未実施</span>');
+
+    // 大文字小文字を区別しない（CASE行にすべて正規化ラベルで出力）
+    expect(compiled.html).toContain(
+      'CASE: <span class="doc-badge doc-badge-open">Open</span> ' +
+        '<span class="doc-badge doc-badge-open">Open</span> ' +
+        '<span class="doc-badge doc-badge-in-progress">In Progress</span> ' +
+        '<span class="doc-badge doc-badge-awaiting-retest">Awaiting Retest</span> ' +
+        '<span class="doc-badge doc-badge-fixed">Fixed</span> ' +
+        '<span class="doc-badge doc-badge-partially-fixed">Partially Fixed</span> ' +
+        '<span class="doc-badge doc-badge-risk-accepted">Risk Accepted</span> ' +
+        '<span class="doc-badge doc-badge-not-retested">Not Retested</span>'
+    );
+
+    // 既存バッヂの表示が変わらないこと
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-critical">Critical</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-critical">緊急</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-high">High</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-high">高</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-medium">Medium</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-medium">中</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-low">Low</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-low">低</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-info">Info</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-info">参考</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-scoping">Scoping</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-active">Active</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-draft">Draft</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-final">Final</span>');
+    expect(compiled.html).toContain('<span class="doc-badge doc-badge-closed">Closed</span>');
+
+    // 目次・インラインコードの挙動
+    expect(compiled.html).toContain(
+      '<span class="toc-text"><span class="doc-badge doc-badge-open">Open</span> 未修正の指摘</span>'
+    );
+    expect(compiled.html).toContain("<code>:Open:</code>");
+    expect(compiled.html).toContain("<code>:未対応:</code>");
+  });
+
+  it("renders generic badges with HTML escaping and ignores empty generic badge syntax", async () => {
+    const md = `---
+title: "Generic Badges"
+cover: false
+toc: true
+back_cover: false
+---
+
+## ::要エスカレーション:: 確認項目
+
+## ::a < b & c > d:: 特殊見出し
+
+通常: ::要エスカレーション:: と ::CWE:79::
+
+特殊文字: ::a < b & c > d:: と ::&lt;script&gt;alert(1)&lt;/script&gt;::
+
+空文字: :::: と空白のみ ::   :: と空の後の ::有効::
+
+インラインコード: \`::要エスカレーション::\`
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    expect(compiled.html).toContain(
+      '<span class="doc-badge doc-badge-generic">要エスカレーション</span>'
+    );
+    expect(compiled.html).toContain(
+      '<span class="doc-badge doc-badge-generic">CWE:79</span>'
+    );
+    expect(compiled.html).toMatch(
+      /<span class="doc-badge doc-badge-generic">a (&lt;|&#x3C;) b (&amp;|&#x26;) c (&gt;|>) d<\/span>/
+    );
+    expect(compiled.html).toMatch(
+      /<span class="doc-badge doc-badge-generic">(&lt;|&#x3C;)script(&gt;|>)alert\(1\)(&lt;|&#x3C;)\/script(&gt;|>)<\/span>/
+    );
+    expect(compiled.html).not.toContain("<script>alert(1)</script>");
+    expect(compiled.html).toContain(
+      '空文字: :::: と空白のみ ::   :: と空の後の <span class="doc-badge doc-badge-generic">有効</span>'
+    );
+    expect(compiled.html).not.toContain('<span class="doc-badge doc-badge-generic"></span>');
+    expect(compiled.html).toContain("<code>::要エスカレーション::</code>");
+    expect(compiled.html).toContain(
+      '<span class="toc-text"><span class="doc-badge doc-badge-generic">要エスカレーション</span> 確認項目</span>'
+    );
+    expect(compiled.html).toContain(
+      '<span class="toc-text"><span class="doc-badge doc-badge-generic">a &lt; b &amp; c &gt; d</span> 特殊見出し</span>'
+    );
+  });
 });
