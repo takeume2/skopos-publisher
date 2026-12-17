@@ -1759,6 +1759,14 @@ export function buildPagedMediaCss(
       border-radius: 1mm;
     }
 
+    .doc-root.heading-hl-tinted .doc-body h3:not(.doc-hl-none):not(.doc-hl-custom) {
+      background-color: color-mix(in srgb, var(--doc-accent) 4%, #ffffff);
+      color: var(--doc-primary);
+      border-left: 2pt solid color-mix(in srgb, var(--doc-accent) 65%, #ffffff);
+      padding: 1.2mm 3mm;
+      border-radius: 1mm;
+    }
+
     .doc-root.heading-hl-solid .doc-body h1:not(.doc-chapter-cover h1):not(.doc-hl-none):not(.doc-hl-custom) {
       background-color: var(--doc-primary);
       color: #ffffff;
@@ -1778,6 +1786,13 @@ export function buildPagedMediaCss(
       border-left: 3.5pt solid var(--doc-primary);
       padding: 1.8mm 3.5mm;
       border-radius: 1mm;
+    }
+
+    .doc-root.heading-hl-solid .doc-body h3:not(.doc-hl-none):not(.doc-hl-custom) {
+      background-color: transparent;
+      color: var(--doc-primary);
+      border-left: 2.5pt solid var(--doc-accent);
+      padding: 0.8mm 0 0.8mm 3mm;
     }
 
     .doc-root:not(.heading-hl-none) .doc-body .doc-hl-custom {
