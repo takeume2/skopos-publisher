@@ -18,6 +18,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import {
   buildDocxImageRun,
   buildUnresolvedImagePlaceholder,
@@ -34,6 +35,10 @@ import {
   tryConsumeDirectiveBlock, tryConvertCalloutBlock,
 } from "./convert-blocks";
 import { convertChartDirectivesToBlocks } from "./convert-charts";
+import {
+  buildDisplayMathParagraph,
+  buildInlineMathChild,
+} from "./convert-math";
 
 export interface MdastNode {
   type: string;
@@ -93,7 +98,8 @@ const HEADING_LEVEL_MAP: Record<
 const mdastParser = unified()
   .use(remarkParse)
   .use(remarkFrontmatter, ["yaml"])
-  .use(remarkGfm);
+  .use(remarkGfm)
+  .use(remarkMath);
 
 export function parseMarkdownToMdast(markdown: string): MdastNode {
   return mdastParser.parse(markdown) as unknown as MdastNode;
@@ -463,6 +469,13 @@ function convertInlineNodes(
               color: ctx.theme.colors.muted,
             })
           );
+        }
+        break;
+      }
+      case "inlineMath": {
+        const mathChild = buildInlineMathChild(node.value ?? "", style, ctx.theme);
+        if (mathChild) {
+          out.push(mathChild);
         }
         break;
       }
@@ -973,6 +986,10 @@ function convertBlockNode(
     }
     case "code":
       return [convertCodeBlockNode(node, ctx)];
+    case "math": {
+      const mathParagraph = buildDisplayMathParagraph(node.value ?? "", ctx.theme);
+      return mathParagraph ? [mathParagraph] : [];
+    }
     case "thematicBreak":
       return [
         new Paragraph({
