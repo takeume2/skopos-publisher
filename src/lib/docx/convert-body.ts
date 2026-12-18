@@ -33,6 +33,7 @@ import {
   buildTextRunsWithBadges, inferHeadingHighlightFromBadges, normalizeHeadingHighlightKind,
   tryConsumeDirectiveBlock, tryConvertCalloutBlock,
 } from "./convert-blocks";
+import { convertChartDirectivesToBlocks } from "./convert-charts";
 
 export interface MdastNode {
   type: string;
@@ -62,6 +63,7 @@ export interface DocxBodyConversionContext {
   footnotes: Record<number, DocxFootnoteEntry>;
   nextFootnoteId: number;
   nextOrderedListInstance: number;
+  chartPngFallbacks?: ReadonlyMap<string, Uint8Array>;
 }
 
 export const DOCX_BULLET_NUMBERING_REF = "skopos-bullet-list";
@@ -997,6 +999,13 @@ function convertBlockNode(
     case "html": {
       const raw = typeof node.value === "string" ? node.value.trim() : "";
       if (!raw) return [];
+      const chartBlocks = convertChartDirectivesToBlocks(raw, ctx);
+      if (chartBlocks !== null) {
+        if (PAGEBREAK_COMMENT_REGEX.test(raw)) {
+          return [...chartBlocks, new Paragraph({ children: [new PageBreak()] })];
+        }
+        return chartBlocks;
+      }
       if (PAGEBREAK_COMMENT_REGEX.test(raw)) {
         return [new Paragraph({ children: [new PageBreak()] })];
       }

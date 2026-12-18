@@ -26,11 +26,16 @@ import {
   buildSectionPageNumbersProperty,
 } from "./header-footer";
 import { buildDocxBackCoverSection, buildDocxCoverSection } from "./cover";
+import { preRenderChartFallbacks, type SvgPngRasterizer } from "./convert-charts";
 import { resolveDocxTheme } from "./theme";
 
 export interface ExportDocxOptions {
   locale?: Locale;
+  chartPngFallbacks?: ReadonlyMap<string, Uint8Array>;
+  svgToPng?: SvgPngRasterizer;
 }
+
+const HAS_CHART_COMMENT_REGEX = /<!--\s*(?:colorbar|pie|donut)\b/i;
 
 function buildSectionChildren(
   markdownSlice: string,
@@ -73,6 +78,7 @@ export function buildDocxDocument(
     footnotes: {},
     nextFootnoteId: 0,
     nextOrderedListInstance: 0,
+    chartPngFallbacks: options.chartPngFallbacks,
   };
 
   const sections: ISectionOptions[] = [];
@@ -186,12 +192,28 @@ export function buildDocxDocument(
   });
 }
 
+async function prepareExportOptions(
+  markdown: string,
+  options: ExportDocxOptions
+): Promise<ExportDocxOptions> {
+  if (options.chartPngFallbacks || !HAS_CHART_COMMENT_REGEX.test(markdown)) {
+    return options;
+  }
+  const locale = options.locale ?? "ja";
+  const parsed = parseMarkdownDocument(markdown);
+  const theme = resolveDocxTheme(parsed.frontmatter, locale);
+  const mdast = parseMarkdownToMdast(parsed.body);
+  const chartPngFallbacks = await preRenderChartFallbacks(mdast, theme, options.svgToPng);
+  return { ...options, chartPngFallbacks };
+}
+
 export async function exportMarkdownToDocxBlob(
   markdown: string,
   assets: Record<string, string> = {},
   options: ExportDocxOptions = {}
 ): Promise<Blob> {
-  const doc = buildDocxDocument(markdown, assets, options);
+  const prepared = await prepareExportOptions(markdown, options);
+  const doc = buildDocxDocument(markdown, assets, prepared);
   return Packer.toBlob(doc);
 }
 
@@ -200,6 +222,7 @@ export async function exportMarkdownToDocxBuffer(
   assets: Record<string, string> = {},
   options: ExportDocxOptions = {}
 ): Promise<Buffer> {
-  const doc = buildDocxDocument(markdown, assets, options);
+  const prepared = await prepareExportOptions(markdown, options);
+  const doc = buildDocxDocument(markdown, assets, prepared);
   return Packer.toBuffer(doc);
 }
