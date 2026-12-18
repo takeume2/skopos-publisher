@@ -3,6 +3,7 @@ import {
   BorderStyle,
   Footer,
   Header,
+  ImageRun,
   NumberFormat,
   PageNumber,
   Paragraph,
@@ -12,10 +13,12 @@ import {
   type IPageNumberTypeAttributes,
   type ISectionOptions,
   type ParagraphChild,
+  type VerticalAlignSection,
 } from "docx";
 import type { DocumentFrontmatter, PageNumberStyle } from "@/types/document";
 import type { DocumentZoneKind } from "@/lib/document-zones";
 import type { ZonePageNumberingRule } from "@/lib/page-numbering";
+import { decodeDocxRasterDataUrl, resolveDocxAssetDataUrl, scaleImageDimensions } from "./assets";
 import type { ResolvedDocxTheme } from "./theme";
 
 export type DocxPageNumberFormat =
@@ -28,11 +31,13 @@ export interface SectionHeaderFooterOptions {
   pageNumberRule: ZonePageNumberingRule;
   /** Whether this section is the very first numbered section (so start should be applied even in continue mode). */
   isFirstNumberedSection?: boolean;
+  /** Client-side assets map for optional header logo embedding. */
+  assets?: Record<string, string>;
 }
 
 const PAGE_TOKEN_REGEX = /(\{page\}|\{pages\})/g;
 
-function normalizeSingleLineTitle(title: string): string {
+export function normalizeSingleLineTitle(title: string): string {
   return title
     .replace(
       /([A-Za-z0-9])\s*(?:\\n|\r?\n|<br\s*\/?>)\s*([A-Za-z0-9])/gi,
@@ -160,11 +165,18 @@ function buildTwoColumnMarginParagraph(
   leftRuns: ParagraphChild[],
   rightRuns: ParagraphChild[],
   theme: ResolvedDocxTheme,
-  position: "header" | "footer"
+  position: "header" | "footer",
+  centerRuns: ParagraphChild[] = []
 ): Paragraph {
   const children: ParagraphChild[] = [];
   if (leftRuns.length > 0) {
     children.push(...leftRuns);
+  }
+  if (centerRuns.length > 0) {
+    children.push(
+      new TextRun({ font: theme.fonts.body, size: 17, color: theme.colors.muted, text: "\t" }),
+      ...centerRuns
+    );
   }
   if (rightRuns.length > 0) {
     children.push(
@@ -191,6 +203,9 @@ function buildTwoColumnMarginParagraph(
   return new Paragraph({
     alignment: AlignmentType.LEFT,
     tabStops: [
+      ...(centerRuns.length > 0
+        ? [{ type: TabStopType.CENTER, position: Math.round(theme.pageLayout.contentWidthTwips / 2) }]
+        : []),
       {
         type: TabStopType.RIGHT,
         position: theme.pageLayout.contentWidthTwips,
@@ -260,9 +275,29 @@ export function buildDocxHeader(
     { suppressPageNumber, pagePrefix }
   );
 
+  const centerRuns: ParagraphChild[] = [];
+  if (
+    options.assets &&
+    frontmatter.logo.trim() &&
+    (frontmatter.logo_position === "header-only" || frontmatter.logo_position === "cover-and-header")
+  ) {
+    const { dataUrl } = resolveDocxAssetDataUrl(frontmatter.logo, options.assets);
+    const decoded = dataUrl ? decodeDocxRasterDataUrl(dataUrl) : null;
+    if (decoded) {
+      centerRuns.push(
+        new ImageRun({
+          type: decoded.type,
+          data: decoded.data,
+          transformation: scaleImageDimensions(decoded.widthPx, decoded.heightPx, 106, 30),
+          altText: { name: "Logo", title: "Logo", description: "Logo" },
+        })
+      );
+    }
+  }
+
   return new Header({
     children: [
-      buildTwoColumnMarginParagraph(leftRuns, rightRuns, theme, "header"),
+      buildTwoColumnMarginParagraph(leftRuns, rightRuns, theme, "header", centerRuns),
     ],
   });
 }
@@ -332,11 +367,12 @@ export function buildDocxFooter(
  */
 export function buildUnnumberedCoverSectionProperties(
   theme: ResolvedDocxTheme,
-  options: { nextPage?: boolean } = {}
+  options: { nextPage?: boolean; verticalAlign?: (typeof VerticalAlignSection)[keyof typeof VerticalAlignSection] } = {}
 ): Pick<ISectionOptions, "properties" | "headers" | "footers"> {
   return {
     properties: {
       ...(options.nextPage ? { type: SectionType.NEXT_PAGE } : {}),
+      ...(options.verticalAlign ? { verticalAlign: options.verticalAlign } : {}),
       page: {
         size: theme.pageLayout.size,
         margin: theme.pageLayout.margin,

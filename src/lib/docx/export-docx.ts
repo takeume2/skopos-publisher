@@ -25,6 +25,7 @@ import {
   buildDocxHeader,
   buildSectionPageNumbersProperty,
 } from "./header-footer";
+import { buildDocxBackCoverSection, buildDocxCoverSection } from "./cover";
 import { resolveDocxTheme } from "./theme";
 
 export interface ExportDocxOptions {
@@ -76,6 +77,10 @@ export function buildDocxDocument(
 
   const sections: ISectionOptions[] = [];
 
+  if (fm.cover) {
+    sections.push(buildDocxCoverSection(fm, theme, assets));
+  }
+
   if (useExplicitZones) {
     const activeZones: DocumentZone[] = zones.filter(
       (z) => z.content.trim().length > 0
@@ -89,7 +94,7 @@ export function buildDocxDocument(
 
       sections.push({
         properties: {
-          type: isFirst ? undefined : SectionType.NEXT_PAGE,
+          type: sections.length > 0 ? SectionType.NEXT_PAGE : undefined,
           page: {
             size: theme.pageLayout.size,
             margin: theme.pageLayout.margin,
@@ -101,6 +106,7 @@ export function buildDocxDocument(
             zone: zoneItem.zone,
             pageNumberRule: rule,
             isFirstNumberedSection: isFirst,
+            assets,
           }),
         },
         footers: {
@@ -119,6 +125,7 @@ export function buildDocxDocument(
     const children = blocks.length > 0 ? blocks : [new Paragraph({ children: [] })];
     sections.push({
       properties: {
+        type: sections.length > 0 ? SectionType.NEXT_PAGE : undefined,
         page: {
           size: theme.pageLayout.size,
           margin: theme.pageLayout.margin,
@@ -130,6 +137,7 @@ export function buildDocxDocument(
           zone: null,
           pageNumberRule: mainRule,
           isFirstNumberedSection: true,
+          assets,
         }),
       },
       footers: {
@@ -141,6 +149,10 @@ export function buildDocxDocument(
       },
       children,
     });
+  }
+
+  if (fm.back_cover) {
+    sections.push(buildDocxBackCoverSection(fm, theme, assets));
   }
 
   return new Document({

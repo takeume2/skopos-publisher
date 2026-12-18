@@ -84,6 +84,8 @@ describe("docx export Phase 1 (#97)", () => {
 title: "提案書サンプル"
 author: "テスト著者"
 date: "2026-12-18"
+cover: false
+back_cover: false
 page_size: "B5"
 orientation: "landscape"
 header_left: "{title}"
@@ -240,6 +242,8 @@ heading_highlight: "tinted"
 
     const md = `---
 title: "画像テスト"
+cover: false
+back_cover: false
 ---
 
 ![埋め込み図](asset:diagram.png)
@@ -275,6 +279,8 @@ title: "画像テスト"
     const md = `---
 title: "ゾーン文書"
 author: "著者A"
+cover: false
+back_cover: false
 footer_left: "{author}"
 footer_right: "{page} / {pages}"
 zone_page_numbering:
@@ -361,6 +367,8 @@ zone_page_numbering:
   it("continues backmatter numbering from main by default when startMode is continue", async () => {
     const md = `---
 title: "継続後付けテスト"
+cover: false
+back_cover: false
 ---
 
 <!-- mainmatter -->
@@ -533,6 +541,8 @@ title: "リンク内要素テスト"
 title: "機密文書"
 author: "作成者"
 date: "2026-12-18"
+cover: false
+back_cover: false
 confidential_mode: "${mode}"
 confidential_label: "社外秘"
 header_right: "{date}"
@@ -555,6 +565,8 @@ footer_left: "{author}"
     const md = `---
 title: "番号非表示テスト"
 author: "作成者"
+cover: false
+back_cover: false
 header_left: "{title}"
 header_right: "{page} / {pages}"
 footer_left: "{author}"
@@ -592,6 +604,8 @@ zone_page_numbering:
 
     const md = `---
 title: "破損画像テスト"
+cover: false
+back_cover: false
 ---
 
 ![壊れた画像](asset:corrupted.png)
