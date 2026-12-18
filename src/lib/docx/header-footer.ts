@@ -1,0 +1,349 @@
+import {
+  AlignmentType,
+  BorderStyle,
+  Footer,
+  Header,
+  NumberFormat,
+  PageNumber,
+  Paragraph,
+  TabStopType,
+  TextRun,
+  type IPageNumberTypeAttributes,
+  type ISectionOptions,
+  type ParagraphChild,
+} from "docx";
+import type { DocumentFrontmatter, PageNumberStyle } from "@/types/document";
+import type { DocumentZoneKind } from "@/lib/document-zones";
+import type { ZonePageNumberingRule } from "@/lib/page-numbering";
+import type { ResolvedDocxTheme } from "./theme";
+
+export type DocxPageNumberFormat =
+  (typeof NumberFormat)[keyof typeof NumberFormat];
+
+export interface SectionHeaderFooterOptions {
+  /** Zone kind when the document uses explicit zones, or null for single-zone documents. */
+  zone: DocumentZoneKind | null;
+  /** Resolved page numbering rule for this section. */
+  pageNumberRule: ZonePageNumberingRule;
+  /** Whether this section is the very first numbered section (so start should be applied even in continue mode). */
+  isFirstNumberedSection?: boolean;
+}
+
+const PAGE_TOKEN_REGEX = /(\{page\}|\{pages\})/g;
+
+function normalizeSingleLineTitle(title: string): string {
+  return title
+    .replace(
+      /([A-Za-z0-9])\s*(?:\\n|\r?\n|<br\s*\/?>)\s*([A-Za-z0-9])/gi,
+      "$1 $2"
+    )
+    .replace(/\s*(?:\\n|\r?\n|<br\s*\/?>)\s*/gi, "");
+}
+
+export function mapPageNumberStyleToDocxFormat(
+  style: PageNumberStyle
+): DocxPageNumberFormat {
+  switch (style) {
+    case "lower-roman":
+      return NumberFormat.LOWER_ROMAN;
+    case "upper-roman":
+      return NumberFormat.UPPER_ROMAN;
+    case "decimal":
+    default:
+      return NumberFormat.DECIMAL;
+  }
+}
+
+export function stripPageNumberTokens(template: string): string {
+  if (!template) return "";
+  return template
+    .replace(/\s*\/\s*\{pages\}|\{pages\}\s*\/\s*/g, "")
+    .replaceAll("{page}", "")
+    .replaceAll("{pages}", "")
+    .replace(/^\s*[-|/·•]+\s*|\s*[-|/·•]+\s*$/g, "")
+    .trim();
+}
+
+export function expandStaticMarginVariables(
+  template: string,
+  frontmatter: DocumentFrontmatter
+): string {
+  if (!template) return "";
+  return template
+    .replaceAll("{title}", normalizeSingleLineTitle(frontmatter.title))
+    .replaceAll("{author}", frontmatter.author)
+    .replaceAll("{recipient}", frontmatter.recipient)
+    .replaceAll("{date}", frontmatter.date);
+}
+
+/**
+ * Expands a margin template into docx TextRun children.
+ * `{page}` becomes `PageNumber.CURRENT` (PAGE field) and `{pages}` ALWAYS becomes
+ * `PageNumber.TOTAL_PAGES_IN_SECTION` (SECTIONPAGES field) so cover/backcover sections
+ * never pollute the page denominator.
+ */
+export function buildMarginTemplateRuns(
+  template: string,
+  frontmatter: DocumentFrontmatter,
+  theme: ResolvedDocxTheme,
+  options: {
+    suppressPageNumber?: boolean;
+    pagePrefix?: string;
+  } = {}
+): ParagraphChild[] {
+  const effectiveTemplate = options.suppressPageNumber
+    ? stripPageNumberTokens(template)
+    : template;
+
+  const expanded = expandStaticMarginVariables(effectiveTemplate, frontmatter);
+  if (!expanded.trim()) return [];
+
+  const runStyle = {
+    font: theme.fonts.body,
+    size: 17, // 8.5pt
+    color: theme.colors.muted,
+  };
+
+  const runs: ParagraphChild[] = [];
+  const prefix = options.pagePrefix ?? "";
+  let lastIndex = 0;
+  PAGE_TOKEN_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = PAGE_TOKEN_REGEX.exec(expanded)) !== null) {
+    if (match.index > lastIndex) {
+      runs.push(
+        new TextRun({
+          ...runStyle,
+          text: expanded.slice(lastIndex, match.index),
+        })
+      );
+    }
+
+    const token = match[1];
+    if (token === "{page}") {
+      if (prefix) {
+        runs.push(new TextRun({ ...runStyle, text: prefix }));
+      }
+      runs.push(
+        new TextRun({
+          ...runStyle,
+          children: [PageNumber.CURRENT],
+        })
+      );
+    } else if (token === "{pages}") {
+      runs.push(
+        new TextRun({
+          ...runStyle,
+          children: [PageNumber.TOTAL_PAGES_IN_SECTION],
+        })
+      );
+    }
+
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < expanded.length) {
+    runs.push(
+      new TextRun({
+        ...runStyle,
+        text: expanded.slice(lastIndex),
+      })
+    );
+  }
+
+  return runs;
+}
+
+function buildTwoColumnMarginParagraph(
+  leftRuns: ParagraphChild[],
+  rightRuns: ParagraphChild[],
+  theme: ResolvedDocxTheme,
+  position: "header" | "footer"
+): Paragraph {
+  const children: ParagraphChild[] = [];
+  if (leftRuns.length > 0) {
+    children.push(...leftRuns);
+  }
+  if (rightRuns.length > 0) {
+    children.push(
+      new TextRun({
+        font: theme.fonts.body,
+        size: 17,
+        color: theme.colors.muted,
+        text: "\t",
+      })
+    );
+    children.push(...rightRuns);
+  }
+
+  const borderSpec =
+    children.length > 0
+      ? {
+          style: BorderStyle.SINGLE,
+          size: 4,
+          color: theme.colors.border,
+          space: 4,
+        }
+      : undefined;
+
+  return new Paragraph({
+    alignment: AlignmentType.LEFT,
+    tabStops: [
+      {
+        type: TabStopType.RIGHT,
+        position: theme.pageLayout.contentWidthTwips,
+      },
+    ],
+    border:
+      position === "header"
+        ? { bottom: borderSpec }
+        : { top: borderSpec },
+    children,
+  });
+}
+
+export function buildSectionPageNumbersProperty(
+  rule: ZonePageNumberingRule,
+  isFirstNumberedSection = false
+): IPageNumberTypeAttributes {
+  const formatType = mapPageNumberStyleToDocxFormat(rule.style);
+  const shouldSetStart =
+    rule.startMode === "restart" || isFirstNumberedSection;
+
+  if (shouldSetStart) {
+    return {
+      start: rule.start,
+      formatType,
+    };
+  }
+  return {
+    formatType,
+  };
+}
+
+export function buildDocxHeader(
+  frontmatter: DocumentFrontmatter,
+  theme: ResolvedDocxTheme,
+  options: SectionHeaderFooterOptions
+): Header {
+  const suppressPageNumber = options.pageNumberRule.style === "none";
+  const pagePrefix = options.pageNumberRule.prefix;
+
+  // Frontmatter zone omits running headers (matching paged-css.ts @page frontmatter)
+  if (options.zone === "front") {
+    return new Header({ children: [new Paragraph({ children: [] })] });
+  }
+
+  const isConfidential =
+    frontmatter.confidential_mode === "standard" ||
+    frontmatter.confidential_mode === "strict";
+  const confLabel = frontmatter.confidential_label.trim() || "CONFIDENTIAL";
+  const rawHeaderRight = frontmatter.header_right.trim();
+  const effectiveHeaderRight = isConfidential
+    ? rawHeaderRight
+      ? `${confLabel} | ${rawHeaderRight}`
+      : confLabel
+    : frontmatter.header_right;
+
+  const leftRuns = buildMarginTemplateRuns(
+    frontmatter.header_left,
+    frontmatter,
+    theme,
+    { suppressPageNumber, pagePrefix }
+  );
+  const rightRuns = buildMarginTemplateRuns(
+    effectiveHeaderRight,
+    frontmatter,
+    theme,
+    { suppressPageNumber, pagePrefix }
+  );
+
+  return new Header({
+    children: [
+      buildTwoColumnMarginParagraph(leftRuns, rightRuns, theme, "header"),
+    ],
+  });
+}
+
+export function buildDocxFooter(
+  frontmatter: DocumentFrontmatter,
+  theme: ResolvedDocxTheme,
+  options: SectionHeaderFooterOptions
+): Footer {
+  const rule = options.pageNumberRule;
+  const suppressPageNumber = rule.style === "none";
+  const pagePrefix = rule.prefix;
+
+  // Frontmatter zone: standalone page number without denominator (no right-footer template)
+  if (options.zone === "front") {
+    if (suppressPageNumber) {
+      return new Footer({ children: [new Paragraph({ children: [] })] });
+    }
+    const pageRuns = buildMarginTemplateRuns("{page}", frontmatter, theme, {
+      suppressPageNumber: false,
+      pagePrefix,
+    });
+    return new Footer({
+      children: [
+        new Paragraph({
+          alignment: AlignmentType.RIGHT,
+          children: pageRuns,
+        }),
+      ],
+    });
+  }
+
+  const isConfidential =
+    frontmatter.confidential_mode === "standard" ||
+    frontmatter.confidential_mode === "strict";
+  const confLabel = frontmatter.confidential_label.trim() || "CONFIDENTIAL";
+  const rawFooterLeft = frontmatter.footer_left.trim();
+  const effectiveFooterLeft = isConfidential
+    ? rawFooterLeft
+      ? `${rawFooterLeft} | ${confLabel}`
+      : confLabel
+    : frontmatter.footer_left;
+
+  const leftRuns = buildMarginTemplateRuns(
+    effectiveFooterLeft,
+    frontmatter,
+    theme,
+    { suppressPageNumber, pagePrefix }
+  );
+  const rightRuns = buildMarginTemplateRuns(
+    frontmatter.footer_right,
+    frontmatter,
+    theme,
+    { suppressPageNumber, pagePrefix }
+  );
+
+  return new Footer({
+    children: [
+      buildTwoColumnMarginParagraph(leftRuns, rightRuns, theme, "footer"),
+    ],
+  });
+}
+
+/**
+ * Helper foundation for cover/backcover sections (Phase 1 groundwork for #99):
+ * no headers, no footers, and no page numbering.
+ */
+export function buildUnnumberedCoverSectionProperties(
+  theme: ResolvedDocxTheme
+): Pick<ISectionOptions, "properties" | "headers" | "footers"> {
+  return {
+    properties: {
+      page: {
+        size: theme.pageLayout.size,
+        margin: theme.pageLayout.margin,
+      },
+    },
+    headers: {
+      default: new Header({ children: [new Paragraph({ children: [] })] }),
+    },
+    footers: {
+      default: new Footer({ children: [new Paragraph({ children: [] })] }),
+    },
+  };
+}

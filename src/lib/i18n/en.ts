@@ -556,4 +556,13 @@ export const EN_DICTIONARY: LocaleDictionary = {
     unresolvedPlaceholderHint: "Drop image to restore",
     unresolvedPlaceholderAria: "Unresolved image: {name} (drop image to restore)",
   },
+  exportDocx: {
+    buttonLabel: "Export Word",
+    buttonTitle: "Export current document as Word (.docx)",
+    exporting: "Generating Word...",
+    confirmNormal: "Export Word (.docx)",
+    confirmWithWarnings: "Export Word (.docx) Anyway",
+    errorTitle: "Word Export Error",
+    errorFallback: "Failed to generate Word (.docx) file.",
+  },
 };

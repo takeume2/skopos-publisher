@@ -57,6 +57,8 @@ export interface PrintConfirmDialogContentProps {
   jumpHintText?: string;
   onCancel: () => void;
   onConfirm: () => void;
+  confirmNormalLabel?: string;
+  confirmWithWarningsLabel?: string;
 }
 
 export function PrintConfirmDialogContent({
@@ -70,6 +72,8 @@ export function PrintConfirmDialogContent({
   jumpHintText,
   onCancel,
   onConfirm,
+  confirmNormalLabel,
+  confirmWithWarningsLabel,
 }: PrintConfirmDialogContentProps) {
   const { dict, format } = useI18n();
   const pc = dict.printConfirm;
@@ -300,7 +304,9 @@ export function PrintConfirmDialogContent({
               : "bg-sky-600 hover:bg-sky-500"
           }`}
         >
-          {hasWarnings ? pc.confirmWithWarnings : pc.confirmNormal}
+          {hasWarnings
+            ? (confirmWithWarningsLabel ?? pc.confirmWithWarnings)
+            : (confirmNormalLabel ?? pc.confirmNormal)}
         </button>
       </div>
     </div>
