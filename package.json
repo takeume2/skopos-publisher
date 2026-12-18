@@ -17,6 +17,7 @@
     "@codemirror/theme-one-dark": "^6.1.2",
     "@codemirror/view": "^6.35.0",
     "@uiw/react-codemirror": "^4.23.6",
+    "docx": "^9.17.0",
     "highlight.js": "^11.10.0",
     "idb-keyval": "^6.2.1",
     "js-yaml": "^4.1.0",

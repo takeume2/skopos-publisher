@@ -87,6 +87,7 @@ type ModalState =
     }
   | {
       kind: "print-confirm";
+      target?: "pdf" | "docx";
       unresolvedItems: UnresolvedAssetRef[];
       preflightReport: PreflightReport | null;
       showHeaderFooterNotice: boolean;
@@ -179,6 +180,15 @@ function downloadMarkdownFile(filename: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
+function downloadBlobFile(filename: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function Workspace() {
   const {
     markdown,
@@ -222,6 +232,7 @@ export function Workspace() {
   const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
   const [assetRestoreNonce, setAssetRestoreNonce] = useState<number>(0);
   const [isPreparingPrint, setIsPreparingPrint] = useState<boolean>(false);
+  const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
   const [skipPrintNoticeNextTime, setSkipPrintNoticeNextTime] =
     useState<boolean>(false);
   const [isPreviewPoppedOut, setIsPreviewPoppedOut] = useState<boolean>(false);
@@ -233,6 +244,7 @@ export function Workspace() {
   const isResizingRef = useRef<boolean>(false);
   const previousDocumentTitleRef = useRef<string | null>(null);
   const isPreparingPrintRef = useRef<boolean>(false);
+  const isExportingDocxRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
   const jumpRequestSeqRef = useRef<number>(0);
   const editRequestSeqRef = useRef<number>(0);
@@ -1309,6 +1321,8 @@ export function Workspace() {
     enablePreflightCheck: prefs.enablePreflightCheck,
     preflightNgWords: prefs.preflightNgWords,
     skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
+    filenameTemplate: prefs.filenameTemplate,
+    importedFilename,
     locale: activeLocale,
   });
   printEvalInputRef.current = {
@@ -1317,8 +1331,79 @@ export function Workspace() {
     enablePreflightCheck: prefs.enablePreflightCheck,
     preflightNgWords: prefs.preflightNgWords,
     skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
+    filenameTemplate: prefs.filenameTemplate,
+    importedFilename,
     locale: activeLocale,
   };
+
+  const executeExportDocx = useCallback(async () => {
+    if (isExportingDocxRef.current) return;
+    isExportingDocxRef.current = true;
+    setIsExportingDocx(true);
+
+    try {
+      const input = printEvalInputRef.current;
+      const { exportMarkdownToDocxBlob } = await import(
+        "@/lib/docx/export-docx"
+      );
+      const blob = await exportMarkdownToDocxBlob(input.markdown, input.assets, {
+        locale: input.locale,
+      });
+      const filename = buildExportFilename(input.markdown, "docx", {
+        template: input.filenameTemplate,
+        fallbackFilename: input.importedFilename,
+      });
+      downloadBlobFile(filename, blob);
+    } catch (error) {
+      if (isMountedRef.current) {
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : dict.exportDocx.errorFallback;
+        setModalState({
+          kind: "notice",
+          title: dict.exportDocx.errorTitle,
+          message,
+        });
+      }
+    } finally {
+      isExportingDocxRef.current = false;
+      if (isMountedRef.current) {
+        setIsExportingDocx(false);
+      }
+    }
+  }, [dict.exportDocx.errorFallback, dict.exportDocx.errorTitle]);
+
+  const handleExportDocx = useCallback(() => {
+    if (isExportingDocxRef.current) return;
+    const input = printEvalInputRef.current;
+    const latestUnresolvedAssets = extractUnresolvedAssetRefs(
+      input.markdown,
+      input.assets
+    );
+    const evaluation = evaluatePrintConfirm({
+      markdown: input.markdown,
+      assets: input.assets,
+      unresolvedAssets: latestUnresolvedAssets,
+      enablePreflightCheck: input.enablePreflightCheck,
+      preflightNgWords: input.preflightNgWords,
+      skipPrintHeaderFooterNotice: true,
+      locale: input.locale,
+    });
+
+    if (evaluation.shouldShowDialog) {
+      setModalState({
+        kind: "print-confirm",
+        target: "docx",
+        unresolvedItems: evaluation.unresolvedItems,
+        preflightReport: evaluation.preflightReport,
+        showHeaderFooterNotice: false,
+      });
+      return;
+    }
+
+    void executeExportDocx();
+  }, [executeExportDocx]);
 
   const handlePrint = useCallback(() => {
     const input = printEvalInputRef.current;
@@ -1335,6 +1420,7 @@ export function Workspace() {
       setSkipPrintNoticeNextTime(false);
       setModalState({
         kind: "print-confirm",
+        target: "pdf",
         unresolvedItems: evaluation.unresolvedItems,
         preflightReport: evaluation.preflightReport,
         showHeaderFooterNotice: evaluation.showHeaderFooterNotice,
@@ -1501,6 +1587,8 @@ export function Workspace() {
           onImportMarkdown={handleImportMarkdown}
           onImportFolder={handleImportFolder}
           onExportMarkdown={handleExportMarkdown}
+          onExportDocx={handleExportDocx}
+          isExportingDocx={isExportingDocx}
           onPrint={handlePrint}
           isPreparingPrint={isPreparingPrint}
           isSidebarOpen={prefs.isSidebarOpen}
@@ -1746,9 +1834,26 @@ export function Workspace() {
             skipPrintNoticeNextTime={skipPrintNoticeNextTime}
             onChangeSkipPrintNoticeNextTime={setSkipPrintNoticeNextTime}
             onJumpToLine={handleJumpToPreflightLine}
+            unresolvedDescription={
+              effectiveModal.target === "docx"
+                ? dict.exportDocx.unresolvedDescription
+                : undefined
+            }
+            confirmNormalLabel={
+              effectiveModal.target === "docx"
+                ? dict.exportDocx.confirmNormal
+                : undefined
+            }
+            confirmWithWarningsLabel={
+              effectiveModal.target === "docx"
+                ? dict.exportDocx.confirmWithWarnings
+                : undefined
+            }
             onCancel={closeModal}
             onConfirm={() => {
+              const target = effectiveModal.target ?? "pdf";
               if (
+                target === "pdf" &&
                 effectiveModal.showHeaderFooterNotice &&
                 skipPrintNoticeNextTime
               ) {
@@ -1764,7 +1869,11 @@ export function Workspace() {
                 }
               }
               setModalState(null);
-              executePrint();
+              if (target === "docx") {
+                void executeExportDocx();
+              } else {
+                executePrint();
+              }
             }}
           />
         )}

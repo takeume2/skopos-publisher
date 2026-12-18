@@ -514,4 +514,14 @@ export interface LocaleDictionary {
     unresolvedPlaceholderHint: string;
     unresolvedPlaceholderAria: string;
   };
+  exportDocx: {
+    buttonLabel: string;
+    buttonTitle: string;
+    exporting: string;
+    unresolvedDescription: string;
+    confirmNormal: string;
+    confirmWithWarnings: string;
+    errorTitle: string;
+    errorFallback: string;
+  };
 }

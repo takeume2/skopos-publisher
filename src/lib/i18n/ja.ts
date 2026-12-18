@@ -552,4 +552,15 @@ export const JA_DICTIONARY: LocaleDictionary = {
     unresolvedPlaceholderHint: "画像をドロップして復元",
     unresolvedPlaceholderAria: "未解決の画像: {name}（画像をドロップして復元）",
   },
+  exportDocx: {
+    buttonLabel: "Word出力",
+    buttonTitle: "現在の文書を Word (.docx) として出力",
+    exporting: "Word生成中...",
+    unresolvedDescription:
+      "以下の画像は未解決のため、Word (.docx) には破線枠付きのプレースホルダーとして出力されます。必要に応じて画像を復元してから出力してください。",
+    confirmNormal: "Word (.docx) を出力",
+    confirmWithWarnings: "このまま Word (.docx) を出力",
+    errorTitle: "Word出力エラー",
+    errorFallback: "Word (.docx) ファイルの生成に失敗しました。",
+  },
 };

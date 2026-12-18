@@ -1,0 +1,1105 @@
+import {
+  AlignmentType,
+  BorderStyle,
+  ExternalHyperlink,
+  FootnoteReferenceRun,
+  HeadingLevel,
+  ImageRun,
+  LevelFormat,
+  PageBreak,
+  Paragraph,
+  ShadingType,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+  type FileChild,
+  type INumberingOptions,
+  type ParagraphChild,
+} from "docx";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkFrontmatter from "remark-frontmatter";
+import remarkGfm from "remark-gfm";
+import {
+  buildDocxImageRun,
+  buildUnresolvedImagePlaceholder,
+  decodeDocxRasterDataUrl,
+  resolveDocxAssetDataUrl,
+} from "./assets";
+import { resolveDocxHeadingStyle, type ResolvedDocxTheme } from "./theme";
+
+export interface MdastNode {
+  type: string;
+  value?: string;
+  depth?: number;
+  ordered?: boolean;
+  start?: number | null;
+  checked?: boolean | null;
+  url?: string;
+  title?: string | null;
+  alt?: string | null;
+  identifier?: string;
+  label?: string | null;
+  lang?: string | null;
+  align?: Array<"left" | "center" | "right" | null>;
+  children?: MdastNode[];
+}
+
+export interface DocxFootnoteEntry {
+  children: Paragraph[];
+}
+
+export interface DocxBodyConversionContext {
+  theme: ResolvedDocxTheme;
+  assets: Record<string, string>;
+  footnoteDefinitions: Map<string, MdastNode>;
+  footnotes: Record<number, DocxFootnoteEntry>;
+  nextFootnoteId: number;
+  nextOrderedListInstance: number;
+}
+
+export const DOCX_BULLET_NUMBERING_REF = "skopos-bullet-list";
+export const DOCX_ORDERED_NUMBERING_REF = "skopos-ordered-list";
+
+const PAGEBREAK_COMMENT_REGEX = /<!--\s*pagebreak\s*-->/i;
+const HL_COMMENT_REGEX = /<!--\s*hl:\s*([a-zA-Z0-9_-]+)\s*-->/i;
+const PURE_HTML_COMMENT_REGEX = /^\s*<!--[\s\S]*?-->\s*$/;
+const NEWPAGE_LINE_REGEX = /^[ \t]*\\newpage[ \t]*$/;
+const HTML_BR_REGEX = /^<br\s*\/?>$/i;
+const HTML_IMG_REGEX = /<img\b([^>]*?)\/?>/i;
+const HTML_ATTR_REGEX =
+  /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+
+const HEADING_LEVEL_MAP: Record<
+  1 | 2 | 3 | 4 | 5 | 6,
+  (typeof HeadingLevel)[keyof typeof HeadingLevel]
+> = {
+  1: HeadingLevel.HEADING_1,
+  2: HeadingLevel.HEADING_2,
+  3: HeadingLevel.HEADING_3,
+  4: HeadingLevel.HEADING_4,
+  5: HeadingLevel.HEADING_5,
+  6: HeadingLevel.HEADING_6,
+};
+
+const mdastParser = unified()
+  .use(remarkParse)
+  .use(remarkFrontmatter, ["yaml"])
+  .use(remarkGfm);
+
+export function parseMarkdownToMdast(markdown: string): MdastNode {
+  return mdastParser.parse(markdown) as unknown as MdastNode;
+}
+
+export function buildDocxNumberingConfig(
+  theme: ResolvedDocxTheme
+): INumberingOptions {
+  const bullets = ["\u2022", "\u25E6", "\u25AA", "\u2022", "\u25E6", "\u25AA"];
+  return {
+    config: [
+      {
+        reference: DOCX_BULLET_NUMBERING_REF,
+        levels: bullets.map((bullet, level) => ({
+          level,
+          format: LevelFormat.BULLET,
+          text: bullet,
+          alignment: AlignmentType.LEFT,
+          style: {
+            paragraph: {
+              indent: {
+                left: 360 * (level + 1),
+                hanging: 220,
+              },
+            },
+            run: {
+              font: theme.fonts.body,
+            },
+          },
+        })),
+      },
+      {
+        reference: DOCX_ORDERED_NUMBERING_REF,
+        levels: [0, 1, 2, 3, 4, 5].map((level) => ({
+          level,
+          format:
+            level % 3 === 0
+              ? LevelFormat.DECIMAL
+              : level % 3 === 1
+                ? LevelFormat.LOWER_LETTER
+                : LevelFormat.LOWER_ROMAN,
+          text: `%${level + 1}.`,
+          alignment: AlignmentType.LEFT,
+          style: {
+            paragraph: {
+              indent: {
+                left: 360 * (level + 1),
+                hanging: 240,
+              },
+            },
+            run: {
+              font: theme.fonts.body,
+            },
+          },
+        })),
+      },
+    ],
+  };
+}
+
+export function collectFootnoteDefinitions(
+  root: MdastNode,
+  target: Map<string, MdastNode> = new Map()
+): Map<string, MdastNode> {
+  const walk = (node: MdastNode) => {
+    if (node.type === "footnoteDefinition" && typeof node.identifier === "string") {
+      target.set(node.identifier.toLowerCase(), node);
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        walk(child);
+      }
+    }
+  };
+  walk(root);
+  return target;
+}
+
+function isSafeExternalUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return /^(?:https?:\/\/|mailto:)/i.test(trimmed);
+}
+
+function parseHtmlImgAttributes(html: string): { src: string; alt: string } | null {
+  const imgMatch = html.match(HTML_IMG_REGEX);
+  if (!imgMatch) return null;
+  const attrs = imgMatch[1] ?? "";
+  let src = "";
+  let alt = "";
+  HTML_ATTR_REGEX.lastIndex = 0;
+  let attrMatch: RegExpExecArray | null;
+  while ((attrMatch = HTML_ATTR_REGEX.exec(attrs)) !== null) {
+    const key = attrMatch[1].toLowerCase();
+    const val = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? "";
+    if (key === "src") src = val;
+    else if (key === "alt") alt = val;
+  }
+  return src ? { src, alt } : null;
+}
+
+interface InlineRunStyle {
+  font: string;
+  size: number;
+  color: string;
+  bold?: boolean;
+  italics?: boolean;
+  strike?: boolean;
+  underline?: boolean;
+}
+
+function buildTextRunsFromString(
+  text: string,
+  style: InlineRunStyle
+): TextRun[] {
+  if (!text) return [];
+  const parts = text.split(/\r?\n/);
+  const runs: TextRun[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i > 0) {
+      runs.push(
+        new TextRun({
+          break: 1,
+          font: style.font,
+          size: style.size,
+        })
+      );
+    }
+    if (parts[i]) {
+      runs.push(
+        new TextRun({
+          text: parts[i],
+          font: style.font,
+          size: style.size,
+          color: style.color,
+          bold: style.bold,
+          italics: style.italics,
+          strike: style.strike,
+          underline: style.underline ? {} : undefined,
+        })
+      );
+    }
+  }
+  return runs;
+}
+
+function registerFootnoteForReference(
+  identifier: string,
+  ctx: DocxBodyConversionContext
+): number | null {
+  const def = ctx.footnoteDefinitions.get(identifier.toLowerCase());
+  if (!def) return null;
+
+  // Allocate a unique footnote ID per reference so repeated references to the same
+  // Markdown footnote (e.g. `A[^1] B[^1]`) produce distinct, valid OOXML w:id values.
+  const footnoteId = ++ctx.nextFootnoteId;
+  const paragraphs = convertFootnoteDefinitionToParagraphs(def, ctx);
+  ctx.footnotes[footnoteId] = {
+    children:
+      paragraphs.length > 0
+        ? paragraphs
+        : [
+            new Paragraph({
+              children: [
+                new TextRun({
+                  text: "",
+                  font: ctx.theme.fonts.body,
+                  size: Math.max(16, ctx.theme.bodySizeHalfPt - 3),
+                }),
+              ],
+            }),
+          ],
+  };
+  return footnoteId;
+}
+
+function convertFootnoteDefinitionToParagraphs(
+  def: MdastNode,
+  ctx: DocxBodyConversionContext
+): Paragraph[] {
+  const footnoteStyle: InlineRunStyle = {
+    font: ctx.theme.fonts.body,
+    size: Math.max(16, ctx.theme.bodySizeHalfPt - 3),
+    color: ctx.theme.colors.text,
+  };
+  const paragraphs: Paragraph[] = [];
+  const children = def.children ?? [];
+  for (const child of children) {
+    if (child.type === "paragraph") {
+      const runs = convertInlineNodes(child.children ?? [], footnoteStyle, ctx, {
+        allowFootnotes: false,
+      });
+      paragraphs.push(
+        new Paragraph({
+          spacing: { after: 60 },
+          children: runs,
+        })
+      );
+    } else if (child.type === "code" && typeof child.value === "string") {
+      paragraphs.push(
+        new Paragraph({
+          children: buildTextRunsFromString(child.value, {
+            ...footnoteStyle,
+            font: ctx.theme.fonts.mono,
+          }),
+        })
+      );
+    } else if (Array.isArray(child.children)) {
+      const runs = convertInlineNodes(child.children, footnoteStyle, ctx, {
+        allowFootnotes: false,
+      });
+      if (runs.length > 0) {
+        paragraphs.push(new Paragraph({ children: runs }));
+      }
+    }
+  }
+  return paragraphs;
+}
+
+function convertInlineNodes(
+  nodes: readonly MdastNode[],
+  style: InlineRunStyle,
+  ctx: DocxBodyConversionContext,
+  options: { allowFootnotes?: boolean } = {}
+): ParagraphChild[] {
+  const allowFootnotes = options.allowFootnotes ?? true;
+  const out: ParagraphChild[] = [];
+
+  for (const node of nodes) {
+    switch (node.type) {
+      case "text": {
+        if (typeof node.value === "string" && node.value.length > 0) {
+          out.push(...buildTextRunsFromString(node.value, style));
+        }
+        break;
+      }
+      case "break": {
+        out.push(new TextRun({ break: 1, font: style.font, size: style.size }));
+        break;
+      }
+      case "strong": {
+        out.push(
+          ...convertInlineNodes(
+            node.children ?? [],
+            { ...style, bold: true },
+            ctx,
+            options
+          )
+        );
+        break;
+      }
+      case "emphasis": {
+        out.push(
+          ...convertInlineNodes(
+            node.children ?? [],
+            { ...style, italics: true },
+            ctx,
+            options
+          )
+        );
+        break;
+      }
+      case "delete": {
+        out.push(
+          ...convertInlineNodes(
+            node.children ?? [],
+            { ...style, strike: true },
+            ctx,
+            options
+          )
+        );
+        break;
+      }
+      case "inlineCode": {
+        if (typeof node.value === "string") {
+          out.push(
+            new TextRun({
+              text: node.value,
+              font: ctx.theme.fonts.mono,
+              size: Math.max(16, style.size - 1),
+              color: style.color,
+              shading: {
+                type: ShadingType.CLEAR,
+                color: "auto",
+                fill: ctx.theme.colors.bgSubtle,
+              },
+            })
+          );
+        }
+        break;
+      }
+      case "link": {
+        const linkRuns = convertInlineNodes(
+          node.children ?? [],
+          {
+            ...style,
+            color: ctx.theme.colors.link,
+            underline: true,
+          },
+          ctx,
+          options
+        );
+        const hyperlinkChildren: ParagraphChild[] = [];
+        const trailingChildren: ParagraphChild[] = [];
+        for (const child of linkRuns) {
+          if (child instanceof TextRun || child instanceof ImageRun) {
+            hyperlinkChildren.push(child);
+          } else {
+            trailingChildren.push(child);
+          }
+        }
+        if (isSafeExternalUrl(node.url) && hyperlinkChildren.length > 0) {
+          out.push(
+            new ExternalHyperlink({
+              link: node.url!.trim(),
+              children: hyperlinkChildren,
+            })
+          );
+          if (trailingChildren.length > 0) {
+            out.push(...trailingChildren);
+          }
+        } else {
+          out.push(...linkRuns);
+        }
+        break;
+      }
+      case "footnoteReference": {
+        if (allowFootnotes && typeof node.identifier === "string") {
+          const id = registerFootnoteForReference(node.identifier, ctx);
+          if (id !== null) {
+            out.push(new FootnoteReferenceRun(id));
+          } else {
+            out.push(
+              new TextRun({
+                text: `[${node.label ?? node.identifier}]`,
+                font: style.font,
+                size: Math.max(14, style.size - 4),
+                superScript: true,
+                color: style.color,
+              })
+            );
+          }
+        }
+        break;
+      }
+      case "image": {
+        const src = typeof node.url === "string" ? node.url : "";
+        const resolved = resolveDocxAssetDataUrl(src, ctx.assets);
+        const decoded = resolved.dataUrl
+          ? decodeDocxRasterDataUrl(resolved.dataUrl)
+          : null;
+        if (decoded) {
+          out.push(
+            buildDocxImageRun(
+              decoded,
+              ctx.theme.pageLayout.contentWidthPx,
+              node.alt ?? undefined
+            )
+          );
+        } else {
+          const fallbackLabel = resolved.displayName || node.alt || "image";
+          out.push(
+            new TextRun({
+              text: `[Image: ${fallbackLabel}]`,
+              font: ctx.theme.fonts.mono,
+              size: Math.max(16, style.size - 2),
+              color: ctx.theme.colors.muted,
+            })
+          );
+        }
+        break;
+      }
+      case "html": {
+        const raw = typeof node.value === "string" ? node.value.trim() : "";
+        if (!raw || PURE_HTML_COMMENT_REGEX.test(raw)) {
+          break;
+        }
+        if (HTML_BR_REGEX.test(raw)) {
+          out.push(new TextRun({ break: 1, font: style.font, size: style.size }));
+          break;
+        }
+        const imgAttrs = parseHtmlImgAttributes(raw);
+        if (imgAttrs) {
+          const resolved = resolveDocxAssetDataUrl(imgAttrs.src, ctx.assets);
+          const decoded = resolved.dataUrl
+            ? decodeDocxRasterDataUrl(resolved.dataUrl)
+            : null;
+          if (decoded) {
+            out.push(
+              buildDocxImageRun(
+                decoded,
+                ctx.theme.pageLayout.contentWidthPx,
+                imgAttrs.alt
+              )
+            );
+          } else {
+            out.push(
+              new TextRun({
+                text: `[Image: ${resolved.displayName || imgAttrs.alt || "image"}]`,
+                font: ctx.theme.fonts.mono,
+                size: Math.max(16, style.size - 2),
+                color: ctx.theme.colors.muted,
+              })
+            );
+          }
+        }
+        break;
+      }
+      default: {
+        if (Array.isArray(node.children)) {
+          out.push(...convertInlineNodes(node.children, style, ctx, options));
+        } else if (typeof node.value === "string" && node.value) {
+          out.push(...buildTextRunsFromString(node.value, style));
+        }
+        break;
+      }
+    }
+  }
+
+  return out;
+}
+
+function extractHeadingHighlightAndCleanChildren(
+  children: readonly MdastNode[],
+  pendingHighlight: string | null
+): { customHighlight: string | null; cleanedChildren: MdastNode[] } {
+  let customHighlight = pendingHighlight;
+  const cleanedChildren: MdastNode[] = [];
+
+  for (const child of children) {
+    if (child.type === "html" && typeof child.value === "string") {
+      const hlMatch = child.value.match(HL_COMMENT_REGEX);
+      if (hlMatch) {
+        customHighlight = hlMatch[1].toLowerCase();
+        continue;
+      }
+      if (PURE_HTML_COMMENT_REGEX.test(child.value)) {
+        continue;
+      }
+    }
+    cleanedChildren.push(child);
+  }
+
+  return { customHighlight, cleanedChildren };
+}
+
+function convertHeadingNode(
+  node: MdastNode,
+  ctx: DocxBodyConversionContext,
+  pendingHighlight: string | null
+): Paragraph {
+  const rawDepth = typeof node.depth === "number" ? node.depth : 1;
+  const level = Math.max(1, Math.min(6, Math.trunc(rawDepth))) as
+    | 1
+    | 2
+    | 3
+    | 4
+    | 5
+    | 6;
+
+  const { customHighlight, cleanedChildren } =
+    extractHeadingHighlightAndCleanChildren(
+      node.children ?? [],
+      pendingHighlight
+    );
+  const spec = resolveDocxHeadingStyle(level, ctx.theme, customHighlight);
+
+  const headingStyle: InlineRunStyle = {
+    font: ctx.theme.fonts.heading,
+    size: spec.sizeHalfPt,
+    color: spec.color,
+    bold: true,
+  };
+
+  const runs = convertInlineNodes(cleanedChildren, headingStyle, ctx);
+
+  const border: Record<string, unknown> = {};
+  if (spec.leftBorder) border.left = spec.leftBorder;
+  if (spec.bottomBorder) border.bottom = spec.bottomBorder;
+
+  return new Paragraph({
+    heading: HEADING_LEVEL_MAP[level],
+    keepNext: true,
+    spacing: {
+      before: spec.spaceBeforeTwips,
+      after: spec.spaceAfterTwips,
+      line: ctx.theme.lineSpacing,
+    },
+    shading: spec.shading,
+    border: Object.keys(border).length > 0 ? border : undefined,
+    children: runs,
+  });
+}
+
+function splitParagraphByPageBreaks(children: readonly MdastNode[]): Array<
+  | { kind: "pagebreak" }
+  | { kind: "nodes"; nodes: MdastNode[] }
+> {
+  const segments: Array<
+    { kind: "pagebreak" } | { kind: "nodes"; nodes: MdastNode[] }
+  > = [];
+  let current: MdastNode[] = [];
+
+  const flushCurrent = () => {
+    const meaningful = current.filter(
+      (n) => !(n.type === "text" && (!n.value || n.value.trim() === ""))
+    );
+    if (meaningful.length > 0) {
+      segments.push({ kind: "nodes", nodes: current });
+    }
+    current = [];
+  };
+
+  for (const child of children) {
+    if (
+      child.type === "html" &&
+      typeof child.value === "string" &&
+      PAGEBREAK_COMMENT_REGEX.test(child.value)
+    ) {
+      flushCurrent();
+      segments.push({ kind: "pagebreak" });
+      continue;
+    }
+
+    if (child.type === "text" && typeof child.value === "string") {
+      const lines = child.value.split(/\r?\n/);
+      if (lines.some((line) => NEWPAGE_LINE_REGEX.test(line))) {
+        let bufferLines: string[] = [];
+        const flushLines = () => {
+          const joined = bufferLines.join("\n").trim();
+          if (joined) {
+            current.push({ ...child, value: joined });
+          }
+          bufferLines = [];
+        };
+        for (const line of lines) {
+          if (NEWPAGE_LINE_REGEX.test(line)) {
+            flushLines();
+            flushCurrent();
+            segments.push({ kind: "pagebreak" });
+          } else {
+            bufferLines.push(line);
+          }
+        }
+        flushLines();
+        continue;
+      }
+    }
+
+    current.push(child);
+  }
+
+  flushCurrent();
+  return segments;
+}
+
+function tryBuildStandaloneImageBlock(
+  nodes: readonly MdastNode[],
+  ctx: DocxBodyConversionContext
+): FileChild | null {
+  const nonEmpty = nodes.filter(
+    (n) => !(n.type === "text" && (!n.value || n.value.trim() === ""))
+  );
+  if (nonEmpty.length !== 1) return null;
+
+  const only = nonEmpty[0];
+  let src = "";
+  let alt = "";
+
+  if (only.type === "image") {
+    src = typeof only.url === "string" ? only.url : "";
+    alt = typeof only.alt === "string" ? only.alt : "";
+  } else if (only.type === "html" && typeof only.value === "string") {
+    const parsed = parseHtmlImgAttributes(only.value);
+    if (!parsed) return null;
+    src = parsed.src;
+    alt = parsed.alt;
+  } else {
+    return null;
+  }
+
+  const resolved = resolveDocxAssetDataUrl(src, ctx.assets);
+  const decoded = resolved.dataUrl
+    ? decodeDocxRasterDataUrl(resolved.dataUrl)
+    : null;
+
+  if (decoded) {
+    return new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 120, after: 160 },
+      children: [
+        buildDocxImageRun(
+          decoded,
+          ctx.theme.pageLayout.contentWidthPx,
+          alt || resolved.displayName
+        ),
+      ],
+    });
+  }
+
+  return buildUnresolvedImagePlaceholder(
+    resolved.displayName,
+    alt,
+    ctx.theme
+  );
+}
+
+function convertParagraphNode(
+  node: MdastNode,
+  ctx: DocxBodyConversionContext,
+  extra: {
+    indentLeftTwips?: number;
+    leftBorderColor?: string;
+    shadingFill?: string;
+    textColor?: string;
+    prefixText?: string;
+  } = {}
+): FileChild[] {
+  const segments = splitParagraphByPageBreaks(node.children ?? []);
+  const results: FileChild[] = [];
+
+  const bodyStyle: InlineRunStyle = {
+    font: ctx.theme.fonts.body,
+    size: ctx.theme.bodySizeHalfPt,
+    color: extra.textColor ?? ctx.theme.colors.text,
+  };
+
+  for (const seg of segments) {
+    if (seg.kind === "pagebreak") {
+      results.push(
+        new Paragraph({
+          children: [new PageBreak()],
+        })
+      );
+      continue;
+    }
+
+    if (!extra.prefixText && !extra.leftBorderColor) {
+      const standaloneImage = tryBuildStandaloneImageBlock(seg.nodes, ctx);
+      if (standaloneImage) {
+        results.push(standaloneImage);
+        continue;
+      }
+    }
+
+    const runs: ParagraphChild[] = [];
+    if (extra.prefixText) {
+      runs.push(
+        new TextRun({
+          text: extra.prefixText,
+          font: bodyStyle.font,
+          size: bodyStyle.size,
+          color: bodyStyle.color,
+        })
+      );
+    }
+    runs.push(...convertInlineNodes(seg.nodes, bodyStyle, ctx));
+    if (runs.length === 0) continue;
+
+    results.push(
+      new Paragraph({
+        spacing: {
+          after: 120,
+          line: ctx.theme.lineSpacing,
+        },
+        indent: extra.indentLeftTwips
+          ? { left: extra.indentLeftTwips }
+          : undefined,
+        border: extra.leftBorderColor
+          ? {
+              left: {
+                style: BorderStyle.SINGLE,
+                size: 18,
+                color: extra.leftBorderColor,
+                space: 10,
+              },
+            }
+          : undefined,
+        shading: extra.shadingFill
+          ? {
+              type: ShadingType.CLEAR,
+              color: "auto",
+              fill: extra.shadingFill,
+            }
+          : undefined,
+        children: runs,
+      })
+    );
+  }
+
+  return results;
+}
+
+function convertListNode(
+  node: MdastNode,
+  ctx: DocxBodyConversionContext,
+  depth = 0,
+  inheritedOrderedInstance?: number
+): FileChild[] {
+  const ordered = Boolean(node.ordered);
+  const clampedDepth = Math.min(5, Math.max(0, depth));
+  const reference = ordered
+    ? DOCX_ORDERED_NUMBERING_REF
+    : DOCX_BULLET_NUMBERING_REF;
+  const orderedInstance = ordered
+    ? (inheritedOrderedInstance ?? ++ctx.nextOrderedListInstance)
+    : undefined;
+  const bodyStyle: InlineRunStyle = {
+    font: ctx.theme.fonts.body,
+    size: ctx.theme.bodySizeHalfPt,
+    color: ctx.theme.colors.text,
+  };
+
+  const results: FileChild[] = [];
+  for (const item of node.children ?? []) {
+    if (item.type !== "listItem") continue;
+    const isTaskItem = typeof item.checked === "boolean";
+    const taskPrefix =
+      item.checked === true
+        ? "\u2611 "
+        : item.checked === false
+          ? "\u2610 "
+          : "";
+
+    let emittedFirstParagraph = false;
+    for (const child of item.children ?? []) {
+      if (child.type === "paragraph") {
+        const runs: ParagraphChild[] = [];
+        if (!emittedFirstParagraph && taskPrefix) {
+          runs.push(
+            new TextRun({
+              text: taskPrefix,
+              font: bodyStyle.font,
+              size: bodyStyle.size,
+              color: bodyStyle.color,
+            })
+          );
+        }
+        runs.push(...convertInlineNodes(child.children ?? [], bodyStyle, ctx));
+        const useNumbering = !emittedFirstParagraph && !isTaskItem;
+        results.push(
+          new Paragraph({
+            numbering: useNumbering
+              ? orderedInstance !== undefined
+                ? { reference, level: clampedDepth, instance: orderedInstance }
+                : { reference, level: clampedDepth }
+              : undefined,
+            indent: !useNumbering
+              ? { left: 360 * (clampedDepth + 1) }
+              : undefined,
+            spacing: {
+              after: 60,
+              line: ctx.theme.lineSpacing,
+            },
+            children: runs,
+          })
+        );
+        emittedFirstParagraph = true;
+      } else if (child.type === "list") {
+        results.push(
+          ...convertListNode(
+            child,
+            ctx,
+            depth + 1,
+            child.ordered ? orderedInstance : undefined
+          )
+        );
+      } else {
+        results.push(...convertBlockNode(child, ctx, null));
+      }
+    }
+  }
+
+  return results;
+}
+
+function convertCodeBlockNode(
+  node: MdastNode,
+  ctx: DocxBodyConversionContext
+): Paragraph {
+  const codeText = typeof node.value === "string" ? node.value : "";
+  const codeStyle: InlineRunStyle = {
+    font: ctx.theme.fonts.mono,
+    size: Math.max(16, ctx.theme.bodySizeHalfPt - 2),
+    color: ctx.theme.colors.text,
+  };
+  const border = {
+    style: BorderStyle.SINGLE,
+    size: 4,
+    color: ctx.theme.colors.border,
+    space: 6,
+  };
+
+  return new Paragraph({
+    spacing: { before: 100, after: 140, line: 276 },
+    shading: {
+      type: ShadingType.CLEAR,
+      color: "auto",
+      fill: ctx.theme.colors.bgSubtle,
+    },
+    border: {
+      top: border,
+      bottom: border,
+      left: border,
+      right: border,
+    },
+    children: buildTextRunsFromString(codeText, codeStyle),
+  });
+}
+
+function convertBasicTableNode(
+  node: MdastNode,
+  ctx: DocxBodyConversionContext
+): Table | null {
+  const rows = (node.children ?? []).filter((r) => r.type === "tableRow");
+  if (rows.length === 0) return null;
+
+  const colCount = rows.reduce((max, row) => {
+    const count = (row.children ?? []).filter((c) => c.type === "tableCell").length;
+    return Math.max(max, count);
+  }, 0);
+  if (colCount === 0) return null;
+
+  const colWidth = Math.max(
+    1,
+    Math.floor(ctx.theme.pageLayout.contentWidthTwips / colCount)
+  );
+  const columnWidths = Array.from({ length: colCount }, () => colWidth);
+
+  const alignList = node.align ?? [];
+  const cellBorder = {
+    style: BorderStyle.SINGLE,
+    size: 4,
+    color: ctx.theme.colors.border,
+  };
+
+  const tableRows = rows.map((row, rowIndex) => {
+    const isHeader = rowIndex === 0;
+    const cells = (row.children ?? []).filter((c) => c.type === "tableCell");
+    return new TableRow({
+      tableHeader: isHeader,
+      children: cells.map((cell, colIndex) => {
+        const align = alignList[colIndex];
+        const alignment =
+          align === "center"
+            ? AlignmentType.CENTER
+            : align === "right"
+              ? AlignmentType.RIGHT
+              : AlignmentType.LEFT;
+        const cellStyle: InlineRunStyle = {
+          font: ctx.theme.fonts.body,
+          size: Math.max(16, ctx.theme.bodySizeHalfPt - 1),
+          color: isHeader ? ctx.theme.colors.primary : ctx.theme.colors.text,
+          bold: isHeader,
+        };
+        const runs = convertInlineNodes(cell.children ?? [], cellStyle, ctx);
+        return new TableCell({
+          shading: isHeader
+            ? {
+                type: ShadingType.CLEAR,
+                color: "auto",
+                fill: ctx.theme.colors.bgSubtle,
+              }
+            : undefined,
+          borders: {
+            top: cellBorder,
+            bottom: cellBorder,
+            left: cellBorder,
+            right: cellBorder,
+          },
+          margins: { top: 80, bottom: 80, left: 120, right: 120 },
+          children: [
+            new Paragraph({
+              alignment,
+              spacing: { after: 0 },
+              children: runs,
+            }),
+          ],
+        });
+      }),
+    });
+  });
+
+  return new Table({
+    width: {
+      size: 100,
+      type: WidthType.PERCENTAGE,
+    },
+    columnWidths,
+    rows: tableRows,
+  });
+}
+
+function convertBlockNode(
+  node: MdastNode,
+  ctx: DocxBodyConversionContext,
+  pendingHighlight: string | null
+): FileChild[] {
+  switch (node.type) {
+    case "yaml":
+    case "footnoteDefinition":
+    case "definition":
+      return [];
+    case "heading":
+      return [convertHeadingNode(node, ctx, pendingHighlight)];
+    case "paragraph":
+      return convertParagraphNode(node, ctx);
+    case "list":
+      return convertListNode(node, ctx, 0);
+    case "blockquote": {
+      const out: FileChild[] = [];
+      for (const child of node.children ?? []) {
+        if (child.type === "paragraph") {
+          out.push(
+            ...convertParagraphNode(child, ctx, {
+              indentLeftTwips: 360,
+              leftBorderColor: ctx.theme.colors.accent,
+              shadingFill: ctx.theme.colors.bgSubtle,
+              textColor: ctx.theme.colors.muted,
+            })
+          );
+        } else {
+          out.push(...convertBlockNode(child, ctx, null));
+        }
+      }
+      return out;
+    }
+    case "code":
+      return [convertCodeBlockNode(node, ctx)];
+    case "thematicBreak":
+      return [
+        new Paragraph({
+          spacing: { before: 160, after: 160 },
+          border: {
+            bottom: {
+              style: BorderStyle.SINGLE,
+              size: 6,
+              color: ctx.theme.colors.border,
+              space: 4,
+            },
+          },
+          children: [],
+        }),
+      ];
+    case "table": {
+      const table = convertBasicTableNode(node, ctx);
+      return table ? [table] : [];
+    }
+    case "html": {
+      const raw = typeof node.value === "string" ? node.value.trim() : "";
+      if (!raw) return [];
+      if (PAGEBREAK_COMMENT_REGEX.test(raw)) {
+        return [new Paragraph({ children: [new PageBreak()] })];
+      }
+      if (PURE_HTML_COMMENT_REGEX.test(raw)) {
+        return [];
+      }
+      const imgAttrs = parseHtmlImgAttributes(raw);
+      if (imgAttrs) {
+        const resolved = resolveDocxAssetDataUrl(imgAttrs.src, ctx.assets);
+        const decoded = resolved.dataUrl
+          ? decodeDocxRasterDataUrl(resolved.dataUrl)
+          : null;
+        if (decoded) {
+          return [
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 120, after: 160 },
+              children: [
+                buildDocxImageRun(
+                  decoded,
+                  ctx.theme.pageLayout.contentWidthPx,
+                  imgAttrs.alt || resolved.displayName
+                ),
+              ],
+            }),
+          ];
+        }
+        return [
+          buildUnresolvedImagePlaceholder(
+            resolved.displayName,
+            imgAttrs.alt,
+            ctx.theme
+          ),
+        ];
+      }
+      return [];
+    }
+    default:
+      return [];
+  }
+}
+
+export function convertMdastToDocxBlocks(
+  root: MdastNode,
+  ctx: DocxBodyConversionContext
+): FileChild[] {
+  const blocks: FileChild[] = [];
+  let pendingHighlight: string | null = null;
+
+  for (const child of root.children ?? []) {
+    if (child.type === "html" && typeof child.value === "string") {
+      const hlMatch = child.value.match(HL_COMMENT_REGEX);
+      if (hlMatch && PURE_HTML_COMMENT_REGEX.test(child.value)) {
+        pendingHighlight = hlMatch[1].toLowerCase();
+        continue;
+      }
+    }
+
+    blocks.push(...convertBlockNode(child, ctx, pendingHighlight));
+    pendingHighlight = null;
+  }
+
+  return blocks;
+}

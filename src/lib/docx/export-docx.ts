@@ -1,0 +1,193 @@
+import {
+  Document,
+  Packer,
+  Paragraph,
+  SectionType,
+  type FileChild,
+  type ISectionOptions,
+} from "docx";
+import { parseMarkdownDocument } from "@/lib/frontmatter";
+import { parseDocumentZones, type DocumentZone } from "@/lib/document-zones";
+import {
+  hasExplicitDocumentZones,
+  resolvePageNumberingConfig,
+} from "@/lib/page-numbering";
+import type { Locale } from "@/lib/i18n";
+import {
+  buildDocxNumberingConfig,
+  collectFootnoteDefinitions,
+  convertMdastToDocxBlocks,
+  parseMarkdownToMdast,
+  type DocxBodyConversionContext,
+} from "./convert-body";
+import {
+  buildDocxFooter,
+  buildDocxHeader,
+  buildSectionPageNumbersProperty,
+} from "./header-footer";
+import { resolveDocxTheme } from "./theme";
+
+export interface ExportDocxOptions {
+  locale?: Locale;
+}
+
+function buildSectionChildren(
+  markdownSlice: string,
+  ctx: DocxBodyConversionContext
+): FileChild[] {
+  const mdast = parseMarkdownToMdast(markdownSlice);
+  const blocks = convertMdastToDocxBlocks(mdast, ctx);
+  return blocks.length > 0 ? blocks : [new Paragraph({ children: [] })];
+}
+
+/**
+ * Builds a `docx` Document instance from Skopos Markdown + client-side assets.
+ *
+ * - Uses `features: { updateFields: true }` so Word refreshes page fields on open.
+ * - Splits into separate Word sections per zone when `<!-- frontmatter -->` /
+ *   `<!-- mainmatter -->` / `<!-- backmatter -->` directives are present.
+ */
+export function buildDocxDocument(
+  markdown: string,
+  assets: Record<string, string> = {},
+  options: ExportDocxOptions = {}
+): Document {
+  const locale = options.locale ?? "ja";
+  const parsed = parseMarkdownDocument(markdown);
+  const fm = parsed.frontmatter;
+  const theme = resolveDocxTheme(fm, locale);
+  const zones = parseDocumentZones(parsed.body);
+  const useExplicitZones = hasExplicitDocumentZones(zones);
+  const zoneRules = resolvePageNumberingConfig(fm);
+
+  // Pre-collect all footnote definitions from the full document body so references
+  // in an earlier zone can resolve definitions placed at the end of the document.
+  const fullBodyMdast = parseMarkdownToMdast(parsed.body);
+  const footnoteDefinitions = collectFootnoteDefinitions(fullBodyMdast);
+
+  const conversionCtx: DocxBodyConversionContext = {
+    theme,
+    assets,
+    footnoteDefinitions,
+    footnotes: {},
+    nextFootnoteId: 0,
+    nextOrderedListInstance: 0,
+  };
+
+  const sections: ISectionOptions[] = [];
+
+  if (useExplicitZones) {
+    const activeZones: DocumentZone[] = zones.filter(
+      (z) => z.content.trim().length > 0
+    );
+    const effectiveZones = activeZones.length > 0 ? activeZones : zones;
+
+    effectiveZones.forEach((zoneItem, idx) => {
+      const rule = zoneRules[zoneItem.zone];
+      const isFirst = idx === 0;
+      const children = buildSectionChildren(zoneItem.content, conversionCtx);
+
+      sections.push({
+        properties: {
+          type: isFirst ? undefined : SectionType.NEXT_PAGE,
+          page: {
+            size: theme.pageLayout.size,
+            margin: theme.pageLayout.margin,
+            pageNumbers: buildSectionPageNumbersProperty(rule, isFirst),
+          },
+        },
+        headers: {
+          default: buildDocxHeader(fm, theme, {
+            zone: zoneItem.zone,
+            pageNumberRule: rule,
+            isFirstNumberedSection: isFirst,
+          }),
+        },
+        footers: {
+          default: buildDocxFooter(fm, theme, {
+            zone: zoneItem.zone,
+            pageNumberRule: rule,
+            isFirstNumberedSection: isFirst,
+          }),
+        },
+        children,
+      });
+    });
+  } else {
+    const mainRule = zoneRules.main;
+    const blocks = convertMdastToDocxBlocks(fullBodyMdast, conversionCtx);
+    const children = blocks.length > 0 ? blocks : [new Paragraph({ children: [] })];
+    sections.push({
+      properties: {
+        page: {
+          size: theme.pageLayout.size,
+          margin: theme.pageLayout.margin,
+          pageNumbers: buildSectionPageNumbersProperty(mainRule, true),
+        },
+      },
+      headers: {
+        default: buildDocxHeader(fm, theme, {
+          zone: null,
+          pageNumberRule: mainRule,
+          isFirstNumberedSection: true,
+        }),
+      },
+      footers: {
+        default: buildDocxFooter(fm, theme, {
+          zone: null,
+          pageNumberRule: mainRule,
+          isFirstNumberedSection: true,
+        }),
+      },
+      children,
+    });
+  }
+
+  return new Document({
+    title: fm.title || undefined,
+    creator: fm.author || "Skopos Publisher",
+    features: {
+      updateFields: true,
+    },
+    numbering: buildDocxNumberingConfig(theme),
+    footnotes:
+      Object.keys(conversionCtx.footnotes).length > 0
+        ? conversionCtx.footnotes
+        : undefined,
+    styles: {
+      default: {
+        document: {
+          run: {
+            font: theme.fonts.body,
+            size: theme.bodySizeHalfPt,
+            color: theme.colors.text,
+          },
+          paragraph: {
+            spacing: {
+              line: theme.lineSpacing,
+            },
+          },
+        },
+      },
+    },
+    sections,
+  });
+}
+
+export async function exportMarkdownToDocxBlob(
+  markdown: string,
+  assets: Record<string, string> = {},
+  options: ExportDocxOptions = {}
+): Promise<Blob> {
+  const doc = buildDocxDocument(markdown, assets, options);
+  return Packer.toBlob(doc);
+}
+
+export async function exportMarkdownToDocxBuffer(
+  markdown: string,
+  assets: Record<string, string> = {},
+  options: ExportDocxOptions = {}
+): Promise<Buffer> {
+  const doc = buildDocxDocument(markdown, assets, options);
+  return Packer.toBuffer(doc);
+}

@@ -104,4 +104,41 @@ describe("TopToolbar accessibility & motion preferences", () => {
     expect(screen.getByRole("button", { name: "前面へ" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "メインに戻す" })).toBeTruthy();
   });
+
+  it("renders Word export button with busy/disabled state when onExportDocx is provided (#97)", () => {
+    const onExportDocx = vi.fn();
+    const { rerender } = renderToolbar({
+      onExportDocx,
+      isExportingDocx: false,
+    });
+
+    const btn = screen.getByRole("button", { name: "Word出力" });
+    expect(btn).toBeTruthy();
+    expect((btn as HTMLButtonElement).disabled).toBe(false);
+    btn.click();
+    expect(onExportDocx).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TopToolbar
+        title="サンプル文書"
+        saveStatus="saved"
+        viewMode="split"
+        onViewModeChange={vi.fn()}
+        onImportMarkdown={vi.fn()}
+        onImportFolder={vi.fn()}
+        onExportMarkdown={vi.fn()}
+        onExportDocx={onExportDocx}
+        isExportingDocx={true}
+        onPrint={vi.fn()}
+        isSidebarOpen={true}
+        onToggleSidebar={vi.fn()}
+        isSettingsOpen={false}
+        onToggleSettings={vi.fn()}
+      />
+    );
+
+    const busyBtn = screen.getByRole("button", { name: "Word生成中..." });
+    expect((busyBtn as HTMLButtonElement).disabled).toBe(true);
+    expect(busyBtn.getAttribute("aria-busy")).toBe("true");
+  });
 });

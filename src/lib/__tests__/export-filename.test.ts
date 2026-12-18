@@ -168,4 +168,16 @@ confidential_mode: "none"
     expect(resolveFilenamePresetId("{title}")).toBe("title-only");
     expect(resolveFilenamePresetId("{date}-{recipient}-{title}")).toBe("custom");
   });
+
+  it("supports .docx extension using the shared export filename rules (#97)", () => {
+    const md = `---
+title: "ヒアリングシート"
+date: "2026-12-18"
+confidential_mode: "none"
+---
+`;
+    expect(buildExportFilename(md, "docx", { now: FIXED_NOW })).toBe(
+      "20261218_ヒアリングシート.docx"
+    );
+  });
 });
