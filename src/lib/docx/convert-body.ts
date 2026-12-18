@@ -29,6 +29,10 @@ import {
   convertTableNode,
   extractColWidthsDirectiveSpec,
 } from "./convert-table";
+import {
+  buildTextRunsWithBadges, inferHeadingHighlightFromBadges, normalizeHeadingHighlightKind,
+  tryConsumeDirectiveBlock, tryConvertCalloutBlock,
+} from "./convert-blocks";
 
 export interface MdastNode {
   type: string;
@@ -320,7 +324,7 @@ function convertInlineNodes(
     switch (node.type) {
       case "text": {
         if (typeof node.value === "string" && node.value.length > 0) {
-          out.push(...buildTextRunsFromString(node.value, style));
+          out.push(...buildTextRunsWithBadges(node.value, style, buildTextRunsFromString));
         }
         break;
       }
@@ -553,7 +557,10 @@ function convertHeadingNode(
       node.children ?? [],
       pendingHighlight
     );
-  const spec = resolveDocxHeadingStyle(level, ctx.theme, customHighlight);
+  const resolvedHighlight =
+    normalizeHeadingHighlightKind(customHighlight) ??
+    (level <= 3 ? inferHeadingHighlightFromBadges(cleanedChildren) : null);
+  const spec = resolveDocxHeadingStyle(level, ctx.theme, resolvedHighlight);
 
   const headingStyle: InlineRunStyle = {
     font: ctx.theme.fonts.heading,
@@ -931,6 +938,11 @@ function convertBlockNode(
     case "list":
       return convertListNode(node, ctx, 0);
     case "blockquote": {
+      const callout = tryConvertCalloutBlock(node, ctx, {
+        renderInlineNodes: (inlineNodes, style) => convertInlineNodes(inlineNodes, style, ctx),
+        renderBlocks: (blockNodes) => convertBlockList(blockNodes, ctx),
+      });
+      if (callout) return [callout];
       const out: FileChild[] = [];
       let nestedColWidthsSpec: string | null = null;
       for (const child of node.children ?? []) {
@@ -1027,15 +1039,25 @@ function convertBlockNode(
   }
 }
 
-export function convertMdastToDocxBlocks(
-  root: MdastNode,
-  ctx: DocxBodyConversionContext
-): FileChild[] {
+function convertBlockList(children: readonly MdastNode[], ctx: DocxBodyConversionContext): FileChild[] {
   const blocks: FileChild[] = [];
   let pendingHighlight: string | null = null;
   let pendingColWidthsSpec: string | null = null;
+  const callbacks = {
+    renderInlineNodes: (nodes: readonly MdastNode[], style: InlineRunStyle) => convertInlineNodes(nodes, style, ctx),
+    renderBlocks: (nodes: readonly MdastNode[]) => convertBlockList(nodes, ctx),
+  };
 
-  for (const child of root.children ?? []) {
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    const special = tryConsumeDirectiveBlock(children, i, ctx, callbacks);
+    if (special) {
+      blocks.push(...special.blocks);
+      i = special.nextIndex;
+      pendingHighlight = null;
+      pendingColWidthsSpec = null;
+      continue;
+    }
     if (child.type === "html" && typeof child.value === "string") {
       const hlMatch = child.value.match(HL_COMMENT_REGEX);
       if (hlMatch && PURE_HTML_COMMENT_REGEX.test(child.value)) {
@@ -1059,4 +1081,11 @@ export function convertMdastToDocxBlocks(
   }
 
   return blocks;
+}
+
+export function convertMdastToDocxBlocks(
+  root: MdastNode,
+  ctx: DocxBodyConversionContext
+): FileChild[] {
+  return convertBlockList(root.children ?? [], ctx);
 }

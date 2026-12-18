@@ -137,6 +137,7 @@ const CUSTOM_HL_PALETTE: Record<
   low: { fill: "F0FDF4", solidFill: "15803D", text: "15803D", border: "16A34A" },
   success: { fill: "F0FDF4", solidFill: "15803D", text: "15803D", border: "16A34A" },
   info: { fill: "EFF6FF", solidFill: "1D4ED8", text: "1D4ED8", border: "2563EB" },
+  scoping: { fill: "F5F3FF", solidFill: "6D28D9", text: "6D28D9", border: "7C3AED" },
   neutral: { fill: "F8FAFC", solidFill: "334155", text: "334155", border: "64748B" },
 };
 
@@ -326,8 +327,15 @@ export function resolveDocxHeadingStyle(
     return base;
   }
 
-  if (normalizedCustom && CUSTOM_HL_PALETTE[normalizedCustom]) {
-    const palette = CUSTOM_HL_PALETTE[normalizedCustom];
+  const customPalette =
+    normalizedCustom === "primary"
+      ? { fill: mixHexWithWhite(theme.colors.primary, 0.1), solidFill: theme.colors.primary, text: theme.colors.primary, border: theme.colors.primary }
+      : normalizedCustom === "accent"
+        ? { fill: mixHexWithWhite(theme.colors.accent, 0.1), solidFill: theme.colors.accent, text: theme.colors.primary, border: theme.colors.accent }
+        : normalizedCustom ? CUSTOM_HL_PALETTE[normalizedCustom] : undefined;
+
+  if (customPalette) {
+    const palette = customPalette;
     if (hlMode === "solid" && level === 1) {
       return {
         ...base,
