@@ -150,6 +150,15 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
   },
 }));
 
+const mockExportMarkdownToDocxBlob = vi.fn(
+  async () => new Blob(["docx"], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })
+);
+
+vi.mock("@/lib/docx/export-docx", () => ({
+  exportMarkdownToDocxBlob: (...args: unknown[]) =>
+    mockExportMarkdownToDocxBlob(...args),
+}));
+
 vi.mock("@/components/EditorPane", () => ({
   EditorPane: (props: { jumpRequest?: { line: number; requestId: number } | null }) => {
     latestEditorJumpRequest = props.jumpRequest;
@@ -690,5 +699,70 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
     fireEvent.click(screen.getByRole("button", { name: "PDF出力 / 印刷" }));
     expect(printSpy).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/出力前プリフライトチェック/)).toBeNull();
+  });
+
+  it("shows TOC field-update completion notice after Word export only when toc is true (#102)", async () => {
+    mockExportMarkdownToDocxBlob.mockClear();
+    const createObjectUrlSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:mock-docx");
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    try {
+      mockMarkdown = [
+        "---",
+        'title: "目次あり文書"',
+        "toc: true",
+        "toc_depth: 2",
+        "---",
+        "",
+        "# 第1章",
+        "本文です。",
+      ].join("\n");
+
+      render(<Workspace />);
+      fireEvent.click(screen.getByRole("button", { name: "Word出力" }));
+
+      await waitFor(() => {
+        expect(mockExportMarkdownToDocxBlob).toHaveBeenCalledTimes(1);
+      });
+      expect(await screen.findByText("Word出力完了")).toBeTruthy();
+      expect(
+        screen.getByText(/Word で開いてフィールド更新してください/)
+      ).toBeTruthy();
+
+      cleanup();
+      mockExportMarkdownToDocxBlob.mockClear();
+
+      mockMarkdown = [
+        "---",
+        'title: "目次なし文書"',
+        "toc: false",
+        "---",
+        "",
+        "# 第1章",
+        "本文です。",
+      ].join("\n");
+
+      render(<Workspace />);
+      fireEvent.click(screen.getByRole("button", { name: "Word出力" }));
+
+      await waitFor(() => {
+        expect(mockExportMarkdownToDocxBlob).toHaveBeenCalledTimes(1);
+      });
+      expect(screen.queryByText("Word出力完了")).toBeNull();
+      expect(
+        screen.queryByText(/Word で開いてフィールド更新してください/)
+      ).toBeNull();
+    } finally {
+      createObjectUrlSpy.mockRestore();
+      revokeObjectUrlSpy.mockRestore();
+      anchorClickSpy.mockRestore();
+    }
   });
 });

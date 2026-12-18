@@ -48,7 +48,8 @@ function extractTables(docXml: string): string[] {
 }
 
 function extractParagraphs(docXml: string): string[] {
-  return docXml.match(/<w:p\b[\s\S]*?<\/w:p>/g) ?? [];
+  const withoutTocSdt = docXml.replace(/<w:sdt>[\s\S]*?<\/w:sdt>/g, "");
+  return withoutTocSdt.match(/<w:p\b[\s\S]*?<\/w:p>/g) ?? [];
 }
 
 describe("docx Phase 2 block conversions (#100)", () => {

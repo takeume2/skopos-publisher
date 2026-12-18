@@ -1343,6 +1343,9 @@ export function Workspace() {
 
     try {
       const input = printEvalInputRef.current;
+      const parsedDoc = parseMarkdownDocument(input.markdown, {
+        fallbackLang: input.locale,
+      });
       const { exportMarkdownToDocxBlob } = await import(
         "@/lib/docx/export-docx"
       );
@@ -1354,6 +1357,13 @@ export function Workspace() {
         fallbackFilename: input.importedFilename,
       });
       downloadBlobFile(filename, blob);
+      if (isMountedRef.current && parsedDoc.frontmatter.toc) {
+        setModalState({
+          kind: "notice",
+          title: dict.exportDocx.completedTitle,
+          message: dict.exportDocx.tocUpdateNotice,
+        });
+      }
     } catch (error) {
       if (isMountedRef.current) {
         const message =
@@ -1372,7 +1382,12 @@ export function Workspace() {
         setIsExportingDocx(false);
       }
     }
-  }, [dict.exportDocx.errorFallback, dict.exportDocx.errorTitle]);
+  }, [
+    dict.exportDocx.completedTitle,
+    dict.exportDocx.errorFallback,
+    dict.exportDocx.errorTitle,
+    dict.exportDocx.tocUpdateNotice,
+  ]);
 
   const handleExportDocx = useCallback(() => {
     if (isExportingDocxRef.current) return;

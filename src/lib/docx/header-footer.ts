@@ -82,6 +82,18 @@ export function expandStaticMarginVariables(
     .replaceAll("{date}", frontmatter.date);
 }
 
+export function resolveConfidentialLabel(
+  frontmatter: DocumentFrontmatter
+): string | null {
+  if (
+    frontmatter.confidential_mode !== "standard" &&
+    frontmatter.confidential_mode !== "strict"
+  ) {
+    return null;
+  }
+  return frontmatter.confidential_label.trim() || "CONFIDENTIAL";
+}
+
 /**
  * Expands a margin template into docx TextRun children.
  * `{page}` becomes `PageNumber.CURRENT` (PAGE field) and `{pages}` ALWAYS becomes
@@ -95,6 +107,8 @@ export function buildMarginTemplateRuns(
   options: {
     suppressPageNumber?: boolean;
     pagePrefix?: string;
+    confidentialLabel?: string | null;
+    confidentialPosition?: "prefix" | "suffix";
   } = {}
 ): ParagraphChild[] {
   const effectiveTemplate = options.suppressPageNumber
@@ -102,28 +116,36 @@ export function buildMarginTemplateRuns(
     : template;
 
   const expanded = expandStaticMarginVariables(effectiveTemplate, frontmatter);
-  if (!expanded.trim()) return [];
-
+  const confLabel = options.confidentialLabel ?? null;
   const runStyle = {
     font: theme.fonts.body,
     size: 17, // 8.5pt
     color: theme.colors.muted,
   };
+  if (!expanded.trim()) {
+    return confLabel ? [new TextRun({ ...runStyle, text: confLabel })] : [];
+  }
+  const confPos = options.confidentialPosition ?? "prefix";
+  const prefixText = confLabel && confPos === "prefix" ? `${confLabel} | ` : "";
+  const suffixText = confLabel && confPos === "suffix" ? ` | ${confLabel}` : "";
+  const trimmedExpanded = confLabel ? expanded.trim() : expanded;
 
   const runs: ParagraphChild[] = [];
   const prefix = options.pagePrefix ?? "";
   let lastIndex = 0;
   PAGE_TOKEN_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
+  let prependedPrefix = false;
 
-  while ((match = PAGE_TOKEN_REGEX.exec(expanded)) !== null) {
-    if (match.index > lastIndex) {
+  while ((match = PAGE_TOKEN_REGEX.exec(trimmedExpanded)) !== null) {
+    if (match.index > lastIndex || (prefixText && !prependedPrefix)) {
       runs.push(
         new TextRun({
           ...runStyle,
-          text: expanded.slice(lastIndex, match.index),
+          text: `${!prependedPrefix ? prefixText : ""}${trimmedExpanded.slice(lastIndex, match.index)}`,
         })
       );
+      prependedPrefix = true;
     }
 
     const token = match[1];
@@ -149,11 +171,11 @@ export function buildMarginTemplateRuns(
     lastIndex = match.index + match[0].length;
   }
 
-  if (lastIndex < expanded.length) {
+  if (lastIndex < trimmedExpanded.length || suffixText) {
     runs.push(
       new TextRun({
         ...runStyle,
-        text: expanded.slice(lastIndex),
+        text: `${!prependedPrefix ? prefixText : ""}${trimmedExpanded.slice(lastIndex)}${suffixText}`,
       })
     );
   }
@@ -251,16 +273,7 @@ export function buildDocxHeader(
     return new Header({ children: [new Paragraph({ children: [] })] });
   }
 
-  const isConfidential =
-    frontmatter.confidential_mode === "standard" ||
-    frontmatter.confidential_mode === "strict";
-  const confLabel = frontmatter.confidential_label.trim() || "CONFIDENTIAL";
-  const rawHeaderRight = frontmatter.header_right.trim();
-  const effectiveHeaderRight = isConfidential
-    ? rawHeaderRight
-      ? `${confLabel} | ${rawHeaderRight}`
-      : confLabel
-    : frontmatter.header_right;
+  const confidentialLabel = resolveConfidentialLabel(frontmatter);
 
   const leftRuns = buildMarginTemplateRuns(
     frontmatter.header_left,
@@ -269,10 +282,15 @@ export function buildDocxHeader(
     { suppressPageNumber, pagePrefix }
   );
   const rightRuns = buildMarginTemplateRuns(
-    effectiveHeaderRight,
+    frontmatter.header_right,
     frontmatter,
     theme,
-    { suppressPageNumber, pagePrefix }
+    {
+      suppressPageNumber,
+      pagePrefix,
+      confidentialLabel,
+      confidentialPosition: "prefix",
+    }
   );
 
   const centerRuns: ParagraphChild[] = [];
@@ -330,22 +348,18 @@ export function buildDocxFooter(
     });
   }
 
-  const isConfidential =
-    frontmatter.confidential_mode === "standard" ||
-    frontmatter.confidential_mode === "strict";
-  const confLabel = frontmatter.confidential_label.trim() || "CONFIDENTIAL";
-  const rawFooterLeft = frontmatter.footer_left.trim();
-  const effectiveFooterLeft = isConfidential
-    ? rawFooterLeft
-      ? `${rawFooterLeft} | ${confLabel}`
-      : confLabel
-    : frontmatter.footer_left;
+  const confidentialLabel = resolveConfidentialLabel(frontmatter);
 
   const leftRuns = buildMarginTemplateRuns(
-    effectiveFooterLeft,
+    frontmatter.footer_left,
     frontmatter,
     theme,
-    { suppressPageNumber, pagePrefix }
+    {
+      suppressPageNumber,
+      pagePrefix,
+      confidentialLabel,
+      confidentialPosition: "suffix",
+    }
   );
   const rightRuns = buildMarginTemplateRuns(
     frontmatter.footer_right,

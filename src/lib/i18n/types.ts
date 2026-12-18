@@ -521,6 +521,8 @@ export interface LocaleDictionary {
     unresolvedDescription: string;
     confirmNormal: string;
     confirmWithWarnings: string;
+    completedTitle: string;
+    tocUpdateNotice: string;
     errorTitle: string;
     errorFallback: string;
   };
