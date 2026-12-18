@@ -9,11 +9,7 @@ import {
   PageBreak,
   Paragraph,
   ShadingType,
-  Table,
-  TableCell,
-  TableRow,
   TextRun,
-  WidthType,
   type FileChild,
   type INumberingOptions,
   type ParagraphChild,
@@ -29,6 +25,10 @@ import {
   resolveDocxAssetDataUrl,
 } from "./assets";
 import { resolveDocxHeadingStyle, type ResolvedDocxTheme } from "./theme";
+import {
+  convertTableNode,
+  extractColWidthsDirectiveSpec,
+} from "./convert-table";
 
 export interface MdastNode {
   type: string;
@@ -189,7 +189,7 @@ function parseHtmlImgAttributes(html: string): { src: string; alt: string } | nu
   return src ? { src, alt } : null;
 }
 
-interface InlineRunStyle {
+export interface InlineRunStyle {
   font: string;
   size: number;
   color: string;
@@ -813,7 +813,13 @@ function convertListNode(
           : "";
 
     let emittedFirstParagraph = false;
+    let pendingColWidthsSpec: string | null = null;
     for (const child of item.children ?? []) {
+      const colWidthsSpec = getColWidthsFromHtmlNode(child);
+      if (colWidthsSpec !== null) {
+        pendingColWidthsSpec = colWidthsSpec;
+        continue;
+      }
       if (child.type === "paragraph") {
         const runs: ParagraphChild[] = [];
         if (!emittedFirstParagraph && taskPrefix) {
@@ -856,8 +862,11 @@ function convertListNode(
           )
         );
       } else {
-        results.push(...convertBlockNode(child, ctx, null));
+        results.push(
+          ...convertBlockNode(child, ctx, null, pendingColWidthsSpec)
+        );
       }
+      pendingColWidthsSpec = null;
     }
   }
 
@@ -898,93 +907,17 @@ function convertCodeBlockNode(
   });
 }
 
-function convertBasicTableNode(
-  node: MdastNode,
-  ctx: DocxBodyConversionContext
-): Table | null {
-  const rows = (node.children ?? []).filter((r) => r.type === "tableRow");
-  if (rows.length === 0) return null;
-
-  const colCount = rows.reduce((max, row) => {
-    const count = (row.children ?? []).filter((c) => c.type === "tableCell").length;
-    return Math.max(max, count);
-  }, 0);
-  if (colCount === 0) return null;
-
-  const colWidth = Math.max(
-    1,
-    Math.floor(ctx.theme.pageLayout.contentWidthTwips / colCount)
-  );
-  const columnWidths = Array.from({ length: colCount }, () => colWidth);
-
-  const alignList = node.align ?? [];
-  const cellBorder = {
-    style: BorderStyle.SINGLE,
-    size: 4,
-    color: ctx.theme.colors.border,
-  };
-
-  const tableRows = rows.map((row, rowIndex) => {
-    const isHeader = rowIndex === 0;
-    const cells = (row.children ?? []).filter((c) => c.type === "tableCell");
-    return new TableRow({
-      tableHeader: isHeader,
-      children: cells.map((cell, colIndex) => {
-        const align = alignList[colIndex];
-        const alignment =
-          align === "center"
-            ? AlignmentType.CENTER
-            : align === "right"
-              ? AlignmentType.RIGHT
-              : AlignmentType.LEFT;
-        const cellStyle: InlineRunStyle = {
-          font: ctx.theme.fonts.body,
-          size: Math.max(16, ctx.theme.bodySizeHalfPt - 1),
-          color: isHeader ? ctx.theme.colors.primary : ctx.theme.colors.text,
-          bold: isHeader,
-        };
-        const runs = convertInlineNodes(cell.children ?? [], cellStyle, ctx);
-        return new TableCell({
-          shading: isHeader
-            ? {
-                type: ShadingType.CLEAR,
-                color: "auto",
-                fill: ctx.theme.colors.bgSubtle,
-              }
-            : undefined,
-          borders: {
-            top: cellBorder,
-            bottom: cellBorder,
-            left: cellBorder,
-            right: cellBorder,
-          },
-          margins: { top: 80, bottom: 80, left: 120, right: 120 },
-          children: [
-            new Paragraph({
-              alignment,
-              spacing: { after: 0 },
-              children: runs,
-            }),
-          ],
-        });
-      }),
-    });
-  });
-
-  return new Table({
-    width: {
-      size: 100,
-      type: WidthType.PERCENTAGE,
-    },
-    columnWidths,
-    rows: tableRows,
-  });
+function getColWidthsFromHtmlNode(node: MdastNode): string | null {
+  return node.type === "html" && typeof node.value === "string"
+    ? extractColWidthsDirectiveSpec(node.value)
+    : null;
 }
 
 function convertBlockNode(
   node: MdastNode,
   ctx: DocxBodyConversionContext,
-  pendingHighlight: string | null
+  pendingHighlight: string | null,
+  pendingColWidthsSpec: string | null = null
 ): FileChild[] {
   switch (node.type) {
     case "yaml":
@@ -999,7 +932,13 @@ function convertBlockNode(
       return convertListNode(node, ctx, 0);
     case "blockquote": {
       const out: FileChild[] = [];
+      let nestedColWidthsSpec: string | null = null;
       for (const child of node.children ?? []) {
+        const colWidthsSpec = getColWidthsFromHtmlNode(child);
+        if (colWidthsSpec !== null) {
+          nestedColWidthsSpec = colWidthsSpec;
+          continue;
+        }
         if (child.type === "paragraph") {
           out.push(
             ...convertParagraphNode(child, ctx, {
@@ -1010,8 +949,11 @@ function convertBlockNode(
             })
           );
         } else {
-          out.push(...convertBlockNode(child, ctx, null));
+          out.push(
+            ...convertBlockNode(child, ctx, null, nestedColWidthsSpec)
+          );
         }
+        nestedColWidthsSpec = null;
       }
       return out;
     }
@@ -1033,7 +975,11 @@ function convertBlockNode(
         }),
       ];
     case "table": {
-      const table = convertBasicTableNode(node, ctx);
+      const table = convertTableNode(node, ctx, {
+        colWidthsSpec: pendingColWidthsSpec,
+        renderInlineNodes: (inlineNodes, style) =>
+          convertInlineNodes(inlineNodes, style, ctx),
+      });
       return table ? [table] : [];
     }
     case "html": {
@@ -1087,18 +1033,29 @@ export function convertMdastToDocxBlocks(
 ): FileChild[] {
   const blocks: FileChild[] = [];
   let pendingHighlight: string | null = null;
+  let pendingColWidthsSpec: string | null = null;
 
   for (const child of root.children ?? []) {
     if (child.type === "html" && typeof child.value === "string") {
       const hlMatch = child.value.match(HL_COMMENT_REGEX);
       if (hlMatch && PURE_HTML_COMMENT_REGEX.test(child.value)) {
         pendingHighlight = hlMatch[1].toLowerCase();
+        pendingColWidthsSpec = null;
         continue;
       }
     }
+    const colWidthsSpec = getColWidthsFromHtmlNode(child);
+    if (colWidthsSpec !== null) {
+      pendingColWidthsSpec = colWidthsSpec;
+      pendingHighlight = null;
+      continue;
+    }
 
-    blocks.push(...convertBlockNode(child, ctx, pendingHighlight));
+    blocks.push(
+      ...convertBlockNode(child, ctx, pendingHighlight, pendingColWidthsSpec)
+    );
     pendingHighlight = null;
+    pendingColWidthsSpec = null;
   }
 
   return blocks;
