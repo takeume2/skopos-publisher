@@ -29,8 +29,7 @@ const MAX_IMAGE_HEIGHT_PX = 520;
 const DEFAULT_IMAGE_WIDTH_PX = 420;
 const DEFAULT_IMAGE_HEIGHT_PX = 240;
 
-const DATA_URL_IMAGE_REGEX =
-  /^data:image\/(png|jpe?g|gif|bmp|webp|svg\+xml)\s*(?:;[^,]*)?,\s*(.*)$/i;
+const DATA_URL_HEADER_REGEX = /^data:image\/(png|jpe?g|gif|bmp)(;[^,]*)?$/i;
 
 function decodeBase64ToBytes(base64: string): Uint8Array | null {
   const cleaned = base64.replace(/\s+/g, "");
@@ -153,18 +152,12 @@ function probeJpegDimensions(
 function probeRasterDimensions(
   type: SupportedDocxRasterType,
   bytes: Uint8Array
-): { width: number; height: number } {
-  let probed: { width: number; height: number } | null = null;
-  if (type === "png") probed = probePngDimensions(bytes);
-  else if (type === "jpg") probed = probeJpegDimensions(bytes);
-  else if (type === "gif") probed = probeGifDimensions(bytes);
-  else if (type === "bmp") probed = probeBmpDimensions(bytes);
-  return (
-    probed ?? {
-      width: DEFAULT_IMAGE_WIDTH_PX,
-      height: DEFAULT_IMAGE_HEIGHT_PX,
-    }
-  );
+): { width: number; height: number } | null {
+  if (type === "png") return probePngDimensions(bytes);
+  if (type === "jpg") return probeJpegDimensions(bytes);
+  if (type === "gif") return probeGifDimensions(bytes);
+  if (type === "bmp") return probeBmpDimensions(bytes);
+  return null;
 }
 
 export function scaleImageDimensions(
@@ -252,27 +245,34 @@ export function resolveDocxAssetDataUrl(
 export function decodeDocxRasterDataUrl(
   dataUrl: string
 ): DecodedDocxImage | null {
-  const match = dataUrl.trim().match(DATA_URL_IMAGE_REGEX);
-  if (!match) return null;
+  const trimmed = dataUrl.trim();
+  const commaIdx = trimmed.indexOf(",");
+  if (commaIdx === -1) return null;
 
-  const subtype = match[1].toLowerCase();
-  const payload = match[2];
-  const isBase64 = /;base64(?:;|,|$)/i.test(dataUrl.slice(0, dataUrl.indexOf(",") + 1));
+  const header = trimmed.slice(0, commaIdx).trim();
+  const payload = trimmed.slice(commaIdx + 1);
+  const headerMatch = header.match(DATA_URL_HEADER_REGEX);
+  if (!headerMatch) return null;
 
-  let rasterType: SupportedDocxRasterType | null = null;
+  const subtype = headerMatch[1].toLowerCase();
+  const params = headerMatch[2] ?? "";
+  const isBase64 = params
+    .split(";")
+    .some((part) => part.trim().toLowerCase() === "base64");
+  if (!isBase64) return null;
+
+  let rasterType: SupportedDocxRasterType;
   if (subtype === "png") rasterType = "png";
   else if (subtype === "jpeg" || subtype === "jpg") rasterType = "jpg";
   else if (subtype === "gif") rasterType = "gif";
-  else if (subtype === "bmp") rasterType = "bmp";
-
-  if (!rasterType || !isBase64) {
-    return null;
-  }
+  else rasterType = "bmp";
 
   const bytes = decodeBase64ToBytes(payload);
   if (!bytes || bytes.length === 0) return null;
 
   const dims = probeRasterDimensions(rasterType, bytes);
+  if (!dims) return null;
+
   return {
     type: rasterType,
     data: bytes,

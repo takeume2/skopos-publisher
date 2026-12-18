@@ -4,6 +4,7 @@ import {
   ExternalHyperlink,
   FootnoteReferenceRun,
   HeadingLevel,
+  ImageRun,
   LevelFormat,
   PageBreak,
   Paragraph,
@@ -56,6 +57,7 @@ export interface DocxBodyConversionContext {
   footnoteDefinitions: Map<string, MdastNode>;
   footnotes: Record<number, DocxFootnoteEntry>;
   nextFootnoteId: number;
+  nextOrderedListInstance: number;
 }
 
 export const DOCX_BULLET_NUMBERING_REF = "skopos-bullet-list";
@@ -388,16 +390,25 @@ function convertInlineNodes(
           ctx,
           options
         );
-        const textOnlyRuns = linkRuns.filter(
-          (child): child is TextRun => child instanceof TextRun
-        );
-        if (isSafeExternalUrl(node.url) && textOnlyRuns.length > 0) {
+        const hyperlinkChildren: ParagraphChild[] = [];
+        const trailingChildren: ParagraphChild[] = [];
+        for (const child of linkRuns) {
+          if (child instanceof TextRun || child instanceof ImageRun) {
+            hyperlinkChildren.push(child);
+          } else {
+            trailingChildren.push(child);
+          }
+        }
+        if (isSafeExternalUrl(node.url) && hyperlinkChildren.length > 0) {
           out.push(
             new ExternalHyperlink({
               link: node.url!.trim(),
-              children: textOnlyRuns,
+              children: hyperlinkChildren,
             })
           );
+          if (trailingChildren.length > 0) {
+            out.push(...trailingChildren);
+          }
         } else {
           out.push(...linkRuns);
         }
@@ -773,13 +784,17 @@ function convertParagraphNode(
 function convertListNode(
   node: MdastNode,
   ctx: DocxBodyConversionContext,
-  depth = 0
+  depth = 0,
+  inheritedOrderedInstance?: number
 ): FileChild[] {
   const ordered = Boolean(node.ordered);
   const clampedDepth = Math.min(5, Math.max(0, depth));
   const reference = ordered
     ? DOCX_ORDERED_NUMBERING_REF
     : DOCX_BULLET_NUMBERING_REF;
+  const orderedInstance = ordered
+    ? (inheritedOrderedInstance ?? ++ctx.nextOrderedListInstance)
+    : undefined;
   const bodyStyle: InlineRunStyle = {
     font: ctx.theme.fonts.body,
     size: ctx.theme.bodySizeHalfPt,
@@ -789,6 +804,7 @@ function convertListNode(
   const results: FileChild[] = [];
   for (const item of node.children ?? []) {
     if (item.type !== "listItem") continue;
+    const isTaskItem = typeof item.checked === "boolean";
     const taskPrefix =
       item.checked === true
         ? "\u2611 "
@@ -811,12 +827,15 @@ function convertListNode(
           );
         }
         runs.push(...convertInlineNodes(child.children ?? [], bodyStyle, ctx));
+        const useNumbering = !emittedFirstParagraph && !isTaskItem;
         results.push(
           new Paragraph({
-            numbering: !emittedFirstParagraph
-              ? { reference, level: clampedDepth }
+            numbering: useNumbering
+              ? orderedInstance !== undefined
+                ? { reference, level: clampedDepth, instance: orderedInstance }
+                : { reference, level: clampedDepth }
               : undefined,
-            indent: emittedFirstParagraph
+            indent: !useNumbering
               ? { left: 360 * (clampedDepth + 1) }
               : undefined,
             spacing: {
@@ -828,7 +847,14 @@ function convertListNode(
         );
         emittedFirstParagraph = true;
       } else if (child.type === "list") {
-        results.push(...convertListNode(child, ctx, depth + 1));
+        results.push(
+          ...convertListNode(
+            child,
+            ctx,
+            depth + 1,
+            child.ordered ? orderedInstance : undefined
+          )
+        );
       } else {
         results.push(...convertBlockNode(child, ctx, null));
       }
@@ -878,6 +904,18 @@ function convertBasicTableNode(
 ): Table | null {
   const rows = (node.children ?? []).filter((r) => r.type === "tableRow");
   if (rows.length === 0) return null;
+
+  const colCount = rows.reduce((max, row) => {
+    const count = (row.children ?? []).filter((c) => c.type === "tableCell").length;
+    return Math.max(max, count);
+  }, 0);
+  if (colCount === 0) return null;
+
+  const colWidth = Math.max(
+    1,
+    Math.floor(ctx.theme.pageLayout.contentWidthTwips / colCount)
+  );
+  const columnWidths = Array.from({ length: colCount }, () => colWidth);
 
   const alignList = node.align ?? [];
   const cellBorder = {
@@ -938,6 +976,7 @@ function convertBasicTableNode(
       size: 100,
       type: WidthType.PERCENTAGE,
     },
+    columnWidths,
     rows: tableRows,
   });
 }

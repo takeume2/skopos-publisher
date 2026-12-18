@@ -6,6 +6,7 @@ import {
   NumberFormat,
   PageNumber,
   Paragraph,
+  SectionType,
   TabStopType,
   TextRun,
   type IPageNumberTypeAttributes,
@@ -330,10 +331,12 @@ export function buildDocxFooter(
  * no headers, no footers, and no page numbering.
  */
 export function buildUnnumberedCoverSectionProperties(
-  theme: ResolvedDocxTheme
+  theme: ResolvedDocxTheme,
+  options: { nextPage?: boolean } = {}
 ): Pick<ISectionOptions, "properties" | "headers" | "footers"> {
   return {
     properties: {
+      ...(options.nextPage ? { type: SectionType.NEXT_PAGE } : {}),
       page: {
         size: theme.pageLayout.size,
         margin: theme.pageLayout.margin,

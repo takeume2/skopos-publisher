@@ -57,6 +57,7 @@ export interface PrintConfirmDialogContentProps {
   jumpHintText?: string;
   onCancel: () => void;
   onConfirm: () => void;
+  unresolvedDescription?: string;
   confirmNormalLabel?: string;
   confirmWithWarningsLabel?: string;
 }
@@ -72,6 +73,7 @@ export function PrintConfirmDialogContent({
   jumpHintText,
   onCancel,
   onConfirm,
+  unresolvedDescription,
   confirmNormalLabel,
   confirmWithWarningsLabel,
 }: PrintConfirmDialogContentProps) {
@@ -146,7 +148,7 @@ export function PrintConfirmDialogContent({
       {unresolvedItems.length > 0 && (
         <>
           <p className="mt-2 text-xs leading-relaxed text-slate-300">
-            {pc.unresolvedDescription}
+            {unresolvedDescription ?? pc.unresolvedDescription}
           </p>
           <ul className="mt-2.5 max-h-36 space-y-1 overflow-y-auto rounded border border-slate-800 bg-slate-950/70 p-2.5 font-mono text-[11px] text-amber-200">
             {unresolvedItems.map((item) => (

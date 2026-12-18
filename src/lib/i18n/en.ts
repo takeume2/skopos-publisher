@@ -560,6 +560,8 @@ export const EN_DICTIONARY: LocaleDictionary = {
     buttonLabel: "Export Word",
     buttonTitle: "Export current document as Word (.docx)",
     exporting: "Generating Word...",
+    unresolvedDescription:
+      "The following image(s) are unresolved and will be exported to Word (.docx) as dashed-border placeholders. Restore the images first if needed.",
     confirmNormal: "Export Word (.docx)",
     confirmWithWarnings: "Export Word (.docx) Anyway",
     errorTitle: "Word Export Error",

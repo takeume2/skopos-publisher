@@ -186,7 +186,7 @@ function downloadBlobFile(filename: string, blob: Blob) {
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function Workspace() {
@@ -1834,6 +1834,11 @@ export function Workspace() {
             skipPrintNoticeNextTime={skipPrintNoticeNextTime}
             onChangeSkipPrintNoticeNextTime={setSkipPrintNoticeNextTime}
             onJumpToLine={handleJumpToPreflightLine}
+            unresolvedDescription={
+              effectiveModal.target === "docx"
+                ? dict.exportDocx.unresolvedDescription
+                : undefined
+            }
             confirmNormalLabel={
               effectiveModal.target === "docx"
                 ? dict.exportDocx.confirmNormal

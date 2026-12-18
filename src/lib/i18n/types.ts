@@ -518,6 +518,7 @@ export interface LocaleDictionary {
     buttonLabel: string;
     buttonTitle: string;
     exporting: string;
+    unresolvedDescription: string;
     confirmNormal: string;
     confirmWithWarnings: string;
     errorTitle: string;

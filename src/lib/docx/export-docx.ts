@@ -71,6 +71,7 @@ export function buildDocxDocument(
     footnoteDefinitions,
     footnotes: {},
     nextFootnoteId: 0,
+    nextOrderedListInstance: 0,
   };
 
   const sections: ISectionOptions[] = [];
@@ -114,7 +115,8 @@ export function buildDocxDocument(
     });
   } else {
     const mainRule = zoneRules.main;
-    const children = buildSectionChildren(parsed.body, conversionCtx);
+    const blocks = convertMdastToDocxBlocks(fullBodyMdast, conversionCtx);
+    const children = blocks.length > 0 ? blocks : [new Paragraph({ children: [] })];
     sections.push({
       properties: {
         page: {

@@ -386,11 +386,230 @@ title: "継続後付けテスト"
     expect(sectPrMatches[1]).not.toContain("w:start=");
   });
 
-  it("provides unnumbered cover section foundation with empty header/footer and no pageNumbers", () => {
+  it("provides unnumbered cover section foundation with empty header/footer, no pageNumbers, and optional nextPage break", () => {
     const theme = resolveDocxTheme(DEFAULT_FRONTMATTER, "ja");
     const coverProps = buildUnnumberedCoverSectionProperties(theme);
     expect(coverProps.headers?.default).toBeDefined();
     expect(coverProps.footers?.default).toBeDefined();
     expect(coverProps.properties?.page?.pageNumbers).toBeUndefined();
+    expect(coverProps.properties?.type).toBeUndefined();
+
+    const backCoverProps = buildUnnumberedCoverSectionProperties(theme, {
+      nextPage: true,
+    });
+    expect(backCoverProps.properties?.type).toBe("nextPage");
+  });
+
+  it("assigns distinct w:numId values to two separate ordered lists separated by body text", async () => {
+    const md = `---
+title: "複数番号リストテスト"
+---
+
+1. 最初のリスト項目A
+2. 最初のリスト項目B
+
+間に挟まる本文段落です。
+
+1. 二番目のリスト項目X
+2. 二番目のリスト項目Y
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+
+    const numIds = Array.from(
+      docXml.matchAll(/<w:numId w:val="(\d+)"/g)
+    ).map((m) => m[1]);
+    expect(numIds.length).toBe(4);
+    expect(numIds[0]).toBe(numIds[1]);
+    expect(numIds[2]).toBe(numIds[3]);
+    expect(numIds[0]).not.toBe(numIds[2]);
+  });
+
+  it("does not emit <w:hyperlink> or relationships for unsafe URLs such as javascript: and data:", async () => {
+    const md = `---
+title: "危険URL検証"
+---
+
+- [JSリンク](javascript:alert(1))
+- [Dataリンク](data:text/html,<script>alert(1)</script>)
+- [安全なリンク](https://example.com/safe)
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
+
+    const hyperlinks = docXml.match(/<w:hyperlink\b/g) ?? [];
+    expect(hyperlinks.length).toBe(1);
+    expect(docXml).toContain("JSリンク");
+    expect(docXml).toContain("Dataリンク");
+    expect(docXml).toContain("安全なリンク");
+    expect(relsXml).toContain("https://example.com/safe");
+    expect(relsXml).not.toContain("javascript:");
+    expect(relsXml).not.toContain("data:text/html");
+  });
+
+  it("renders tables with explicit tblGrid/gridCol widths, blockquotes, code blocks, and task lists without duplicate bullets", async () => {
+    const md = `---
+title: "ブロック要素テスト"
+page_size: "A4"
+orientation: "portrait"
+---
+
+| 項目 | 値 | 備考 |
+| :--- | :---: | ---: |
+| Alpha | 100 | OK |
+| Beta | 200 | NG |
+
+> これは引用ブロックのテキストです。
+
+\`\`\`ts
+const answer = 42;
+console.log(answer);
+\`\`\`
+
+- [x] 完了タスク
+- [ ] 未完了タスク
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+
+    // Table grid with 3 explicit <w:gridCol w:w="...">
+    expect(docXml).toContain("<w:tblGrid>");
+    const gridCols = Array.from(
+      docXml.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)
+    ).map((m) => Number(m[1]));
+    expect(gridCols.length).toBe(3);
+    expect(gridCols.every((w) => w > 0)).toBe(true);
+    expect(docXml).toContain("Alpha");
+    expect(docXml).toContain("Beta");
+
+    // Blockquote & code block
+    expect(docXml).toContain("これは引用ブロックのテキストです。");
+    expect(docXml).toContain("const answer = 42;");
+    expect(docXml).toContain("console.log(answer);");
+
+    // Task list uses checkbox characters without <w:numPr> bullet numbering
+    expect(docXml).toContain("\u2611 ");
+    expect(docXml).toContain("\u2610 ");
+    expect(docXml).not.toContain("<w:numPr>");
+  });
+
+  it("preserves images and footnotes inside links without silently dropping them", async () => {
+    const md = `---
+title: "リンク内要素テスト"
+---
+
+[![図のリンク](asset:linked.png)](https://example.com/img-link)
+
+[脚注付きリンク[^1]](https://example.com/fn-link)
+
+[^1]: リンク内の脚注です。
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      { "asset:linked.png": SAMPLE_PNG_DATA_URL },
+      { locale: "ja" }
+    );
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const footnotesXml = getZipText(entries, "word/footnotes.xml");
+
+    expect(docXml).toContain("<w:drawing>");
+    expect(docXml).toContain("<w:hyperlink");
+    expect(docXml).toContain("<w:footnoteReference");
+    expect(footnotesXml).toContain("リンク内の脚注です。");
+  });
+
+  it("attaches confidential labels to headers and footers for both standard and strict confidential_mode", async () => {
+    for (const mode of ["standard", "strict"] as const) {
+      const md = `---
+title: "機密文書"
+author: "作成者"
+date: "2026-12-18"
+confidential_mode: "${mode}"
+confidential_label: "社外秘"
+header_right: "{date}"
+footer_left: "{author}"
+---
+
+本文です。
+`;
+      const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+      const entries = readZipEntries(buf);
+      const headerXml = getZipText(entries, "word/header1.xml");
+      const footerXml = getZipText(entries, "word/footer1.xml");
+
+      expect(headerXml).toContain("社外秘 | 2026-12-18");
+      expect(footerXml).toContain("作成者 | 社外秘");
+    }
+  });
+
+  it("strips {page} and {pages} tokens from headers and footers when zone_page_numbering sets style to none", async () => {
+    const md = `---
+title: "番号非表示テスト"
+author: "作成者"
+header_left: "{title}"
+header_right: "{page} / {pages}"
+footer_left: "{author}"
+footer_right: "{page} / {pages}"
+zone_page_numbering:
+  main:
+    style: "none"
+---
+
+# 見出し
+
+本文です。
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const headerXml = getZipText(entries, "word/header1.xml");
+    const footerXml = getZipText(entries, "word/footer1.xml");
+
+    expect(headerXml).toContain("番号非表示テスト");
+    expect(headerXml).not.toContain("PAGE");
+    expect(headerXml).not.toContain("SECTIONPAGES");
+    expect(footerXml).toContain("作成者");
+    expect(footerXml).not.toContain("PAGE");
+    expect(footerXml).not.toContain("SECTIONPAGES");
+  });
+
+  it("rejects corrupted/non-PNG bytes in a PNG data URL and falls back to placeholder without writing word/media/", async () => {
+    const fakePngDataUrl = "data:image/png;base64,bm90LWEtcmVhbC1wbmc="; // "not-a-real-png"
+    expect(decodeDocxRasterDataUrl(fakePngDataUrl)).toBeNull();
+
+    // Also supports base64 payloads containing embedded newlines when valid
+    const multilineValidPng = `data:image/png;base64,${SAMPLE_PNG_DATA_URL.split(",")[1].slice(0, 20)}\n${SAMPLE_PNG_DATA_URL.split(",")[1].slice(20)}`;
+    expect(decodeDocxRasterDataUrl(multilineValidPng)?.type).toBe("png");
+
+    const md = `---
+title: "破損画像テスト"
+---
+
+![壊れた画像](asset:corrupted.png)
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      { "asset:corrupted.png": fakePngDataUrl },
+      { locale: "ja" }
+    );
+    const entries = readZipEntries(buf);
+    const mediaKeys = Array.from(entries.keys()).filter((k) =>
+      k.startsWith("word/media/")
+    );
+    expect(mediaKeys).toEqual([]);
+
+    const docXml = getZipText(entries, "word/document.xml");
+    expect(docXml).not.toContain("<w:drawing>");
+    expect(docXml).toContain("[Image: corrupted.png (壊れた画像)]");
   });
 });
