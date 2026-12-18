@@ -15,11 +15,12 @@ import {
   type ParagraphChild,
   type VerticalAlignSection,
 } from "docx";
+import { TextWatermark } from "docx/watermarks";
 import type { DocumentFrontmatter, PageNumberStyle } from "@/types/document";
 import type { DocumentZoneKind } from "@/lib/document-zones";
 import type { ZonePageNumberingRule } from "@/lib/page-numbering";
 import { decodeDocxRasterDataUrl, resolveDocxAssetDataUrl, scaleImageDimensions } from "./assets";
-import type { ResolvedDocxTheme } from "./theme";
+import type { DocxPageLayout, ResolvedDocxTheme } from "./theme";
 
 export type DocxPageNumberFormat =
   (typeof NumberFormat)[keyof typeof NumberFormat];
@@ -92,6 +93,73 @@ export function resolveConfidentialLabel(
     return null;
   }
   return frontmatter.confidential_label.trim() || "CONFIDENTIAL";
+}
+
+const STRICT_WATERMARK_COLOR = "64748B";
+const STRICT_WATERMARK_OPACITY = 0.14;
+const WATERMARK_LETTER_SPACING_EM = 0.08;
+
+function estimateWatermarkCharEm(char: string): number {
+  if (/\s/.test(char)) return 0.35;
+  if (/[\u3000-\u9FFF\uF900-\uFAFF\uFF01-\uFF60]/.test(char)) return 1.05;
+  if (/[ilI1.,:;!|'`"]/.test(char)) return 0.45;
+  if (/[A-Z0-9MW@#%&]/.test(char)) return 0.78;
+  return 0.62;
+}
+
+function toTwipsNumber(
+  value: number | string | undefined,
+  fallbackTwips: number
+): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : fallbackTwips;
+}
+
+export function computeWatermarkDimensions(
+  text: string,
+  pageLayout: DocxPageLayout
+): { widthPt: number; heightPt: number } {
+  const pageWidthPt = toTwipsNumber(pageLayout.size.width, 11906) / 20;
+  const pageHeightPt = toTwipsNumber(pageLayout.size.height, 16838) / 20;
+  const shorterSidePt = Math.min(pageWidthPt, pageHeightPt);
+  const maxWidthPt = Math.min(540, Math.max(320, Math.round(shorterSidePt * 0.92)));
+
+  const chars = Array.from(text);
+  const charSum = chars.reduce((sum, ch) => sum + estimateWatermarkCharEm(ch), 0);
+  const gapSum = Math.max(0, chars.length - 1) * WATERMARK_LETTER_SPACING_EM;
+  const effectiveAspect = Math.max(1.2, charSum + gapSum);
+
+  const heightPt = Math.min(96, Math.max(28, maxWidthPt / effectiveAspect));
+  const widthPt = Math.min(maxWidthPt, heightPt * effectiveAspect);
+
+  return {
+    widthPt: Math.round(widthPt * 100) / 100,
+    heightPt: Math.round(heightPt * 100) / 100,
+  };
+}
+
+export function buildStrictWatermark(
+  frontmatter: DocumentFrontmatter,
+  theme: ResolvedDocxTheme
+): TextWatermark | null {
+  if (frontmatter.confidential_mode !== "strict") {
+    return null;
+  }
+  const rawLabel = resolveConfidentialLabel(frontmatter) ?? "CONFIDENTIAL";
+  const text = rawLabel.replace(/\r?\n/g, " ").trim() || "CONFIDENTIAL";
+  const { widthPt, heightPt } = computeWatermarkDimensions(text, theme.pageLayout);
+
+  return new TextWatermark({
+    text,
+    font: theme.fonts.heading,
+    bold: true,
+    color: STRICT_WATERMARK_COLOR,
+    opacity: STRICT_WATERMARK_OPACITY,
+    layout: "diagonal",
+    width: widthPt,
+    height: heightPt,
+  });
 }
 
 /**
@@ -188,7 +256,8 @@ function buildTwoColumnMarginParagraph(
   rightRuns: ParagraphChild[],
   theme: ResolvedDocxTheme,
   position: "header" | "footer",
-  centerRuns: ParagraphChild[] = []
+  centerRuns: ParagraphChild[] = [],
+  trailingRuns: ParagraphChild[] = []
 ): Paragraph {
   const children: ParagraphChild[] = [];
   if (leftRuns.length > 0) {
@@ -212,15 +281,19 @@ function buildTwoColumnMarginParagraph(
     children.push(...rightRuns);
   }
 
-  const borderSpec =
-    children.length > 0
-      ? {
-          style: BorderStyle.SINGLE,
-          size: 4,
-          color: theme.colors.border,
-          space: 4,
-        }
-      : undefined;
+  const hasVisibleContent = children.length > 0;
+  if (trailingRuns.length > 0) {
+    children.push(...trailingRuns);
+  }
+
+  const borderSpec = hasVisibleContent
+    ? {
+        style: BorderStyle.SINGLE,
+        size: 4,
+        color: theme.colors.border,
+        space: 4,
+      }
+    : undefined;
 
   return new Paragraph({
     alignment: AlignmentType.LEFT,
@@ -267,10 +340,18 @@ export function buildDocxHeader(
 ): Header {
   const suppressPageNumber = options.pageNumberRule.style === "none";
   const pagePrefix = options.pageNumberRule.prefix;
+  const strictWatermark = buildStrictWatermark(frontmatter, theme);
 
-  // Frontmatter zone omits running headers (matching paged-css.ts @page frontmatter)
+  // Frontmatter zone omits running headers (matching paged-css.ts @page frontmatter),
+  // while preserving the strict diagonal watermark when confidential_mode is "strict".
   if (options.zone === "front") {
-    return new Header({ children: [new Paragraph({ children: [] })] });
+    return new Header({
+      children: [
+        new Paragraph({
+          children: strictWatermark ? [strictWatermark] : [],
+        }),
+      ],
+    });
   }
 
   const confidentialLabel = resolveConfidentialLabel(frontmatter);
@@ -315,7 +396,14 @@ export function buildDocxHeader(
 
   return new Header({
     children: [
-      buildTwoColumnMarginParagraph(leftRuns, rightRuns, theme, "header", centerRuns),
+      buildTwoColumnMarginParagraph(
+        leftRuns,
+        rightRuns,
+        theme,
+        "header",
+        centerRuns,
+        strictWatermark ? [strictWatermark] : []
+      ),
     ],
   });
 }
