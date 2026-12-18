@@ -560,6 +560,9 @@ export const JA_DICTIONARY: LocaleDictionary = {
       "以下の画像は未解決のため、Word (.docx) には破線枠付きのプレースホルダーとして出力されます。必要に応じて画像を復元してから出力してください。",
     confirmNormal: "Word (.docx) を出力",
     confirmWithWarnings: "このまま Word (.docx) を出力",
+    completedTitle: "Word出力完了",
+    tocUpdateNotice:
+      "Word (.docx) ファイルを出力しました。目次のページ番号を反映するには、Word で開いてフィールド更新してください（目次の右クリック →「フィールド更新」）。",
     errorTitle: "Word出力エラー",
     errorFallback: "Word (.docx) ファイルの生成に失敗しました。",
   },

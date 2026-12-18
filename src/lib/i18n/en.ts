@@ -564,6 +564,9 @@ export const EN_DICTIONARY: LocaleDictionary = {
       "The following image(s) are unresolved and will be exported to Word (.docx) as dashed-border placeholders. Restore the images first if needed.",
     confirmNormal: "Export Word (.docx)",
     confirmWithWarnings: "Export Word (.docx) Anyway",
+    completedTitle: "Word Export Complete",
+    tocUpdateNotice:
+      "Word (.docx) file exported. To populate table of contents page numbers, open the document in Word and update the fields (right-click the table of contents → Update Field).",
     errorTitle: "Word Export Error",
     errorFallback: "Failed to generate Word (.docx) file.",
   },

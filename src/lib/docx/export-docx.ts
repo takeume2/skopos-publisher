@@ -1,6 +1,7 @@
 import {
   Document,
   Packer,
+  PageBreak,
   Paragraph,
   SectionType,
   type FileChild,
@@ -28,6 +29,7 @@ import {
 import { buildDocxBackCoverSection, buildDocxCoverSection } from "./cover";
 import { preRenderChartFallbacks, type SvgPngRasterizer } from "./convert-charts";
 import { resolveDocxTheme } from "./theme";
+import { buildDocxTocBlocks } from "./toc";
 
 export interface ExportDocxOptions {
   locale?: Locale;
@@ -37,13 +39,41 @@ export interface ExportDocxOptions {
 
 const HAS_CHART_COMMENT_REGEX = /<!--\s*(?:colorbar|pie|donut)\b/i;
 
-function buildSectionChildren(
+function buildSectionBlocks(
   markdownSlice: string,
   ctx: DocxBodyConversionContext
 ): FileChild[] {
   const mdast = parseMarkdownToMdast(markdownSlice);
-  const blocks = convertMdastToDocxBlocks(mdast, ctx);
-  return blocks.length > 0 ? blocks : [new Paragraph({ children: [] })];
+  return convertMdastToDocxBlocks(mdast, ctx);
+}
+
+function startsOnNewPage(block: FileChild | undefined): boolean {
+  if (!(block instanceof Paragraph)) return false;
+  if (block.options.pageBreakBefore) return true;
+  const children = block.options.children;
+  return Boolean(
+    children && children.length > 0 && children[0] instanceof PageBreak
+  );
+}
+
+function finalizeSectionChildren(
+  blocks: FileChild[],
+  tocBlocks: FileChild[] = []
+): FileChild[] {
+  if (tocBlocks.length === 0) {
+    return blocks.length > 0 ? blocks : [new Paragraph({ children: [] })];
+  }
+  if (blocks.length === 0) {
+    return [...tocBlocks];
+  }
+  if (startsOnNewPage(blocks[0])) {
+    return [...tocBlocks, ...blocks];
+  }
+  return [
+    ...tocBlocks,
+    new Paragraph({ children: [new PageBreak()] }),
+    ...blocks,
+  ];
 }
 
 /**
@@ -82,6 +112,7 @@ export function buildDocxDocument(
   };
 
   const sections: ISectionOptions[] = [];
+  const tocBlocks = buildDocxTocBlocks(fm, theme);
 
   if (fm.cover) {
     sections.push(buildDocxCoverSection(fm, theme, assets));
@@ -96,7 +127,11 @@ export function buildDocxDocument(
     effectiveZones.forEach((zoneItem, idx) => {
       const rule = zoneRules[zoneItem.zone];
       const isFirst = idx === 0;
-      const children = buildSectionChildren(zoneItem.content, conversionCtx);
+      const blocks = buildSectionBlocks(zoneItem.content, conversionCtx);
+      const children = finalizeSectionChildren(
+        blocks,
+        isFirst ? tocBlocks : []
+      );
 
       sections.push({
         properties: {
@@ -128,7 +163,7 @@ export function buildDocxDocument(
   } else {
     const mainRule = zoneRules.main;
     const blocks = convertMdastToDocxBlocks(fullBodyMdast, conversionCtx);
-    const children = blocks.length > 0 ? blocks : [new Paragraph({ children: [] })];
+    const children = finalizeSectionChildren(blocks, tocBlocks);
     sections.push({
       properties: {
         type: sections.length > 0 ? SectionType.NEXT_PAGE : undefined,
