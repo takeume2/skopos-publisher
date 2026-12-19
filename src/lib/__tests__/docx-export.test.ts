@@ -626,4 +626,65 @@ back_cover: false
     expect(docXml).not.toContain("<w:drawing>");
     expect(docXml).toContain("[Image: corrupted.png (壊れた画像)]");
   });
+
+  it("resolves cross-zone footnote references from frontmatter and mainmatter to definitions in backmatter without leaking stub text", async () => {
+    const md = `---
+title: "ゾーン跨ぎ脚注テスト"
+cover: false
+back_cover: false
+---
+
+<!-- frontmatter -->
+# はじめに
+
+前付の記述です[^fm1]。
+
+<!-- mainmatter -->
+# 本論
+
+本文の最初の参照[^1]と、同じ脚注の再参照[^1]、さらに大文字小文字混在の参照[^NoteA]です。
+
+<!-- backmatter -->
+# 付録
+
+付録の本文です。
+
+[^fm1]: 前付向けの脚注定義です。
+[^1]: 本文で複数回参照される脚注定義です。
+[^NoteA]: 大文字小文字混在識別子の脚注定義です。
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const footnotesXml = getZipText(entries, "word/footnotes.xml");
+
+    // 4 footnote references (frontmatter [^fm1], mainmatter [^1] x2, [^NoteA]) with unique w:id values
+    const refIds = Array.from(
+      docXml.matchAll(/<w:footnoteReference[^>]*w:id="(\d+)"/g)
+    ).map((m) => m[1]);
+    expect(refIds).toEqual(["1", "2", "3", "4"]);
+
+    // No raw footnote reference/definition syntax remains in body
+    expect(docXml).not.toContain("[^");
+
+    // Each reference has a matching footnote entry with <w:footnoteRef/> and real text
+    for (const id of refIds) {
+      expect(footnotesXml).toContain(`<w:footnote w:id="${id}">`);
+    }
+    const footnoteRefTags = footnotesXml.match(/<w:footnoteRef\/>/g) ?? [];
+    expect(footnoteRefTags.length).toBeGreaterThanOrEqual(4);
+    expect(footnotesXml).toContain("前付向けの脚注定義です。");
+    expect(footnotesXml).toContain("本文で複数回参照される脚注定義です。");
+    expect(footnotesXml).toContain("大文字小文字混在識別子の脚注定義です。");
+
+    // Temporary dummy stub text ("_") must never leak into body or footnote XML text runs
+    const extractTextRuns = (xml: string): string[] =>
+      Array.from(xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)).map(
+        (m) => m[1]
+      );
+    expect(extractTextRuns(docXml)).not.toContain("_");
+    expect(extractTextRuns(footnotesXml)).not.toContain("_");
+    expect(footnotesXml).not.toContain("[^");
+  });
 });

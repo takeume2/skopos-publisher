@@ -39,11 +39,29 @@ export interface ExportDocxOptions {
 
 const HAS_CHART_COMMENT_REGEX = /<!--\s*(?:colorbar|pie|donut)\b/i;
 
+function buildFootnoteDefinitionStubs(
+  footnoteDefinitions: DocxBodyConversionContext["footnoteDefinitions"]
+): string {
+  if (footnoteDefinitions.size === 0) return "";
+  const stubs: string[] = [];
+  for (const id of footnoteDefinitions.keys()) {
+    if (id.length === 0 || /[\s[\]]/.test(id)) continue;
+    stubs.push(`[^${id}]: _`);
+  }
+  return stubs.length > 0 ? `\n\n${stubs.join("\n\n")}\n` : "";
+}
+
 function buildSectionBlocks(
   markdownSlice: string,
   ctx: DocxBodyConversionContext
 ): FileChild[] {
-  const mdast = parseMarkdownToMdast(markdownSlice);
+  const stubs =
+    markdownSlice.trim().length > 0
+      ? buildFootnoteDefinitionStubs(ctx.footnoteDefinitions)
+      : "";
+  const mdast = parseMarkdownToMdast(
+    stubs ? `${markdownSlice}${stubs}` : markdownSlice
+  );
   return convertMdastToDocxBlocks(mdast, ctx);
 }
 
