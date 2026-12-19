@@ -409,4 +409,264 @@ describe("Workspace badge autoconvert preview UI and apply/undo", () => {
     fireEvent.click(screen.getByTestId("editor-undo"));
     expect(editor.value).toBe(initialMarkdown.replace(/\r\n/g, "\n"));
   });
+
+  describe("adversarial QA: composite, security, idempotency, state isolation, and invariants", () => {
+    it("applies partial selection on a composite document without altering frontmatter, comments, code, links, or existing badges", () => {
+      initialMarkdown = [
+        "---",
+        "title: Full Audit",
+        "status: Draft",
+        "---",
+        "",
+        "# 概要 (Severity: High)",
+        "- リンク [ticket](https://example.com/?Severity:Critical&Status:Open) と `**Low**`",
+        "- 既存 :Medium: と ::Custom: Open::",
+        "<!-- **Critical** Severity: Low -->",
+        "| ID | 重要度 | ステータス |",
+        "| --- | --- | --- |",
+        "| F-01 | Critical | Open |",
+        "```ts",
+        "const s = '**Critical**';",
+        "```",
+        "補足: 「修正済み」を確認。",
+      ].join("\n");
+
+      render(<Workspace />);
+      fireEvent.click(screen.getByRole("button", { name: "自動バッジ化" }));
+
+      expect(screen.getByText("High（1箇所）")).toBeTruthy();
+      expect(screen.getByText("Critical（1箇所）")).toBeTruthy();
+      expect(screen.getByText("Open（1箇所）")).toBeTruthy();
+      expect(screen.getByText("修正済み（1箇所）")).toBeTruthy();
+      expect(screen.getByText("4 / 4件を選択中")).toBeTruthy();
+
+      const checkboxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+      expect(checkboxes).toHaveLength(4);
+      // 3番目（Open）のみ除外して適用
+      fireEvent.click(checkboxes[2]);
+      expect(screen.getByText("3 / 4件を選択中")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "選択した3件を適用" }));
+
+      const editor = screen.getByLabelText("markdown-editor") as HTMLTextAreaElement;
+      expect(editor.value).toBe(
+        [
+          "---",
+          "title: Full Audit",
+          "status: Draft",
+          "---",
+          "",
+          "# 概要 (Severity: :High:)",
+          "- リンク [ticket](https://example.com/?Severity:Critical&Status:Open) と `**Low**`",
+          "- 既存 :Medium: と ::Custom: Open::",
+          "<!-- **Critical** Severity: Low -->",
+          "| ID | 重要度 | ステータス |",
+          "| --- | --- | --- |",
+          "| F-01 | :Critical: | Open |",
+          "```ts",
+          "const s = '**Critical**';",
+          "```",
+          "補足: :修正済み:を確認。",
+        ].join("\n")
+      );
+      expect(dispatchedEditRequests).toHaveLength(1);
+      expect(dispatchedEditRequests[0].changeCount).toBe(3);
+    });
+
+    it("leaves document untouched on cancel or zero selection and resets checkbox state on reopen", () => {
+      initialMarkdown = [
+        "1件目は **Critical** です。",
+        "2件目は **High** です。",
+      ].join("\n");
+
+      render(<Workspace />);
+      fireEvent.click(screen.getByRole("button", { name: "自動バッジ化" }));
+
+      const checkboxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+      expect(checkboxes).toHaveLength(2);
+      fireEvent.click(checkboxes[0]);
+      fireEvent.click(checkboxes[1]);
+
+      const disabledApply = screen.getByRole("button", {
+        name: "選択した0件を適用",
+      }) as HTMLButtonElement;
+      expect(disabledApply.disabled).toBe(true);
+      fireEvent.click(disabledApply);
+      expect(dispatchedEditRequests).toHaveLength(0);
+
+      fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
+
+      const editor = screen.getByLabelText("markdown-editor") as HTMLTextAreaElement;
+      expect(editor.value).toBe(initialMarkdown);
+      expect(dispatchedEditRequests).toHaveLength(0);
+      expect(screen.queryByText("0 / 2件を選択中")).toBeNull();
+
+      // 再オープン時は前回のチェック解除が持ち越されず全選択に戻る
+      fireEvent.click(screen.getByRole("button", { name: "自動バッジ化" }));
+      const reopenedCheckboxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+      expect(reopenedCheckboxes).toHaveLength(2);
+      expect(reopenedCheckboxes.every((cb) => cb.checked)).toBe(true);
+      expect(screen.getByText("2 / 2件を選択中")).toBeTruthy();
+    });
+
+    it("renders HTML-like and XSS payloads safely as text in modal without DOM injection and preserves them on apply", () => {
+      initialMarkdown =
+        '<script>alert("xss")</script> <img src=x onerror=alert(1)> Severity: High **Critical**';
+
+      const { container } = render(<Workspace />);
+      fireEvent.click(screen.getByRole("button", { name: "自動バッジ化" }));
+
+      expect(container.querySelectorAll("script")).toHaveLength(0);
+      expect(container.querySelectorAll("img")).toHaveLength(0);
+      expect(screen.getByText("High（1箇所）")).toBeTruthy();
+      expect(screen.getByText("Critical（1箇所）")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "すべて適用" }));
+
+      const editor = screen.getByLabelText("markdown-editor") as HTMLTextAreaElement;
+      expect(editor.value).toBe(
+        '<script>alert("xss")</script> <img src=x onerror=alert(1)> Severity: :High: :Critical:'
+      );
+      expect(dispatchedEditRequests).toHaveLength(1);
+      expect(dispatchedEditRequests[0].changeCount).toBe(2);
+    });
+
+    it("is idempotent across repeated UI runs: reopening after full apply finds zero candidates", () => {
+      initialMarkdown = [
+        "Severity: High",
+        "| ID | 重要度 |",
+        "| --- | --- |",
+        "| F-01 | Critical |",
+        "状態は「Open」です。",
+      ].join("\n");
+
+      render(<Workspace />);
+      fireEvent.click(screen.getByRole("button", { name: "自動バッジ化" }));
+      fireEvent.click(screen.getByRole("button", { name: "すべて適用" }));
+
+      const editor = screen.getByLabelText("markdown-editor") as HTMLTextAreaElement;
+      const afterFirstApply = editor.value;
+      expect(afterFirstApply).toBe(
+        [
+          "Severity: :High:",
+          "| ID | 重要度 |",
+          "| --- | --- |",
+          "| F-01 | :Critical: |",
+          "状態は:Open:です。",
+        ].join("\n")
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "自動バッジ化" }));
+      expect(screen.getByText("変換候補は見つかりませんでした。")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "すべて適用" })).toBeNull();
+      expect(editor.value).toBe(afterFirstApply);
+    });
+
+    it("retains only unchecked candidates on reopen after partial apply and reaches zero after second apply", () => {
+      initialMarkdown = [
+        "1行目: **Critical**",
+        "2行目: Severity: High",
+        "3行目: 「Open」",
+      ].join("\n");
+
+      render(<Workspace />);
+      fireEvent.click(screen.getByRole("button", { name: "自動バッジ化" }));
+
+      const firstCheckboxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+      expect(firstCheckboxes).toHaveLength(3);
+      // 2行目（High）だけチェックを外す
+      fireEvent.click(firstCheckboxes[1]);
+      fireEvent.click(screen.getByRole("button", { name: "選択した2件を適用" }));
+
+      const editor = screen.getByLabelText("markdown-editor") as HTMLTextAreaElement;
+      expect(editor.value).toBe(
+        [
+          "1行目: :Critical:",
+          "2行目: Severity: High",
+          "3行目: :Open:",
+        ].join("\n")
+      );
+
+      // 再度開くと未変換の High（1箇所）のみが残る
+      fireEvent.click(screen.getByRole("button", { name: "自動バッジ化" }));
+      expect(screen.queryByText("Critical（1箇所）")).toBeNull();
+      expect(screen.queryByText("Open（1箇所）")).toBeNull();
+      expect(screen.getByText("High（1箇所）")).toBeTruthy();
+      expect(screen.getByText("1 / 1件を選択中")).toBeTruthy();
+      expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole("button", { name: "すべて適用" }));
+      expect(editor.value).toBe(
+        [
+          "1行目: :Critical:",
+          "2行目: Severity: :High:",
+          "3行目: :Open:",
+        ].join("\n")
+      );
+
+      // 3回目は0件
+      fireEvent.click(screen.getByRole("button", { name: "自動バッジ化" }));
+      expect(screen.getByText("変換候補は見つかりませんでした。")).toBeTruthy();
+    });
+
+    it("maintains strict invariant between UI candidate counts and actual dispatched change count (English locale)", () => {
+      initialLocale = "en";
+      initialMarkdown = [
+        "Severity: High, Status: Open",
+        "Details: **Critical** and **CRITICAL**",
+      ].join("\n");
+
+      render(<Workspace />);
+      fireEvent.click(screen.getByRole("button", { name: "Auto-Badge" }));
+
+      expect(screen.getByText("High (1)")).toBeTruthy();
+      expect(screen.getByText("Open (1)")).toBeTruthy();
+      expect(screen.getByText("Critical (2)")).toBeTruthy();
+      expect(screen.getByText("4 / 4 selected")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Apply All" })).toBeTruthy();
+
+      const checkboxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+      expect(checkboxes).toHaveLength(4);
+
+      // Uncheck 1 item, then re-check and uncheck 2 items
+      fireEvent.click(checkboxes[0]);
+      expect(screen.getByText("3 / 4 selected")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Apply Selected (3)" })).toBeTruthy();
+
+      fireEvent.click(checkboxes[3]);
+      expect(screen.getByText("2 / 4 selected")).toBeTruthy();
+      const applyBtn = screen.getByRole("button", { name: "Apply Selected (2)" });
+      fireEvent.click(applyBtn);
+
+      expect(dispatchedEditRequests).toHaveLength(1);
+      expect(dispatchedEditRequests[0].changeCount).toBe(2);
+
+      const editor = screen.getByLabelText("markdown-editor") as HTMLTextAreaElement;
+      expect(editor.value).toBe(
+        [
+          "Severity: High, Status: :Open:",
+          "Details: :Critical: and **CRITICAL**",
+        ].join("\n")
+      );
+    });
+
+    it("skips applying safely without corrupting text when document changes while preview modal is open", () => {
+      initialMarkdown = "指摘1: **Critical** と **High**";
+
+      render(<Workspace />);
+      fireEvent.click(screen.getByRole("button", { name: "自動バッジ化" }));
+      expect(screen.getByText("2 / 2件を選択中")).toBeTruthy();
+
+      // モーダルが開いている間にエディタ本文が別内容へ更新された状況を再現
+      const editor = screen.getByLabelText("markdown-editor") as HTMLTextAreaElement;
+      const mutated = "先頭に追記した文章\n指摘1: **Critical** と **High**";
+      fireEvent.change(editor, { target: { value: mutated } });
+
+      fireEvent.click(screen.getByRole("button", { name: "すべて適用" }));
+
+      // resolveBadgeReplacementChanges が null を返し、オフセットずれで本文を壊さない
+      expect(editor.value).toBe(mutated);
+      expect(dispatchedEditRequests).toHaveLength(0);
+    });
+  });
 });
