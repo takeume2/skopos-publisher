@@ -18,6 +18,7 @@ import {
   decodeDocxRasterDataUrl,
   scaleImageDimensions,
 } from "@/lib/docx/assets";
+import { isJapaneseChar, joinSoftLineBreaks } from "@/lib/docx/convert-body";
 import { buildUnnumberedCoverSectionProperties } from "@/lib/docx/header-footer";
 import {
   DEFAULT_FRONTMATTER,
@@ -1271,7 +1272,8 @@ back_cover: false
     const a4Portrait = resolveDocxPageLayout("A4", "portrait");
     expect(extremeLow.pageLayout.size).toEqual(a4Portrait.size);
     expect(extremeLow.bodySizeHalfPt).toBe(14); // 7pt lower clamp
-    expect(extremeLow.lineSpacing).toBe(Math.round(1.1 * 240)); // 1.1 lower clamp
+    expect(extremeLow.lineSpacing).toBe(Math.round(7 * 1.1 * 20)); // 7pt * 1.1 lower clamp in twips
+    expect(extremeLow.lineRule).toBe("atLeast");
     expect(extremeLow.colors.primary).toBe("1E3A5F");
 
     const extremeHigh = resolveDocxTheme(
@@ -1283,7 +1285,8 @@ back_cover: false
       "ja"
     );
     expect(extremeHigh.bodySizeHalfPt).toBe(40); // 20pt upper clamp
-    expect(extremeHigh.lineSpacing).toBe(Math.round(2.5 * 240)); // 2.5 upper clamp
+    expect(extremeHigh.lineSpacing).toBe(Math.round(20 * 2.5 * 20)); // 20pt * 2.5 upper clamp in twips
+    expect(extremeHigh.lineRule).toBe("atLeast");
 
     const nonFinite = resolveDocxTheme(
       {
@@ -1294,7 +1297,8 @@ back_cover: false
       "ja"
     );
     expect(nonFinite.bodySizeHalfPt).toBe(20); // 10pt default
-    expect(nonFinite.lineSpacing).toBe(Math.round(1.7 * 240)); // 1.7 default
+    expect(nonFinite.lineSpacing).toBe(Math.round(10 * 1.7 * 20)); // 10pt * 1.7 default in twips
+    expect(nonFinite.lineRule).toBe("atLeast");
 
     // 2. End-to-end YAML frontmatter with invalid/out-of-range values
     const md = `---
@@ -1318,12 +1322,14 @@ line_height: -3
     expect(docXml).toContain(`w:w="${a4Portrait.size.width}"`);
     expect(docXml).toContain(`w:h="${a4Portrait.size.height}"`);
     expect(docXml).not.toContain('w:orient="landscape"');
-    // Clamped font_size (999 -> 12pt = 24 half-pt) and line_height (-3 -> 1.4 = 336) in docDefaults & body
+    // Clamped font_size (999 -> 12pt = 24 half-pt) and line_height (-3 -> 1.4 => 12 * 1.4 * 20 = 336 twips atLeast) in docDefaults & body
     const docDefaults = stylesXml.match(/<w:docDefaults>[\s\S]*?<\/w:docDefaults>/)?.[0] ?? "";
     expect(docDefaults).toContain('<w:sz w:val="24"/>');
     expect(docDefaults).toContain('w:line="336"');
+    expect(docDefaults).toContain('w:lineRule="atLeast"');
     expect(docXml).toContain('<w:sz w:val="24"/>');
     expect(docXml).toContain('w:line="336"');
+    expect(docXml).toContain('w:lineRule="atLeast"');
   });
 
   // ── 4. セキュリティ・否定条件 ──────────────────────────────────────
@@ -1728,5 +1734,116 @@ footer_right: "{page}"
     expect(footerXml).toContain("PAGE");
     expect(footerXml).not.toContain("SECTIONPAGES");
     expect(footerXml).not.toContain("NUMPAGES");
+  });
+
+  it("outputs body paragraph w:spacing in font_size*line_height*20 twips with lineRule='atLeast' tracking font_size and line_height (#236)", async () => {
+    const cases = [
+      { fontSize: 10, lineHeight: 1.7, expectedTwips: 340 },
+      { fontSize: 9, lineHeight: 1.5, expectedTwips: 270 },
+      { fontSize: 11, lineHeight: 1.8, expectedTwips: 396 },
+    ];
+
+    for (const { fontSize, lineHeight, expectedTwips } of cases) {
+      const md = `---
+title: "行間テスト"
+cover: false
+back_cover: false
+toc: false
+font_size: ${fontSize}
+line_height: ${lineHeight}
+---
+
+本文段落の行間を確認します。
+`;
+      const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      const stylesXml = getZipText(entries, "word/styles.xml");
+      const docXml = getZipText(entries, "word/document.xml");
+
+      const docDefaults = stylesXml.match(/<w:docDefaults>[\s\S]*?<\/w:docDefaults>/)?.[0] ?? "";
+      expect(docDefaults).toContain(`w:line="${expectedTwips}"`);
+      expect(docDefaults).toContain('w:lineRule="atLeast"');
+
+      const bodyParagraph = (docXml.match(/<w:p\b[\s\S]*?<\/w:p>/g) ?? []).find((p) =>
+        p.includes("本文段落の行間を確認します。")
+      );
+      expect(bodyParagraph).toBeDefined();
+      expect(bodyParagraph).toContain(`w:line="${expectedTwips}"`);
+      expect(bodyParagraph).toContain('w:lineRule="atLeast"');
+    }
+  });
+
+  it("joins Japanese soft line breaks without inserting spaces while preserving spaces between Latin words (#236)", async () => {
+    // 1. Unit tests for pure helpers
+    expect(isJapaneseChar("あ")).toBe(true);
+    expect(isJapaneseChar("カ")).toBe(true);
+    expect(isJapaneseChar("漢")).toBe(true);
+    expect(isJapaneseChar("。")).toBe(true);
+    expect(isJapaneseChar("（")).toBe(true);
+    expect(isJapaneseChar("A")).toBe(false);
+    expect(isJapaneseChar("1")).toBe(false);
+
+    expect(joinSoftLineBreaks("日本語の文章が\n途中で改行されている。")).toBe(
+      "日本語の文章が途中で改行されている。"
+    );
+    expect(joinSoftLineBreaks("句読点。\r\n「次の行」\n（補足）")).toBe(
+      "句読点。「次の行」（補足）"
+    );
+    expect(joinSoftLineBreaks("Hello\nworld\r\nagain")).toBe("Hello world again");
+    expect(joinSoftLineBreaks("TypeScript\n対応\n123")).toBe("TypeScript 対応 123");
+    expect(joinSoftLineBreaks("日本語 \n  改行")).toBe("日本語改行");
+    expect(joinSoftLineBreaks("Hello \n  world")).toBe("Hello world");
+    expect(joinSoftLineBreaks("これは\n", "", "重")).toBe("これは");
+    expect(joinSoftLineBreaks("\n文章です。", "な", "")).toBe("文章です。");
+    expect(joinSoftLineBreaks("\n", "調", "斜")).toBe("");
+    expect(joinSoftLineBreaks("\n", "o", "w")).toBe(" ");
+    expect(joinSoftLineBreaks("\n二行目", "", "")).toBe("二行目");
+
+    // 2. End-to-end DOCX export
+    const md = [
+      "---",
+      'title: "ソフト改行テスト"',
+      "cover: false",
+      "back_cover: false",
+      "toc: false",
+      "---",
+      "",
+      "日本語の段落が",
+      "途中でソフト改行され",
+      "**強調**",
+      "されても空白が入りません。",
+      "",
+      "Hello",
+      "world with",
+      "**bold**",
+      "words.",
+      "",
+      "明示改行の一行目<br>",
+      "明示改行の二行目",
+    ].join("\n");
+
+    const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+    const docXml = getZipText(entries, "word/document.xml");
+    assertWellFormedXml(docXml, "word/document.xml");
+
+    const paragraphs = docXml.match(/<w:p\b[\s\S]*?<\/w:p>/g) ?? [];
+    const extractText = (p: string) =>
+      Array.from(p.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g))
+        .map((m) => m[1])
+        .join("");
+
+    const jaPara = paragraphs.find((p) => p.includes("日本語の段落が"));
+    expect(jaPara).toBeDefined();
+    expect(extractText(jaPara!)).toBe("日本語の段落が途中でソフト改行され強調されても空白が入りません。");
+    expect(jaPara).not.toContain("<w:br/>");
+
+    const enPara = paragraphs.find((p) => p.includes("Hello"));
+    expect(enPara).toBeDefined();
+    expect(extractText(enPara!)).toBe("Hello world with bold words.");
+    expect(enPara).not.toContain("<w:br/>");
+
+    const brPara = paragraphs.find((p) => p.includes("明示改行の一行目"));
+    expect(brPara).toBeDefined();
+    expect(brPara).toContain("<w:br/>");
+    expect(extractText(brPara!)).toBe("明示改行の一行目明示改行の二行目");
   });
 });

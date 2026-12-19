@@ -248,6 +248,7 @@ export function buildDocxDocument(
           paragraph: {
             spacing: {
               line: theme.lineSpacing,
+              lineRule: theme.lineRule,
             },
           },
         },

@@ -116,7 +116,7 @@ export function resolveCoverFrameHeightTwips(theme: ResolvedDocxTheme): number {
     COVER_FRAME_MIN_HEIGHT_TWIPS,
     pageH - toNonNegativeTwips(theme.pageLayout.margin.top, 0) - toNonNegativeTwips(theme.pageLayout.margin.bottom, 0)
   );
-  const trailingLine = Math.round(theme.bodySizeHalfPt * 10 * (theme.lineSpacing / 240));
+  const trailingLine = theme.lineSpacing;
   const buffer = Math.max(COVER_FRAME_MIN_BUFFER_TWIPS, Math.round(trailingLine * 1.5) + 120);
   return Math.max(COVER_FRAME_MIN_HEIGHT_TWIPS, Math.round(printableH - buffer));
 }

@@ -1,5 +1,5 @@
 import {
-  BorderStyle, HeadingLevel, PageBreak, Paragraph, ShadingType, Table, TableCell,
+  BorderStyle, HeadingLevel, LineRuleType, PageBreak, Paragraph, ShadingType, Table, TableCell,
   TableLayoutType, TableRow, TextRun, WidthType, type FileChild, type ParagraphChild,
 } from "docx";
 import { parseCardColumnsAttr, parseCardItem, resolveCardColumns, type CardColumns, type ParsedCardItem } from "@/lib/cards";
@@ -132,7 +132,7 @@ export function tryConvertCalloutBlock(node: MdastNode, ctx: DocxBodyConversionC
   const titleRuns = titleNodes.length > 0 ? callbacks.renderInlineNodes(titleNodes, titleStyle) : [new TextRun({ text: defaultLabel, font: titleStyle.font, size: titleStyle.size, color: titleStyle.color, bold: true })];
   const bodyMdast: MdastNode[] = [...(bodyFirstP.length > 0 ? [{ type: "paragraph", children: bodyFirstP }] : []), ...children.slice(1)];
   const bodyBlocks = (bodyMdast.length > 0 ? callbacks.renderBlocks(bodyMdast) : []).filter((block): block is Paragraph | Table => block instanceof Paragraph || block instanceof Table);
-  const cellChildren: (Paragraph | Table)[] = [new Paragraph({ keepNext: bodyBlocks.length > 0 ? true : undefined, spacing: { after: bodyBlocks.length > 0 ? 80 : 0, line: ctx.theme.lineSpacing }, children: titleRuns }), ...bodyBlocks];
+  const cellChildren: (Paragraph | Table)[] = [new Paragraph({ keepNext: bodyBlocks.length > 0 ? true : undefined, spacing: { after: bodyBlocks.length > 0 ? 80 : 0, line: ctx.theme.lineSpacing, lineRule: ctx.theme.lineRule }, children: titleRuns }), ...bodyBlocks];
   if (!(cellChildren[cellChildren.length - 1] instanceof Paragraph)) cellChildren.push(new Paragraph({ spacing: { after: 0 }, children: [] }));
   const width = ctx.theme.pageLayout.contentWidthTwips;
   return new Table({ layout: TableLayoutType.FIXED, width: { size: width, type: WidthType.DXA }, columnWidths: [width], rows: [new TableRow({ cantSplit: true, children: [new TableCell({ width: { size: width, type: WidthType.DXA }, shading: shade(fillHex), borders: { ...NO_BORDERS, left: solidBorder(24, borderHex) }, margins: { top: 120, bottom: 120, left: 180, right: 160 }, children: cellChildren })] })] });
@@ -187,9 +187,9 @@ export function convertChapterCoverBlock(
   const titleStyle: InlineRunStyle = { font: ctx.theme.fonts.heading, size: Math.max(48, Math.round(ctx.theme.bodySizeHalfPt * 2.4)), color: ctx.theme.colors.primary, bold: true };
   const leadStyle: InlineRunStyle = { font: ctx.theme.fonts.body, size: Math.max(20, ctx.theme.bodySizeHalfPt + 3), color: ctx.theme.colors.muted };
   const blocks: FileChild[] = [
-    new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: true, keepNext: leadNodes.length > 0 ? true : undefined, spacing: { before: 2400, after: 280, line: Math.round(ctx.theme.lineSpacing * 0.85) }, border: { left: { ...solidBorder(36, ctx.theme.colors.accent), space: 14 } }, children: callbacks.renderInlineNodes(headingNode.children ?? [], titleStyle) }),
+    new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: true, keepNext: leadNodes.length > 0 ? true : undefined, spacing: { before: 2400, after: 280, line: Math.round(ctx.theme.lineSpacing * 0.85), lineRule: ctx.theme.lineRule }, border: { left: { ...solidBorder(36, ctx.theme.colors.accent), space: 14 } }, children: callbacks.renderInlineNodes(headingNode.children ?? [], titleStyle) }),
     ...leadNodes.flatMap((lead) => lead.type === "paragraph"
-      ? [new Paragraph({ indent: { left: 240 }, spacing: { after: 140, line: ctx.theme.lineSpacing }, children: callbacks.renderInlineNodes(lead.children ?? [], leadStyle) })]
+      ? [new Paragraph({ indent: { left: 240 }, spacing: { after: 140, line: ctx.theme.lineSpacing, lineRule: ctx.theme.lineRule }, children: callbacks.renderInlineNodes(lead.children ?? [], leadStyle) })]
       : callbacks.renderBlocks([lead])),
   ];
   if (hasFollowingBlocks) blocks.push(new Paragraph({ children: [new PageBreak()] }));
@@ -228,4 +228,78 @@ export function tryConsumeDirectiveBlock(
     return { blocks: convertChapterCoverBlock(heading, leadNodes, ctx, callbacks, hasFollowing), nextIndex };
   }
   return null;
+}
+
+export function parseCodeBlockHeader(rawLang: string | null | undefined): {
+  langLabel: string | null;
+  filename: string | null;
+} {
+  const trimmed = typeof rawLang === "string" ? rawLang.trim() : "";
+  if (!trimmed) return { langLabel: null, filename: null };
+  const colonIdx = trimmed.indexOf(":");
+  const lang = (colonIdx >= 0 ? trimmed.slice(0, colonIdx) : trimmed).trim();
+  const filename = (colonIdx >= 0 ? trimmed.slice(colonIdx + 1) : "").trim();
+  return {
+    langLabel: lang ? lang.toUpperCase() : null,
+    filename: filename || null,
+  };
+}
+
+export function resolveCodeBlockFontSizeHalfPt(bodySizeHalfPt: number): number {
+  const safeBody = Number.isFinite(bodySizeHalfPt) && bodySizeHalfPt > 0 ? bodySizeHalfPt : 20;
+  return Math.max(12, Math.round(safeBody * 0.85));
+}
+
+function buildCodeTextRuns(text: string, style: InlineRunStyle): TextRun[] {
+  if (!text) return [];
+  const parts = text.split(/\r?\n/);
+  const runs: TextRun[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i > 0) runs.push(new TextRun({ break: 1, font: style.font, size: style.size }));
+    if (parts[i]) runs.push(new TextRun({ text: parts[i], font: style.font, size: style.size, color: style.color }));
+  }
+  return runs;
+}
+
+export function convertCodeBlockNode(node: MdastNode, ctx: DocxBodyConversionContext): Paragraph[] {
+  const codeText = typeof node.value === "string" ? node.value : "";
+  const codeSizeHalfPt = resolveCodeBlockFontSizeHalfPt(ctx.theme.bodySizeHalfPt);
+  const codeStyle: InlineRunStyle = { font: ctx.theme.fonts.mono, size: codeSizeHalfPt, color: ctx.theme.colors.text };
+  const boxBorder = { ...solidBorder(4, ctx.theme.colors.border), space: 6 };
+  const { langLabel, filename } = parseCodeBlockHeader(node.lang);
+  const hasHeader = Boolean(langLabel || filename);
+  const paragraphs: Paragraph[] = [];
+
+  if (hasHeader) {
+    const headerSizeHalfPt = Math.max(12, Math.round(ctx.theme.bodySizeHalfPt * 0.75));
+    const headerRuns: TextRun[] = [];
+    if (langLabel) {
+      headerRuns.push(new TextRun({ text: langLabel, font: ctx.theme.fonts.mono, size: headerSizeHalfPt, color: "334155", bold: true }));
+    }
+    if (filename) {
+      headerRuns.push(new TextRun({ text: langLabel ? `  ${filename}` : filename, font: ctx.theme.fonts.mono, size: headerSizeHalfPt, color: ctx.theme.colors.muted }));
+    }
+    paragraphs.push(
+      new Paragraph({
+        keepNext: true,
+        spacing: { before: 100, after: 0, line: Math.round(headerSizeHalfPt * 10 * 1.3), lineRule: LineRuleType.AT_LEAST },
+        shading: shade("E2E8F0"),
+        border: { top: boxBorder, right: boxBorder, bottom: { ...solidBorder(4, ctx.theme.colors.border), space: 4 }, left: boxBorder },
+        children: headerRuns,
+      })
+    );
+  }
+
+  paragraphs.push(
+    new Paragraph({
+      spacing: { before: hasHeader ? 0 : 100, after: 140, line: Math.round(codeSizeHalfPt * 10 * 1.4), lineRule: LineRuleType.AT_LEAST },
+      shading: shade(ctx.theme.colors.bgSubtle),
+      border: hasHeader
+        ? { right: boxBorder, bottom: boxBorder, left: boxBorder }
+        : { top: boxBorder, right: boxBorder, bottom: boxBorder, left: boxBorder },
+      children: buildCodeTextRuns(codeText, codeStyle),
+    })
+  );
+
+  return paragraphs;
 }
