@@ -1,5 +1,6 @@
 import {
   BorderStyle,
+  LineRuleType,
   PageOrientation as DocxPageOrientation,
   ShadingType,
   convertMillimetersToTwip,
@@ -89,6 +90,7 @@ export interface ResolvedDocxTheme {
   fonts: DocxThemeFonts;
   bodySizeHalfPt: number;
   lineSpacing: number;
+  lineRule: (typeof LineRuleType)[keyof typeof LineRuleType];
   headingHighlight: HeadingHighlightMode;
   pageLayout: DocxPageLayout;
 }
@@ -269,7 +271,8 @@ export function resolveDocxTheme(
     colors,
     fonts: resolveDocxFonts(themeName, frontmatter.font_family, lang),
     bodySizeHalfPt: Math.round(fontSizePt * 2),
-    lineSpacing: Math.round(lineHeight * 240),
+    lineSpacing: Math.round(fontSizePt * lineHeight * 20),
+    lineRule: LineRuleType.AT_LEAST,
     headingHighlight: frontmatter.heading_highlight,
     pageLayout: resolveDocxPageLayout(
       frontmatter.page_size,

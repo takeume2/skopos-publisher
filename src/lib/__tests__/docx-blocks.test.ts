@@ -6,6 +6,8 @@ import {
   inferHeadingHighlightFromBadges,
   normalizeHeadingHighlightKind,
   parseCardsStartComment,
+  parseCodeBlockHeader,
+  resolveCodeBlockFontSizeHalfPt,
 } from "@/lib/docx/convert-blocks";
 import { parseMarkdownToMdast } from "@/lib/docx/convert-body";
 import { DEFAULT_FRONTMATTER } from "@/types/document";
@@ -572,6 +574,93 @@ describe("docx Phase 2 block conversions (#100)", () => {
       assertWellFormedXml(secondXml, "second word/document.xml");
       expect(extractTables(firstXml)).toHaveLength(4);
       expect(secondXml).toBe(firstXml);
+    });
+  });
+
+  describe("code block language label and font_size scaling (#236)", () => {
+    it("parses code fence language/filename headers and scales code font size from bodySizeHalfPt", () => {
+      expect(parseCodeBlockHeader("ts")).toEqual({ langLabel: "TS", filename: null });
+      expect(parseCodeBlockHeader("bash")).toEqual({ langLabel: "BASH", filename: null });
+      expect(parseCodeBlockHeader("ts:src/app.ts")).toEqual({
+        langLabel: "TS",
+        filename: "src/app.ts",
+      });
+      expect(parseCodeBlockHeader(":README.md")).toEqual({
+        langLabel: null,
+        filename: "README.md",
+      });
+      expect(parseCodeBlockHeader("")).toEqual({ langLabel: null, filename: null });
+      expect(parseCodeBlockHeader("   ")).toEqual({ langLabel: null, filename: null });
+      expect(parseCodeBlockHeader(null)).toEqual({ langLabel: null, filename: null });
+
+      expect(resolveCodeBlockFontSizeHalfPt(16)).toBe(14); // 8pt body -> 7pt code
+      expect(resolveCodeBlockFontSizeHalfPt(20)).toBe(17); // 10pt body -> 8.5pt code
+      expect(resolveCodeBlockFontSizeHalfPt(24)).toBe(20); // 12pt body -> 10pt code
+      expect(resolveCodeBlockFontSizeHalfPt(10)).toBe(12); // minimum clamp
+      expect(resolveCodeBlockFontSizeHalfPt(Number.NaN)).toBe(17); // fallback 10pt body
+    });
+
+    it("renders uppercase language header bar with divider border and scales code font size with font_size", async () => {
+      const buildMd = (fontSize: number) =>
+        [
+          "---",
+          'title: "コードブロックテスト"',
+          "cover: false",
+          "back_cover: false",
+          "toc: false",
+          `font_size: ${fontSize}`,
+          "---",
+          "",
+          "```ts:src/demo.ts",
+          "const x = 1;",
+          "console.log(x);",
+          "```",
+          "",
+          "```bash",
+          "echo hello",
+          "```",
+          "",
+          "```",
+          "plain code without lang",
+          "```",
+        ].join("\n");
+
+      const xmlSmall = extractDocumentXml(
+        await exportMarkdownToDocxBuffer(buildMd(9), {}, { locale: "ja" })
+      );
+      const xmlLarge = extractDocumentXml(
+        await exportMarkdownToDocxBuffer(buildMd(12), {}, { locale: "ja" })
+      );
+      assertWellFormedXml(xmlSmall, "font_size=9 word/document.xml");
+      assertWellFormedXml(xmlLarge, "font_size=12 word/document.xml");
+
+      const smallParagraphs = xmlSmall.match(/<w:p\b[\s\S]*?<\/w:p>/g) ?? [];
+      const tsHeader = smallParagraphs.find((p) => p.includes(">TS<"));
+      expect(tsHeader).toBeDefined();
+      expect(tsHeader).toContain("src/demo.ts");
+      expect(tsHeader).toContain('w:fill="E2E8F0"');
+      expect(tsHeader).toContain("<w:keepNext/>");
+      expect(tsHeader).toContain("<w:bottom ");
+
+      const bashHeader = smallParagraphs.find((p) => p.includes(">BASH<"));
+      expect(bashHeader).toBeDefined();
+      expect(bashHeader).toContain('w:fill="E2E8F0"');
+
+      // Code body preserves line breaks and uses font_size * 0.85 * 2 half-pt (9pt -> 15, 12pt -> 20)
+      const smallCodePara = smallParagraphs.find((p) => p.includes("const x = 1;"));
+      expect(smallCodePara).toBeDefined();
+      expect(smallCodePara).toContain("<w:br/>");
+      expect(smallCodePara).toContain('<w:sz w:val="15"/>');
+
+      const largeParagraphs = xmlLarge.match(/<w:p\b[\s\S]*?<\/w:p>/g) ?? [];
+      const largeCodePara = largeParagraphs.find((p) => p.includes("const x = 1;"));
+      expect(largeCodePara).toBeDefined();
+      expect(largeCodePara).toContain('<w:sz w:val="20"/>');
+
+      // Plain code block without language emits no extra E2E8F0 header bar (only 2 headers: TS + BASH)
+      const headerBars = smallParagraphs.filter((p) => p.includes('w:fill="E2E8F0"'));
+      expect(headerBars).toHaveLength(2);
+      expect(xmlSmall).toContain("plain code without lang");
     });
   });
 });

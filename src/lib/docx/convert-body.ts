@@ -31,7 +31,7 @@ import {
   extractColWidthsDirectiveSpec,
 } from "./convert-table";
 import {
-  buildTextRunsWithBadges, inferHeadingHighlightFromBadges, normalizeHeadingHighlightKind,
+  buildTextRunsWithBadges, convertCodeBlockNode, inferHeadingHighlightFromBadges, normalizeHeadingHighlightKind,
   tryConsumeDirectiveBlock, tryConvertCalloutBlock,
 } from "./convert-blocks";
 import { convertChartDirectivesToBlocks } from "./convert-charts";
@@ -319,6 +319,118 @@ function convertFootnoteDefinitionToParagraphs(
   return paragraphs;
 }
 
+const JAPANESE_CHAR_REGEX =
+  /[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF01-\uFF60\uFFE0-\uFFE6\u{20000}-\u{2FA1F}]/u;
+
+function firstCodePointChar(str: string): string {
+  const cp = str.codePointAt(0);
+  return cp === undefined ? "" : String.fromCodePoint(cp);
+}
+
+function lastCodePointChar(str: string): string {
+  if (!str) return "";
+  const last = str.charCodeAt(str.length - 1);
+  if (last >= 0xdc00 && last <= 0xdfff && str.length >= 2) {
+    const prev = str.charCodeAt(str.length - 2);
+    if (prev >= 0xd800 && prev <= 0xdbff) {
+      return str.slice(str.length - 2);
+    }
+  }
+  return str.charAt(str.length - 1);
+}
+
+export function isJapaneseChar(ch: string): boolean {
+  return ch.length > 0 && JAPANESE_CHAR_REGEX.test(ch);
+}
+
+/**
+ * Joins soft line breaks inside inline paragraph text:
+ * removes the line break with no space when both adjacent characters are Japanese,
+ * and inserts a single ASCII space otherwise (e.g. between English words).
+ */
+export function joinSoftLineBreaks(
+  text: string,
+  prevChar = "",
+  nextChar = ""
+): string {
+  if (!text || !/[\r\n]/.test(text)) return text;
+  const parts = text.split(/[ \t]*\r?\n[ \t]*/);
+  let result = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    const rightPart = parts[i];
+    const leftChar = result.length > 0 ? lastCodePointChar(result) : prevChar;
+    let rightChar = "";
+    for (let j = i; j < parts.length; j++) {
+      if (parts[j].length > 0) {
+        rightChar = firstCodePointChar(parts[j]);
+        break;
+      }
+    }
+    if (!rightChar) rightChar = nextChar;
+
+    if (
+      leftChar &&
+      rightChar &&
+      !(isJapaneseChar(leftChar) && isJapaneseChar(rightChar)) &&
+      !/\s/.test(leftChar) &&
+      !/\s/.test(rightChar)
+    ) {
+      result += " ";
+    }
+    result += rightPart;
+  }
+  return result;
+}
+
+function getInlineNodeEdgeChar(node: MdastNode, edge: "first" | "last"): string | null {
+  switch (node.type) {
+    case "text":
+    case "inlineCode": {
+      if (typeof node.value !== "string" || node.value.length === 0) return null;
+      const trimmed = node.value.replace(/[\r\n]/g, "");
+      if (!trimmed) return null;
+      return edge === "first" ? firstCodePointChar(trimmed) : lastCodePointChar(trimmed);
+    }
+    case "break":
+      return "";
+    case "html": {
+      const raw = typeof node.value === "string" ? node.value.trim() : "";
+      if (!raw || PURE_HTML_COMMENT_REGEX.test(raw)) return null;
+      if (HTML_BR_REGEX.test(raw)) return "";
+      if (parseHtmlImgAttributes(raw)) return "a";
+      return null;
+    }
+    case "footnoteReference":
+      return null;
+    case "image":
+    case "inlineMath":
+      return "a";
+    default: {
+      if (!Array.isArray(node.children) || node.children.length === 0) return null;
+      const start = edge === "first" ? 0 : node.children.length - 1;
+      const step = edge === "first" ? 1 : -1;
+      for (let i = start; i >= 0 && i < node.children.length; i += step) {
+        const ch = getInlineNodeEdgeChar(node.children[i], edge);
+        if (ch !== null) return ch;
+      }
+      return null;
+    }
+  }
+}
+
+function resolveAdjacentInlineChar(
+  nodes: readonly MdastNode[],
+  index: number,
+  direction: -1 | 1
+): string {
+  const edge = direction === -1 ? "last" : "first";
+  for (let i = index + direction; i >= 0 && i < nodes.length; i += direction) {
+    const ch = getInlineNodeEdgeChar(nodes[i], edge);
+    if (ch !== null) return ch;
+  }
+  return "";
+}
+
 function convertInlineNodes(
   nodes: readonly MdastNode[],
   style: InlineRunStyle,
@@ -328,11 +440,21 @@ function convertInlineNodes(
   const allowFootnotes = options.allowFootnotes ?? true;
   const out: ParagraphChild[] = [];
 
-  for (const node of nodes) {
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
     switch (node.type) {
       case "text": {
         if (typeof node.value === "string" && node.value.length > 0) {
-          out.push(...buildTextRunsWithBadges(node.value, style, buildTextRunsFromString));
+          const normalized = /[\r\n]/.test(node.value)
+            ? joinSoftLineBreaks(
+                node.value,
+                resolveAdjacentInlineChar(nodes, i, -1),
+                resolveAdjacentInlineChar(nodes, i, 1)
+              )
+            : node.value;
+          if (normalized.length > 0) {
+            out.push(...buildTextRunsWithBadges(normalized, style, buildTextRunsFromString));
+          }
         }
         break;
       }
@@ -597,6 +719,7 @@ function convertHeadingNode(
       before: spec.spaceBeforeTwips,
       after: spec.spaceAfterTwips,
       line: ctx.theme.lineSpacing,
+      lineRule: ctx.theme.lineRule,
     },
     shading: spec.shading,
     border: Object.keys(border).length > 0 ? border : undefined,
@@ -774,6 +897,7 @@ function convertParagraphNode(
         spacing: {
           after: 120,
           line: ctx.theme.lineSpacing,
+          lineRule: ctx.theme.lineRule,
         },
         indent: extra.indentLeftTwips
           ? { left: extra.indentLeftTwips }
@@ -869,6 +993,7 @@ function convertListNode(
             spacing: {
               after: 60,
               line: ctx.theme.lineSpacing,
+              lineRule: ctx.theme.lineRule,
             },
             children: runs,
           })
@@ -893,40 +1018,6 @@ function convertListNode(
   }
 
   return results;
-}
-
-function convertCodeBlockNode(
-  node: MdastNode,
-  ctx: DocxBodyConversionContext
-): Paragraph {
-  const codeText = typeof node.value === "string" ? node.value : "";
-  const codeStyle: InlineRunStyle = {
-    font: ctx.theme.fonts.mono,
-    size: Math.max(16, ctx.theme.bodySizeHalfPt - 2),
-    color: ctx.theme.colors.text,
-  };
-  const border = {
-    style: BorderStyle.SINGLE,
-    size: 4,
-    color: ctx.theme.colors.border,
-    space: 6,
-  };
-
-  return new Paragraph({
-    spacing: { before: 100, after: 140, line: 276 },
-    shading: {
-      type: ShadingType.CLEAR,
-      color: "auto",
-      fill: ctx.theme.colors.bgSubtle,
-    },
-    border: {
-      top: border,
-      bottom: border,
-      left: border,
-      right: border,
-    },
-    children: buildTextRunsFromString(codeText, codeStyle),
-  });
 }
 
 function getColWidthsFromHtmlNode(node: MdastNode): string | null {
@@ -985,7 +1076,7 @@ function convertBlockNode(
       return out;
     }
     case "code":
-      return [convertCodeBlockNode(node, ctx)];
+      return convertCodeBlockNode(node, ctx);
     case "math": {
       const mathParagraph = buildDisplayMathParagraph(node.value ?? "", ctx.theme);
       return mathParagraph ? [mathParagraph] : [];
