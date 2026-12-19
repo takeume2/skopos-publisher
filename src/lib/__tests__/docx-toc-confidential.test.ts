@@ -51,6 +51,13 @@ function getZipText(entries: Map<string, Buffer>, path: string): string {
   return buf.toString("utf8");
 }
 
+function assertWellFormedXml(xml: string, label: string): Document {
+  const parsed = new DOMParser().parseFromString(xml, "application/xml");
+  const err = parsed.querySelector("parsererror");
+  expect(err, `Invalid XML in ${label}: ${err?.textContent ?? ""}`).toBeNull();
+  return parsed;
+}
+
 describe("Word export TOC field and confidential standard mode (#102)", () => {
   it("normalizes toc_depth defensively to 1..3", () => {
     expect(resolveDocxTocDepth(1)).toBe(1);
@@ -284,5 +291,277 @@ footer_left: "{author}"
     expect(headerXml).not.toContain("極秘");
     expect(footerXml).toContain("作成者");
     expect(footerXml).not.toContain("極秘");
+  });
+
+  describe("adversarial QA (#223)", () => {
+    it("[composite] integrates TOC, multi-zone strict watermark, cards, callout (badge+math+link), charts, and display math", async () => {
+      const md = `---
+title: "統合検証レポート"
+author: "セキュリティチーム"
+date: "2026-12-19"
+cover: true
+back_cover: true
+toc: true
+toc_depth: 3
+confidential_mode: "strict"
+confidential_label: "社外秘"
+header_right: "{date}"
+footer_left: "{author}"
+---
+
+<!-- frontmatter -->
+
+# はじめに
+
+まえがき本文です。
+
+<!-- mainmatter -->
+
+# 第1章 評価結果
+
+<!-- cards: 2 -->
+- Critical | 2 | 即時対応 | critical
+- High | 5 | 計画対応 | high
+<!-- /cards -->
+
+> [!IMPORTANT] :Critical: 重要所見
+> 詳細は [公式ガイド](https://example.com/guide) と式 $E = mc^2$ および ::監査済:: を参照。
+
+<!-- colorbar: Critical=2, High=5, Low=3 -->
+
+<!-- donut(対応状況): 完了=7, 未対応=3 -->
+
+## 1.1 スコア算出
+
+$$
+S = \\frac{a + b}{\\sqrt{c^2 + 1}}
+$$
+
+<!-- backmatter -->
+
+# 付録A 参考資料
+
+### A.1 詳細
+
+付録本文です。
+`;
+
+      const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      const docXml = getZipText(entries, "word/document.xml");
+      const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
+      assertWellFormedXml(docXml, "word/document.xml");
+      assertWellFormedXml(relsXml, "word/_rels/document.xml.rels");
+
+      // TOC appears exactly once across the multi-zone document and includes headings from zones
+      const sdtMatches = docXml.match(/<w:sdt>[\s\S]*?<\/w:sdt>/g) ?? [];
+      expect(sdtMatches).toHaveLength(1);
+      expect(sdtMatches[0]).toContain("はじめに");
+      expect(sdtMatches[0]).toContain("第1章 評価結果");
+      expect(sdtMatches[0]).toContain("1.1 スコア算出");
+      expect(sdtMatches[0]).toContain("付録A 参考資料");
+      expect(sdtMatches[0]).toContain("A.1 詳細");
+      expect(sdtMatches[0]).not.toContain(">目次<");
+
+      // Cards, callout (with badge, math, hyperlink), display math, and both SVG charts present
+      expect(docXml).toContain('w:fill="FFF1F2"');
+      expect(docXml).toContain('w:fill="F5F3FF"');
+      expect(docXml).toContain(" 監査済 ");
+      expect(docXml).toContain("<m:oMath>");
+      expect(docXml).toContain("<m:oMathPara>");
+      expect(docXml).toContain("<w:hyperlink");
+      expect(relsXml).toContain("https://example.com/guide");
+      expect(docXml).toContain("asvg:svgBlip");
+
+      const svgFiles = [...entries.entries()].filter(([k]) => k.startsWith("word/media/") && k.endsWith(".svg"));
+      expect(svgFiles).toHaveLength(2);
+      for (const [name, data] of svgFiles) {
+        assertWellFormedXml(data.toString("utf8"), name);
+      }
+
+      // 5 sections: cover, frontmatter, mainmatter, backmatter, back_cover
+      const headers = [...entries.entries()]
+        .filter(([k]) => /^word\/header\d+\.xml$/.test(k))
+        .sort(([a], [b]) => a.localeCompare(b));
+      expect(headers).toHaveLength(5);
+      headers.forEach(([name, data]) => assertWellFormedXml(data.toString("utf8"), name));
+      const hXmls = headers.map(([, d]) => d.toString("utf8"));
+
+      // Cover & back_cover: no watermark; front/main/back: strict watermark present
+      expect(hXmls[0]).not.toContain("PowerPlusWaterMarkObject");
+      expect(hXmls[4]).not.toContain("PowerPlusWaterMarkObject");
+      expect(hXmls[1]).toContain("PowerPlusWaterMarkObject");
+      expect(hXmls[1]).toContain('string="社外秘"');
+      expect(hXmls[1]).not.toContain("<w:pBdr>");
+      expect(hXmls[2]).toContain("PowerPlusWaterMarkObject");
+      expect(hXmls[2]).toContain("社外秘 | 2026-12-19");
+      expect(hXmls[3]).toContain("PowerPlusWaterMarkObject");
+      expect(hXmls[3]).toContain("社外秘 | 2026-12-19");
+    });
+
+    it("[composite] combines TOC with chapter cover, badge/math headings, and XML special characters across zones", async () => {
+      const md = `---
+title: "複合目次テスト"
+cover: false
+back_cover: false
+toc: true
+toc_depth: 2
+---
+
+<!-- frontmatter -->
+
+<!-- chapter -->
+# 第1部 <概要> & "方針"
+リード文です。
+<!-- /chapter -->
+
+<!-- mainmatter -->
+
+## :Critical: 重大課題 $x^2$
+
+### H3は除外される
+`;
+
+      const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      const docXml = getZipText(entries, "word/document.xml");
+      const docDom = assertWellFormedXml(docXml, "word/document.xml");
+
+      const sdtXml = docXml.match(/<w:sdt>[\s\S]*?<\/w:sdt>/)?.[0] ?? "";
+      expect(sdtXml).toContain("第1部 &lt;概要&gt; &amp; &quot;方針&quot;");
+      expect(sdtXml).toContain("重大課題");
+      expect(sdtXml).not.toContain("H3は除外される");
+      expect(docDom.getElementsByTagName("script")).toHaveLength(0);
+      // Chapter cover right after TOC avoids inserting an extra empty page-break paragraph before pageBreakBefore
+      expect(docXml).toContain("<w:pageBreakBefore/>");
+    });
+
+    it("[boundary] handles mixed H1-H6 headings in TOC and zero-heading documents with toc: true", async () => {
+      const mixedMd = `---
+title: "見出し1-6混在"
+cover: false
+back_cover: false
+toc: true
+toc_depth: 3
+---
+
+# Heading Level 1
+## Heading Level 2
+### Heading Level 3
+#### Heading Level 4
+##### Heading Level 5
+###### Heading Level 6
+`;
+
+      const mixedXml = getZipText(
+        readZipEntries(await exportMarkdownToDocxBuffer(mixedMd, {}, { locale: "ja" })),
+        "word/document.xml"
+      );
+      assertWellFormedXml(mixedXml, "mixed H1-H6 document.xml");
+
+      const sdtXml = mixedXml.match(/<w:sdt>[\s\S]*?<\/w:sdt>/)?.[0] ?? "";
+      expect(sdtXml).toContain("Heading Level 1");
+      expect(sdtXml).toContain("Heading Level 2");
+      expect(sdtXml).toContain("Heading Level 3");
+      expect(sdtXml).not.toContain("Heading Level 4");
+      expect(sdtXml).not.toContain("Heading Level 5");
+      expect(sdtXml).not.toContain("Heading Level 6");
+
+      for (let level = 1; level <= 6; level++) {
+        expect(mixedXml).toContain(`w:val="Heading${level}"`);
+      }
+
+      // Zero headings with toc: true still emits a valid dirty TOC field without crashing
+      const noHeadingMd = `---
+title: "見出しなし"
+cover: false
+back_cover: false
+toc: true
+---
+
+見出しのない本文段落のみ。
+`;
+      const noHeadingXml = getZipText(
+        readZipEntries(await exportMarkdownToDocxBuffer(noHeadingMd, {}, { locale: "ja" })),
+        "word/document.xml"
+      );
+      assertWellFormedXml(noHeadingXml, "zero-heading document.xml");
+      expect(noHeadingXml).toContain('<w:fldChar w:fldCharType="begin" w:dirty="true"/>');
+      expect(noHeadingXml).toContain("見出しのない本文段落のみ。");
+    });
+
+    it("[invariant] strictly separates standard header/footer labels from strict VML watermarks across all 5 zone sections", async () => {
+      const buildZoneMd = (mode: "standard" | "strict") => `---
+title: "モード分離検証"
+author: "作成者A"
+date: "2026-12-19"
+cover: true
+back_cover: true
+toc: false
+confidential_mode: "${mode}"
+confidential_label: "CONF_LABEL"
+header_right: "{date}"
+footer_left: "{author}"
+---
+
+<!-- frontmatter -->
+
+まえがき
+
+<!-- mainmatter -->
+
+# 本文
+
+<!-- backmatter -->
+
+# 付録
+`;
+
+      const stdEntries = readZipEntries(await exportMarkdownToDocxBuffer(buildZoneMd("standard"), {}, { locale: "ja" }));
+      const strictEntries = readZipEntries(await exportMarkdownToDocxBuffer(buildZoneMd("strict"), {}, { locale: "ja" }));
+
+      const sortedParts = (entries: Map<string, Buffer>, prefix: string) =>
+        [...entries.entries()]
+          .filter(([k]) => new RegExp(`^word\\/${prefix}\\d+\\.xml$`).test(k))
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([name, buf]) => {
+            const xml = buf.toString("utf8");
+            assertWellFormedXml(xml, name);
+            return xml;
+          });
+
+      const stdHeaders = sortedParts(stdEntries, "header");
+      const stdFooters = sortedParts(stdEntries, "footer");
+      expect(stdHeaders).toHaveLength(5);
+      // In standard mode: ZERO VML watermarks anywhere; cover/front/back_cover omit header label; main/back include it
+      for (const h of stdHeaders) {
+        expect(h).not.toContain("<w:pict>");
+        expect(h).not.toContain("PowerPlusWaterMarkObject");
+      }
+      expect(stdHeaders[0]).not.toContain("CONF_LABEL");
+      expect(stdHeaders[1]).not.toContain("CONF_LABEL");
+      expect(stdHeaders[1]).not.toContain("<w:pBdr>");
+      expect(stdHeaders[2]).toContain("CONF_LABEL | 2026-12-19");
+      expect(stdHeaders[3]).toContain("CONF_LABEL | 2026-12-19");
+      expect(stdHeaders[4]).not.toContain("CONF_LABEL");
+      expect(stdFooters[2]).toContain("作成者A | CONF_LABEL");
+      expect(stdFooters[3]).toContain("作成者A | CONF_LABEL");
+
+      const strictHeaders = sortedParts(strictEntries, "header");
+      const strictFooters = sortedParts(strictEntries, "footer");
+      expect(strictHeaders).toHaveLength(5);
+      // In strict mode: front/main/back carry VML diagonal watermark; cover/back_cover carry neither watermark nor label
+      expect(strictHeaders[0]).not.toContain("PowerPlusWaterMarkObject");
+      expect(strictHeaders[0]).not.toContain("CONF_LABEL");
+      expect(strictHeaders[1]).toContain("PowerPlusWaterMarkObject");
+      expect(strictHeaders[1]).not.toContain("<w:pBdr>");
+      expect(strictHeaders[1]).not.toContain("CONF_LABEL | 2026-12-19");
+      expect(strictHeaders[2]).toContain("PowerPlusWaterMarkObject");
+      expect(strictHeaders[2]).toContain("CONF_LABEL | 2026-12-19");
+      expect(strictHeaders[3]).toContain("PowerPlusWaterMarkObject");
+      expect(strictHeaders[3]).toContain("CONF_LABEL | 2026-12-19");
+      expect(strictHeaders[4]).not.toContain("PowerPlusWaterMarkObject");
+      expect(strictHeaders[4]).not.toContain("CONF_LABEL");
+      expect(strictFooters[2]).toContain("作成者A | CONF_LABEL");
+      expect(strictFooters[3]).toContain("作成者A | CONF_LABEL");
+    });
   });
 });

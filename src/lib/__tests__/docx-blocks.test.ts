@@ -10,6 +10,45 @@ import {
 import { parseMarkdownToMdast } from "@/lib/docx/convert-body";
 import { DEFAULT_FRONTMATTER } from "@/types/document";
 
+function readZipEntries(buffer: Buffer): Map<string, Buffer> {
+  const entries = new Map<string, Buffer>();
+  let eocdOffset = -1;
+  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error("Invalid ZIP archive: EOCD signature not found");
+  }
+  const cdEntries = buffer.readUInt16LE(eocdOffset + 10);
+  let offset = buffer.readUInt32LE(eocdOffset + 16);
+  for (let i = 0; i < cdEntries; i++) {
+    const compressionMethod = buffer.readUInt16LE(offset + 10);
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const nameLen = buffer.readUInt16LE(offset + 28);
+    const extraLen = buffer.readUInt16LE(offset + 30);
+    const commentLen = buffer.readUInt16LE(offset + 32);
+    const localHeaderOffset = buffer.readUInt32LE(offset + 42);
+    const name = buffer.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
+    const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const rawData = buffer.subarray(dataStart, dataStart + compressedSize);
+    entries.set(name, compressionMethod === 0 ? Buffer.from(rawData) : inflateRawSync(rawData));
+    offset += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+function assertWellFormedXml(xml: string, label: string): Document {
+  const parsed = new DOMParser().parseFromString(xml, "application/xml");
+  const err = parsed.querySelector("parsererror");
+  expect(err, `Invalid XML in ${label}: ${err?.textContent ?? ""}`).toBeNull();
+  return parsed;
+}
+
 function extractDocumentXml(buffer: Buffer): string {
   let eocdOffset = -1;
   for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {
@@ -329,6 +368,208 @@ describe("docx Phase 2 block conversions (#100)", () => {
       const xml = extractDocumentXml(await exportMarkdownToDocxBuffer(md));
       expect(xml).toContain("Not an H1");
       expect(xml).toContain("Body text.");
+    });
+  });
+
+  describe("adversarial QA (#223)", () => {
+    it("[composite] renders callouts with badges, inline/display math, safe vs unsafe links, <br>, and trailing nested table", async () => {
+      const md = [
+        "---",
+        "cover: false",
+        "back_cover: false",
+        "toc: false",
+        "---",
+        "",
+        "> [!IMPORTANT] :High: SLA $t < 5$ [Spec](https://example.com/spec)<br>Body :未対応: and ::v1:beta:: with [Bad](javascript:alert(1))",
+        ">",
+        "> $$",
+        "> \\frac{a}{b} + c",
+        "> $$",
+        ">",
+        "> | Key | Val |",
+        "> | --- | --- |",
+        "> | K1 | 100 |",
+      ].join("\n");
+
+      const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      const docXml = entries.get("word/document.xml")!.toString("utf8");
+      const relsXml = entries.get("word/_rels/document.xml.rels")!.toString("utf8");
+      const doc = assertWellFormedXml(docXml, "word/document.xml");
+      assertWellFormedXml(relsXml, "word/_rels/document.xml.rels");
+
+      // Callout outer table contains badges, OMML math, safe hyperlink, and nested table
+      expect(docXml).toContain('w:fill="F5F3FF"');
+      expect(docXml).toContain('w:fill="EA580C"');
+      expect(docXml).toContain('w:fill="DC2626"');
+      expect(docXml).toContain(" v1:beta ");
+      expect(docXml).toContain("<m:oMath>");
+      expect(docXml).toContain("<m:oMathPara>");
+      expect(docXml).toContain("<w:hyperlink");
+      expect(relsXml).toContain("https://example.com/spec");
+      expect(relsXml).not.toContain("javascript:");
+      expect(docXml).toContain("K1");
+
+      // OOXML invariant: outer callout <w:tc> ending in a nested <w:tbl> MUST append a trailing <w:p>
+      const outerCell = doc.getElementsByTagName("w:tc")[0];
+      expect(outerCell).toBeTruthy();
+      expect(outerCell.lastElementChild?.tagName).toBe("w:p");
+    });
+
+    it("[boundary] handles empty callouts, explicitly closed empty cards, blank pipe-only items, and primary/accent cards", async () => {
+      const md = [
+        "---",
+        "cover: false",
+        "back_cover: false",
+        "toc: false",
+        "---",
+        "",
+        "<!-- cards -->",
+        "<!-- /cards -->",
+        "",
+        "<!-- cards -->",
+        "- | | |",
+        "<!-- /cards -->",
+        "",
+        "<!-- cards: 2 -->",
+        "- OnlyLabel",
+        "- | 42 | | primary",
+        "- AccentCard | 99 | note | accent",
+        "<!-- /cards -->",
+        "",
+        "> [!NOTE]",
+        "",
+        "> [!WARNING]   ",
+      ].join("\n");
+
+      const docXml = extractDocumentXml(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      assertWellFormedXml(docXml, "word/document.xml");
+      const tables = extractTables(docXml);
+      // 1 non-empty cards table + 2 empty callout tables = 3 tables total
+      expect(tables).toHaveLength(3);
+      expect(tables[0]).toContain("OnlyLabel");
+      expect(tables[0]).toContain("42");
+      expect(tables[0]).toContain("AccentCard");
+      expect(tables[1]).toContain("NOTE");
+      expect(tables[1]).toContain('w:fill="EFF6FF"');
+      expect(tables[2]).toContain("WARNING");
+      expect(tables[2]).toContain('w:fill="FFFBEB"');
+    });
+
+    it("[error] safely recovers from unclosed cards/chapter directives, orphan end tags, and malformed callout markers", async () => {
+      const md = [
+        "---",
+        "cover: false",
+        "back_cover: false",
+        "toc: false",
+        "---",
+        "",
+        "<!-- /cards -->",
+        "<!-- /chapter -->",
+        "",
+        "<!-- cards -->",
+        "- FirstCard | 1 | ok | info",
+        "<!-- cards -->",
+        "- SecondCard | 2 | ok | low",
+        "",
+        "<!-- chapter -->",
+        "# Chapter One",
+        "Lead one",
+        "<!-- chapter -->",
+        "# Chapter Two",
+        "Lead two",
+        "",
+        "> [!UNKNOWN] Not a callout",
+        "",
+        "> [!NOTE unclosed bracket",
+        "",
+        "> [!NOTE]NoSpaceAfterMarker",
+        "",
+        "After malformed blocks.",
+      ].join("\n");
+
+      const docXml = extractDocumentXml(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      assertWellFormedXml(docXml, "word/document.xml");
+
+      // Only the 2 card grids become tables; malformed callouts stay regular blockquotes (not tables)
+      const tables = extractTables(docXml);
+      expect(tables).toHaveLength(2);
+      expect(tables[0]).toContain("FirstCard");
+      expect(tables[1]).toContain("SecondCard");
+      expect(docXml).toContain("Chapter One");
+      expect(docXml).toContain("Chapter Two");
+      expect(docXml).toContain("[!UNKNOWN] Not a callout");
+      expect(docXml).toContain("[!NOTE unclosed bracket");
+      expect(docXml).toContain("[!NOTE]NoSpaceAfterMarker");
+      expect(docXml).toContain("After malformed blocks.");
+    });
+
+    it("[security] escapes XML/XSS breakout payloads in badges, cards, callouts, and strips unsafe link schemes", async () => {
+      const payload = `"><script>alert(1)</script><w:t>&'`;
+      const md = [
+        "---",
+        "cover: false",
+        "back_cover: false",
+        "toc: false",
+        "---",
+        "",
+        `Inline badge ::${payload}:: and :Open: with [Evil](javascript:alert(1)).`,
+        "",
+        "<!-- cards -->",
+        `- ${payload} | <tag>"&' | <script>x</script> | #zzzzzz`,
+        "<!-- /cards -->",
+        "",
+        `> [!CAUTION] ${payload}`,
+        `> Body ${payload}`,
+      ].join("\n");
+
+      const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      const docXml = entries.get("word/document.xml")!.toString("utf8");
+      const relsXml = entries.get("word/_rels/document.xml.rels")!.toString("utf8");
+      const doc = assertWellFormedXml(docXml, "word/document.xml");
+      assertWellFormedXml(relsXml, "word/_rels/document.xml.rels");
+
+      expect(doc.getElementsByTagName("script")).toHaveLength(0);
+      expect(docXml).not.toContain("<script>");
+      expect(docXml).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+      expect(relsXml).not.toContain("javascript:");
+      expect(docXml).not.toContain("<w:hyperlink");
+      expect(extractTables(docXml)).toHaveLength(2);
+    });
+
+    it("[idempotency] produces deterministic XML across repeated exports with multiple cards, callouts, and badges", async () => {
+      const md = [
+        "---",
+        'title: "冪等性検証"',
+        "cover: false",
+        "back_cover: false",
+        "toc: false",
+        "---",
+        "",
+        "<!-- cards: 2 -->",
+        "- A | 10 | note A | critical",
+        "- B | 20 | note B | high",
+        "<!-- /cards -->",
+        "",
+        "> [!TIP] Tip 1",
+        "> Body :Low: and ::Tag-1::",
+        "",
+        "<!-- cards: 3 -->",
+        "- C | 30 | note C | info",
+        "- D | 40 | note D | low",
+        "- E | 50 | note E | neutral",
+        "<!-- /cards -->",
+        "",
+        "> [!SUMMARY] Summary 2",
+        "> Body :High: and ::Tag-2::",
+      ].join("\n");
+
+      const firstXml = extractDocumentXml(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      const secondXml = extractDocumentXml(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+
+      assertWellFormedXml(firstXml, "first word/document.xml");
+      assertWellFormedXml(secondXml, "second word/document.xml");
+      expect(extractTables(firstXml)).toHaveLength(4);
+      expect(secondXml).toBe(firstXml);
     });
   });
 });
