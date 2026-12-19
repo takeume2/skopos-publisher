@@ -263,6 +263,24 @@ export async function loadMergedAssetsForDoc(
 
 export function useIndexedDbStorage() {
   const [documents, setDocuments] = useState<Record<string, StoredDocument>>({});
+  const documentsRef = useRef<Record<string, StoredDocument>>({});
+  const commitDocuments = useCallback(
+    (
+      nextOrUpdater:
+        | Record<string, StoredDocument>
+        | ((
+            prev: Record<string, StoredDocument>
+          ) => Record<string, StoredDocument>)
+    ) => {
+      const next =
+        typeof nextOrUpdater === "function"
+          ? nextOrUpdater(documentsRef.current)
+          : nextOrUpdater;
+      documentsRef.current = next;
+      setDocuments(next);
+    },
+    []
+  );
   const [activeDocId, setActiveDocId] = useState<string>("");
   const [activeDocAssets, setActiveDocAssets] = useState<
     Record<string, string>
@@ -481,7 +499,7 @@ export function useIndexedDbStorage() {
         const initialDocAssets = await loadDocAssetsFromDb(resolvedActiveId);
         if (!active) return;
 
-        setDocuments(loadedDocs);
+        commitDocuments(loadedDocs);
         setSharedAssets(loadedShared);
         setActiveDocId(resolvedActiveId);
         setActiveDocAssets(initialDocAssets);
@@ -500,7 +518,7 @@ export function useIndexedDbStorage() {
       active = false;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
-  }, [handleStorageError, loadDocAssetsFromDb]);
+  }, [commitDocuments, handleStorageError, loadDocAssetsFromDb]);
 
   const flushPendingSave = useCallback(async () => {
     if (saveTimerRef.current) {
@@ -513,7 +531,9 @@ export function useIndexedDbStorage() {
 
     try {
       await set(`${KEY_PREFIX_DOC}${pending.docId}`, pending.doc);
-      setSaveStatus("saved");
+      if (!pendingSaveRef.current) {
+        setSaveStatus("saved");
+      }
     } catch (err) {
       handleStorageError(err, "Failed to flush pending document save");
     }
@@ -573,6 +593,9 @@ export function useIndexedDbStorage() {
   const setMarkdown = useCallback(
     (nextValue: string) => {
       if (!activeDocId) return;
+      const current = documentsRef.current[activeDocId];
+      if (!current) return;
+
       const now = Date.now();
       const currentLocale = localeRef.current;
       const nextHeader = extractFrontmatterHeader(nextValue);
@@ -591,27 +614,20 @@ export function useIndexedDbStorage() {
         title: nextTitle,
       };
 
-      let updatedDoc: StoredDocument | null = null;
-      setDocuments((prev) => {
-        const current = prev[activeDocId];
-        if (!current) return prev;
-        updatedDoc = {
-          ...current,
-          title: nextTitle,
-          markdown: nextValue,
-          updatedAt: now,
-        };
-        return { ...prev, [activeDocId]: updatedDoc };
-      });
+      const updatedDoc: StoredDocument = {
+        ...current,
+        title: nextTitle,
+        markdown: nextValue,
+        updatedAt: now,
+      };
+      commitDocuments({ ...documentsRef.current, [activeDocId]: updatedDoc });
 
       setSaveStatus("saving");
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
       }
 
-      if (updatedDoc) {
-        pendingSaveRef.current = { docId: activeDocId, doc: updatedDoc };
-      }
+      pendingSaveRef.current = { docId: activeDocId, doc: updatedDoc };
 
       saveTimerRef.current = setTimeout(async () => {
         const pending = pendingSaveRef.current;
@@ -620,18 +636,22 @@ export function useIndexedDbStorage() {
         if (!pending) return;
         try {
           await set(`${KEY_PREFIX_DOC}${pending.docId}`, pending.doc);
-          setSaveStatus("saved");
+          if (!pendingSaveRef.current) {
+            setSaveStatus("saved");
+          }
         } catch (err) {
           handleStorageError(err, "Failed to save document to IndexedDB");
         }
       }, 500);
     },
-    [activeDocId, handleStorageError]
+    [activeDocId, commitDocuments, handleStorageError]
   );
 
   const switchDocument = useCallback(
     async (targetDocId: string) => {
-      if (targetDocId === activeDocId || !documents[targetDocId]) return;
+      if (targetDocId === activeDocId || !documentsRef.current[targetDocId]) {
+        return;
+      }
       await flushPendingSave();
       try {
         await set(KEY_ACTIVE_DOC_ID, targetDocId);
@@ -645,7 +665,6 @@ export function useIndexedDbStorage() {
     },
     [
       activeDocId,
-      documents,
       flushPendingSave,
       handleStorageError,
       loadDocAssetsFromDb,
@@ -669,7 +688,7 @@ export function useIndexedDbStorage() {
       try {
         await set(`${KEY_PREFIX_DOC}${newId}`, newDoc);
         await set(KEY_ACTIVE_DOC_ID, newId);
-        setDocuments((prev) => ({ ...prev, [newId]: newDoc }));
+        commitDocuments((prev) => ({ ...prev, [newId]: newDoc }));
         setActiveDocId(newId);
         setActiveDocAssets({});
         setSaveStatus("saved");
@@ -679,7 +698,7 @@ export function useIndexedDbStorage() {
         return "";
       }
     },
-    [flushPendingSave, handleStorageError]
+    [commitDocuments, flushPendingSave, handleStorageError]
   );
 
   const saveSharedAsset = useCallback(
@@ -756,9 +775,8 @@ export function useIndexedDbStorage() {
         );
 
         setActiveDocAssets((prev) => ({ ...prev, ...entries }));
-        setDocuments((prev) => {
-          const current = prev[activeDocId];
-          if (!current) return prev;
+        const current = documentsRef.current[activeDocId];
+        if (current) {
           const nextSizes = { ...current.assetSizes };
           for (const [assetId, dataUrl] of Object.entries(entries)) {
             nextSizes[assetId] = getByteSize(dataUrl);
@@ -768,16 +786,19 @@ export function useIndexedDbStorage() {
             updatedAt: Date.now(),
             assetSizes: nextSizes,
           };
+          commitDocuments({ ...documentsRef.current, [activeDocId]: updated });
+          if (pendingSaveRef.current?.docId === activeDocId) {
+            pendingSaveRef.current = { docId: activeDocId, doc: updated };
+          }
           void set(`${KEY_PREFIX_DOC}${activeDocId}`, updated).catch((err) =>
             handleStorageError(err, "Failed to update assetSizes")
           );
-          return { ...prev, [activeDocId]: updated };
-        });
+        }
       } catch (err) {
         handleStorageError(err, "Failed to save document assets");
       }
     },
-    [activeDocId, handleStorageError]
+    [activeDocId, commitDocuments, handleStorageError]
   );
 
   const saveAsset = useCallback(
@@ -805,9 +826,8 @@ export function useIndexedDbStorage() {
           delete next[assetId];
           return next;
         });
-        setDocuments((prev) => {
-          const current = prev[activeDocId];
-          if (!current) return prev;
+        const current = documentsRef.current[activeDocId];
+        if (current) {
           const nextSizes = { ...current.assetSizes };
           delete nextSizes[assetId];
           const updated: StoredDocument = {
@@ -815,16 +835,19 @@ export function useIndexedDbStorage() {
             updatedAt: Date.now(),
             assetSizes: nextSizes,
           };
+          commitDocuments({ ...documentsRef.current, [activeDocId]: updated });
+          if (pendingSaveRef.current?.docId === activeDocId) {
+            pendingSaveRef.current = { docId: activeDocId, doc: updated };
+          }
           void set(`${KEY_PREFIX_DOC}${activeDocId}`, updated).catch((err) =>
             handleStorageError(err, "Failed to update assetSizes")
           );
-          return { ...prev, [activeDocId]: updated };
-        });
+        }
       } catch (err) {
         handleStorageError(err, "Failed to remove document asset");
       }
     },
-    [activeDocId, handleStorageError, removeSharedAsset]
+    [activeDocId, commitDocuments, handleStorageError, removeSharedAsset]
   );
 
   const deleteDocument = useCallback(
@@ -851,7 +874,7 @@ export function useIndexedDbStorage() {
         ];
         await delMany(keysToDelete);
 
-        const remaining = { ...documents };
+        const remaining = { ...documentsRef.current };
         delete remaining[targetDocId];
         const remainingSorted = Object.values(remaining).sort(
           (a, b) => b.updatedAt - a.updatedAt
@@ -870,18 +893,18 @@ export function useIndexedDbStorage() {
           };
           await set(`${KEY_PREFIX_DOC}${freshId}`, freshDoc);
           await set(KEY_ACTIVE_DOC_ID, freshId);
-          setDocuments({ [freshId]: freshDoc });
+          commitDocuments({ [freshId]: freshDoc });
           setActiveDocId(freshId);
           setActiveDocAssets({});
         } else if (targetDocId === activeDocId) {
           const nextId = remainingSorted[0].id;
           await set(KEY_ACTIVE_DOC_ID, nextId);
           const nextAssets = await loadDocAssetsFromDb(nextId);
-          setDocuments(remaining);
+          commitDocuments(remaining);
           setActiveDocId(nextId);
           setActiveDocAssets(nextAssets);
         } else {
-          setDocuments(remaining);
+          commitDocuments(remaining);
         }
         setSaveStatus("saved");
       } catch (err) {
@@ -890,7 +913,7 @@ export function useIndexedDbStorage() {
     },
     [
       activeDocId,
-      documents,
+      commitDocuments,
       flushPendingSave,
       handleStorageError,
       loadDocAssetsFromDb,
@@ -928,18 +951,18 @@ export function useIndexedDbStorage() {
       await set(`${KEY_PREFIX_DOC}${freshId}`, freshDoc);
       await set(KEY_ACTIVE_DOC_ID, freshId);
 
-      setDocuments({ [freshId]: freshDoc });
+      commitDocuments({ [freshId]: freshDoc });
       setActiveDocId(freshId);
       setActiveDocAssets({});
       setSaveStatus("saved");
     } catch (err) {
       handleStorageError(err, "Failed to delete all documents");
     }
-  }, [handleStorageError]);
+  }, [commitDocuments, handleStorageError]);
 
   const getExpandedMarkdownForDoc = useCallback(
     async (docId: string): Promise<{ title: string; content: string } | null> => {
-      const target = documents[docId];
+      const target = documentsRef.current[docId] ?? documents[docId];
       if (!target) return null;
 
       const docAssets =
@@ -990,6 +1013,7 @@ export function useIndexedDbStorage() {
   return {
     markdown,
     setMarkdown,
+    flushPendingSave,
     activeDocId,
     documentList,
     sharedAssetList,
