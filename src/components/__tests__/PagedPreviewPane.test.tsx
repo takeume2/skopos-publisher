@@ -1071,7 +1071,9 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
     const cssEntry = (current.stylesheets as Array<Record<string, string>>)[0][
       "paged-media.css"
     ];
-    expect(cssEntry).toContain("@page zone-front {\n    }");
+    expect(cssEntry).toContain(
+      '@page zone-front {\n      @bottom-right {\n        content: "__MD_PAGE__";\n      }\n    }'
+    );
     expect(cssEntry).toContain("@page zone-main {\n    }");
     expect(cssEntry).toContain("@page zone-back {\n    }");
     expect(cssEntry).toContain(".doc-zone-back {\n      page: zone-back;\n    }");

@@ -507,6 +507,10 @@ export function buildZonePagedCss(
             }
           }
         }
+      } else if (zone === "front") {
+        marginRules.push(
+          `      @bottom-right {\n        content: "__MD_PAGE__";\n      }`
+        );
       }
       const pageRule =
         marginRules.length > 0
