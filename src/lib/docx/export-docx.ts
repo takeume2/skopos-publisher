@@ -29,7 +29,7 @@ import {
 import { buildDocxBackCoverSection, buildDocxCoverSection } from "./cover";
 import { preRenderChartFallbacks, type SvgPngRasterizer } from "./convert-charts";
 import { resolveDocxTheme } from "./theme";
-import { buildDocxTocBlocks } from "./toc";
+import { buildDocxTocBlocks, buildDocxTocSection } from "./toc";
 
 export interface ExportDocxOptions {
   locale?: Locale;
@@ -179,23 +179,35 @@ export function buildDocxDocument(
       });
     });
   } else {
+    const hasStandaloneToc = tocBlocks.length > 0;
+    const tocRule = zoneRules.front;
+    if (hasStandaloneToc) {
+      sections.push(
+        buildDocxTocSection(fm, theme, tocRule, {
+          nextPage: sections.length > 0,
+          tocBlocks,
+        })
+      );
+    }
+
     const mainRule = zoneRules.main;
     const blocks = convertMdastToDocxBlocks(fullBodyMdast, conversionCtx);
-    const children = finalizeSectionChildren(blocks, tocBlocks);
+    const children = blocks.length > 0 ? blocks : [new Paragraph({ children: [] })];
+    const isFirstNumberedSection = !hasStandaloneToc || tocRule.style === "none";
     sections.push({
       properties: {
         type: sections.length > 0 ? SectionType.NEXT_PAGE : undefined,
         page: {
           size: theme.pageLayout.size,
           margin: theme.pageLayout.margin,
-          pageNumbers: buildSectionPageNumbersProperty(mainRule, true),
+          pageNumbers: buildSectionPageNumbersProperty(mainRule, isFirstNumberedSection),
         },
       },
       headers: {
         default: buildDocxHeader(fm, theme, {
           zone: null,
           pageNumberRule: mainRule,
-          isFirstNumberedSection: true,
+          isFirstNumberedSection,
           assets,
         }),
       },
@@ -203,7 +215,7 @@ export function buildDocxDocument(
         default: buildDocxFooter(fm, theme, {
           zone: null,
           pageNumberRule: mainRule,
-          isFirstNumberedSection: true,
+          isFirstNumberedSection,
         }),
       },
       children,

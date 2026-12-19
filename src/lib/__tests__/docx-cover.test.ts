@@ -4,6 +4,7 @@ import { exportMarkdownToDocxBuffer } from "@/lib/docx/export-docx";
 import {
   encodeRgbaRowPng,
   resolveBackCoverPalette,
+  resolveCoverFrameHeightTwips,
   resolveCoverPalette,
 } from "@/lib/docx/cover";
 import { decodeDocxRasterDataUrl } from "@/lib/docx/assets";
@@ -131,13 +132,22 @@ back_cover: false
     const entries = readZipEntries(buf);
     const docXml = getZipText(entries, "word/document.xml");
 
-    // 2 sections: cover (unnumbered, centered) + body (nextPage, starts at 1)
+    // 3 sections: cover (unnumbered, 1x1 centered table) + standalone TOC (lowerRoman) + body (nextPage, starts at 1)
     const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
-    expect(sectPrs.length).toBe(2);
+    expect(sectPrs.length).toBe(3);
     expect(sectPrs[0]).toContain("<w:pgNumType/>");
-    expect(sectPrs[0]).toContain('<w:vAlign w:val="center"/>');
+    expect(sectPrs[0]).not.toContain("<w:vAlign");
     expect(sectPrs[1]).toContain('<w:type w:val="nextPage"/>');
-    expect(sectPrs[1]).toContain('w:start="1"');
+    expect(sectPrs[1]).toContain('w:fmt="lowerRoman"');
+    expect(sectPrs[2]).toContain('<w:type w:val="nextPage"/>');
+    expect(sectPrs[2]).toContain('w:start="1"');
+    // Cover uses a 1x1 borderless table with cell-level center vertical alignment and no trailing inline page break
+    const coverTbl = docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/)?.[0] ?? "";
+    expect(coverTbl).toContain('<w:vAlign w:val="center"/>');
+    expect(coverTbl).toContain('<w:trHeight ');
+    expect(coverTbl).toContain('w:hRule="atLeast"');
+    expect(coverTbl).toContain('<w:top w:val="none"');
+    expect(docXml).not.toContain('<w:br w:type="page"/>');
     // Cover header/footer (header1/footer1) have no text or page fields
     expect(getZipText(entries, "word/header1.xml")).not.toContain("システム提案書");
     expect(getZipText(entries, "word/footer1.xml")).not.toContain("PAGE");
@@ -261,12 +271,17 @@ back_cover_text: |
     const docXml = getZipText(entries, "word/document.xml");
 
     const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
-    expect(sectPrs.length).toBe(2); // body + back cover
-    expect(sectPrs[0]).toContain('w:start="1"');
-    expect(sectPrs[1]).toContain('<w:type w:val="nextPage"/>');
-    expect(sectPrs[1]).toContain('<w:vAlign w:val="bottom"/>');
-    expect(sectPrs[1]).toContain("<w:pgNumType/>");
-    expect(getZipText(entries, "word/footer2.xml")).not.toContain("PAGE");
+    expect(sectPrs.length).toBe(3); // standalone TOC + body + back cover
+    expect(sectPrs[0]).toContain('w:fmt="lowerRoman"');
+    expect(sectPrs[1]).toContain('w:start="1"');
+    expect(sectPrs[2]).toContain('<w:type w:val="nextPage"/>');
+    expect(sectPrs[2]).not.toContain("<w:vAlign");
+    expect(sectPrs[2]).toContain("<w:pgNumType/>");
+    expect(getZipText(entries, "word/footer3.xml")).not.toContain("PAGE");
+    // Back cover uses a 1x1 borderless table with cell-level bottom vertical alignment
+    const backTbl = docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/)?.[0] ?? "";
+    expect(backTbl).toContain('<w:vAlign w:val="bottom"/>');
+    expect(backTbl).toContain('<w:trHeight ');
 
     // Single-line normalized title + all multiline back_cover_text lines + author/date
     expect(docXml).toContain("奥付テスト文書");
@@ -304,10 +319,11 @@ back_cover_text: "連絡先テスト"
     const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
 
     const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
-    expect(sectPrs.length).toBe(3); // cover + body + back cover
+    expect(sectPrs.length).toBe(4); // cover + standalone TOC + body + back cover
     expect(sectPrs[0]).toContain("<w:pgNumType/>");
-    expect(sectPrs[1]).toContain('w:start="1"');
-    expect(sectPrs[2]).toContain("<w:pgNumType/>");
+    expect(sectPrs[1]).toContain('w:fmt="lowerRoman"');
+    expect(sectPrs[2]).toContain('w:start="1"');
+    expect(sectPrs[3]).toContain("<w:pgNumType/>");
     expect(relsXml).not.toContain("https://example.com/blocked.png");
     expect(docXml).toContain("フォールバック検証");
     expect(docXml).toContain("連絡先テスト");
@@ -350,7 +366,7 @@ back_cover_text: "奥付テキスト"
     const docXml = getZipText(entries, "word/document.xml");
 
     const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
-    expect(sectPrs.length).toBe(3); // cover + body + back_cover
+    expect(sectPrs.length).toBe(4); // cover + standalone TOC + body + back_cover
 
     // Corrupted cover/back images fall back to solid theme backgrounds (not "Cover Background" / "Back Cover Background" / "Logo")
     expect(docXml).not.toContain('name="Cover Background"');
@@ -363,7 +379,7 @@ back_cover_text: "奥付テキスト"
 
     // Header on body section does not embed any drawing for unregistered logo
     const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
-    const bodyHeaderRid = sectPrs[1].match(/<w:headerReference[^>]*r:id="([^"]+)"/)?.[1];
+    const bodyHeaderRid = sectPrs[2].match(/<w:headerReference[^>]*r:id="([^"]+)"/)?.[1];
     const bodyHeaderTarget = bodyHeaderRid
       ? relsXml.match(new RegExp(`<Relationship[^>]*Id="${bodyHeaderRid}"[^>]*Target="([^"]+)"`))?.[1]
       : undefined;
@@ -458,5 +474,29 @@ toc: false
         expect(getZipText(entries, name)).not.toContain("2026-11-14");
       }
     }
+  });
+
+  it("computes cover/back-cover 1x1 frame heights strictly below printable page height across orientations and font sizes (#234)", () => {
+    const a4Portrait = resolveDocxTheme({ ...DEFAULT_FRONTMATTER, page_size: "A4", orientation: "portrait" }, "ja");
+    const a4PortraitPrintable =
+      Number(a4Portrait.pageLayout.size.height) -
+      Number(a4Portrait.pageLayout.margin.top) -
+      Number(a4Portrait.pageLayout.margin.bottom);
+    const a4PortraitFrame = resolveCoverFrameHeightTwips(a4Portrait);
+    expect(a4PortraitFrame).toBeGreaterThanOrEqual(1440);
+    expect(a4PortraitFrame).toBeLessThan(a4PortraitPrintable);
+
+    const a5Landscape = resolveDocxTheme({ ...DEFAULT_FRONTMATTER, page_size: "A5", orientation: "landscape" }, "ja");
+    const a5LandscapePrintable =
+      Number(a5Landscape.pageLayout.size.width) -
+      Number(a5Landscape.pageLayout.margin.top) -
+      Number(a5Landscape.pageLayout.margin.bottom);
+    const a5LandscapeFrame = resolveCoverFrameHeightTwips(a5Landscape);
+    expect(a5LandscapeFrame).toBeGreaterThanOrEqual(1440);
+    expect(a5LandscapeFrame).toBeLessThan(a5LandscapePrintable);
+    expect(a5LandscapeFrame).toBeLessThan(a4PortraitFrame);
+
+    const largeFont = resolveDocxTheme({ ...DEFAULT_FRONTMATTER, font_size: 20, line_height: 2.5 }, "ja");
+    expect(resolveCoverFrameHeightTwips(largeFont)).toBeLessThan(a4PortraitFrame);
   });
 });

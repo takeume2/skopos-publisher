@@ -1,12 +1,20 @@
 import {
   BorderStyle,
   Paragraph,
+  SectionType,
   TableOfContents,
   TextRun,
   type FileChild,
+  type ISectionOptions,
 } from "docx";
 import { getDictionary } from "@/lib/i18n";
+import type { ZonePageNumberingRule } from "@/lib/page-numbering";
 import type { DocumentFrontmatter, TocDepth } from "@/types/document";
+import {
+  buildDocxFooter,
+  buildDocxHeader,
+  buildSectionPageNumbersProperty,
+} from "./header-footer";
 import type { ResolvedDocxTheme } from "./theme";
 
 /**
@@ -69,4 +77,31 @@ export function buildDocxTocBlocks(
   });
 
   return [headingParagraph, tocField];
+}
+
+/**
+ * Builds an independent TOC section for non-zone documents matching PDF `@page toc`
+ * (no running header, standalone frontmatter page number in footer, strict watermark preserved).
+ */
+export function buildDocxTocSection(
+  frontmatter: DocumentFrontmatter,
+  theme: ResolvedDocxTheme,
+  tocRule: ZonePageNumberingRule,
+  options: { nextPage?: boolean; tocBlocks?: FileChild[] } = {}
+): ISectionOptions {
+  const tocBlocks = options.tocBlocks ?? buildDocxTocBlocks(frontmatter, theme);
+  const hfOpts = { zone: "front" as const, pageNumberRule: tocRule, isFirstNumberedSection: true };
+  return {
+    properties: {
+      ...(options.nextPage ? { type: SectionType.NEXT_PAGE } : {}),
+      page: {
+        size: theme.pageLayout.size,
+        margin: theme.pageLayout.margin,
+        ...(tocRule.style !== "none" ? { pageNumbers: buildSectionPageNumbersProperty(tocRule, true) } : {}),
+      },
+    },
+    headers: { default: buildDocxHeader(frontmatter, theme, hfOpts) },
+    footers: { default: buildDocxFooter(frontmatter, theme, hfOpts) },
+    children: tocBlocks.length > 0 ? tocBlocks : [new Paragraph({ children: [] })],
+  };
 }

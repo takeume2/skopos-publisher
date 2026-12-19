@@ -1,8 +1,9 @@
 import {
-  AlignmentType, BorderStyle, HorizontalPositionRelativeFrom, ImageRun,
-  PageOrientation as DocxPageOrientation, Paragraph, TabStopType, TextRun,
-  TextWrappingType, VerticalAlignSection, VerticalPositionRelativeFrom,
-  type FileChild, type ISectionOptions, type ParagraphChild,
+  AlignmentType, BorderStyle, HeightRule, HorizontalPositionRelativeFrom, ImageRun,
+  LineRuleType, PageOrientation as DocxPageOrientation, Paragraph, Table, TableBorders,
+  TableCell, TableLayoutType, TableRow, TabStopType, TextRun, TextWrappingType,
+  VerticalAlign, VerticalPositionRelativeFrom, WidthType,
+  type ISectionOptions, type ParagraphChild,
 } from "docx";
 import type { CoverOverlayMode, DocumentFrontmatter } from "@/types/document";
 import { decodeDocxRasterDataUrl, resolveDocxAssetDataUrl, scaleImageDimensions, type DecodedDocxImage } from "./assets";
@@ -98,6 +99,53 @@ const resolveRaster = (src: string, assets: Record<string, string>): DecodedDocx
   const { dataUrl } = resolveDocxAssetDataUrl(src, assets);
   return dataUrl ? decodeDocxRasterDataUrl(dataUrl) : null;
 };
+const COVER_FRAME_MIN_HEIGHT_TWIPS = 1440;
+const COVER_FRAME_MIN_BUFFER_TWIPS = 720;
+const NONE_CELL_BORDER = { style: BorderStyle.NONE, size: 0, color: "auto" } as const;
+
+function toNonNegativeTwips(value: number | string | undefined, fallback: number): number {
+  const num = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
+
+/** Computes the 1x1 frame height slightly below printable height to prevent trailing blank pages. */
+export function resolveCoverFrameHeightTwips(theme: ResolvedDocxTheme): number {
+  const isLand = theme.pageLayout.size.orientation === DocxPageOrientation.LANDSCAPE;
+  const pageH = toNonNegativeTwips(isLand ? theme.pageLayout.size.width : theme.pageLayout.size.height, 16838);
+  const printableH = Math.max(
+    COVER_FRAME_MIN_HEIGHT_TWIPS,
+    pageH - toNonNegativeTwips(theme.pageLayout.margin.top, 0) - toNonNegativeTwips(theme.pageLayout.margin.bottom, 0)
+  );
+  const trailingLine = Math.round(theme.bodySizeHalfPt * 10 * (theme.lineSpacing / 240));
+  const buffer = Math.max(COVER_FRAME_MIN_BUFFER_TWIPS, Math.round(trailingLine * 1.5) + 120);
+  return Math.max(COVER_FRAME_MIN_HEIGHT_TWIPS, Math.round(printableH - buffer));
+}
+
+function buildCoverFrameTable(
+  theme: ResolvedDocxTheme,
+  cellChildren: readonly (Paragraph | Table)[],
+  verticalAlign: typeof VerticalAlign.CENTER | typeof VerticalAlign.BOTTOM
+): Table {
+  const w = theme.pageLayout.contentWidthTwips;
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    columnWidths: [w],
+    layout: TableLayoutType.FIXED,
+    borders: TableBorders.NONE,
+    rows: [new TableRow({
+      cantSplit: true,
+      height: { value: resolveCoverFrameHeightTwips(theme), rule: HeightRule.ATLEAST },
+      children: [new TableCell({
+        width: { size: w, type: WidthType.DXA },
+        verticalAlign,
+        margins: { top: 0, bottom: 0, left: 0, right: 0 },
+        borders: { top: NONE_CELL_BORDER, bottom: NONE_CELL_BORDER, left: NONE_CELL_BORDER, right: NONE_CELL_BORDER },
+        children: cellChildren.length > 0 ? cellChildren : [new Paragraph({ children: [] })],
+      })],
+    })],
+  });
+}
+
 function resolvePagePx(theme: ResolvedDocxTheme): { widthPx: number; heightPx: number } {
   const isLand = theme.pageLayout.size.orientation === DocxPageOrientation.LANDSCAPE;
   const w = Number(isLand ? theme.pageLayout.size.height : theme.pageLayout.size.width);
@@ -129,7 +177,9 @@ function buildBackgroundParagraph(
   } else if (leftStripeHex) {
     runs.push(floatingBgRun("png", encodeRgbaRowPng([hexPixel(leftStripeHex)]), 23, heightPx, 1, `${label} Accent Stripe`));
   }
-  return runs.length > 0 ? new Paragraph({ spacing: { before: 0, after: 0 }, children: runs }) : null;
+  return runs.length > 0
+    ? new Paragraph({ spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT }, children: runs })
+    : null;
 }
 
 function ruleBarParagraph(widthTwips: number, contentWidthTwips: number, color: string, size: number, before: number, after: number): Paragraph {
@@ -164,9 +214,8 @@ export function buildDocxCoverSection(fm: DocumentFrontmatter, theme: ResolvedDo
   const coverImg = resolveRaster(fm.cover_image, assets);
   const hasImg = coverImg !== null;
   const palette = resolveCoverPalette(fm, theme, hasImg);
-  const children: FileChild[] = [];
+  const children: Paragraph[] = [];
   const bgPara = buildBackgroundParagraph(theme, coverImg, palette.overlayMode, { light: LIGHT_FADE_PIXELS, dark: DARK_FADE_PIXELS }, palette.bgColor, palette.leftStripeColor, "Cover");
-  if (bgPara) children.push(bgPara);
 
   const logoImg = fm.logo_position === "cover-only" || fm.logo_position === "cover-and-header" ? resolveRaster(fm.logo, assets) : null;
   if (logoImg) {
@@ -190,15 +239,15 @@ export function buildDocxCoverSection(fm: DocumentFrontmatter, theme: ResolvedDo
     if (hasDate) metaRuns.push(new TextRun({ text: fm.date, break: hasAuthor ? 1 : undefined, font: theme.fonts.body, size: 21, color: palette.dateColor }));
     children.push(new Paragraph({ spacing: { before: 640, after: 0, line: 360 }, border: { top: { style: BorderStyle.SINGLE, size: 6, color: palette.metaBorderColor, space: 12 } }, children: metaRuns }));
   }
-  return { ...buildUnnumberedCoverSectionProperties(theme, { verticalAlign: VerticalAlignSection.CENTER }), children: children.length > 0 ? children : [new Paragraph({ children: [] })] };
+  const frameTable = buildCoverFrameTable(theme, children, VerticalAlign.CENTER);
+  return { ...buildUnnumberedCoverSectionProperties(theme), children: bgPara ? [bgPara, frameTable] : [frameTable] };
 }
 
 export function buildDocxBackCoverSection(fm: DocumentFrontmatter, theme: ResolvedDocxTheme, assets: Record<string, string> = {}): ISectionOptions {
   const bgImg = resolveRaster(fm.back_cover_image, assets);
   const palette = resolveBackCoverPalette(fm, theme, bgImg !== null);
-  const children: FileChild[] = [];
+  const children: Paragraph[] = [];
   const bgPara = buildBackgroundParagraph(theme, bgImg, palette.overlayMode, { light: [[255, 255, 255, 209]], dark: [[15, 23, 42, 209]] }, palette.bgColor, null, "Back Cover");
-  if (bgPara) children.push(bgPara);
 
   const topBorder = { style: BorderStyle.SINGLE, size: 8, color: palette.borderColor, space: 12 };
   let topUsed = false;
@@ -223,5 +272,6 @@ export function buildDocxBackCoverSection(fm: DocumentFrontmatter, theme: Resolv
     if (hasDate) metaRuns.push(new TextRun({ text: "\t", font: theme.fonts.body, size: 17, color: palette.metaColor }), new TextRun({ text: fm.date, font: theme.fonts.body, size: 17, color: palette.metaColor }));
     children.push(new Paragraph({ alignment: AlignmentType.LEFT, spacing: { before: 0, after: 0 }, border: !topUsed ? { top: topBorder } : undefined, tabStops: [{ type: TabStopType.RIGHT, position: theme.pageLayout.contentWidthTwips }], children: metaRuns }));
   }
-  return { ...buildUnnumberedCoverSectionProperties(theme, { nextPage: true, verticalAlign: VerticalAlignSection.BOTTOM }), children: children.length > 0 ? children : [new Paragraph({ children: [] })] };
+  const frameTable = buildCoverFrameTable(theme, children, VerticalAlign.BOTTOM);
+  return { ...buildUnnumberedCoverSectionProperties(theme, { nextPage: true }), children: bgPara ? [bgPara, frameTable] : [frameTable] };
 }

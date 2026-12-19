@@ -83,7 +83,9 @@ function extractDocumentXml(buffer: Buffer): string {
 }
 
 function extractTables(docXml: string): string[] {
-  return docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/g) ?? [];
+  return (docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/g) ?? []).filter(
+    (tbl) => !tbl.includes("<w:trHeight")
+  );
 }
 
 function extractParagraphs(docXml: string): string[] {
