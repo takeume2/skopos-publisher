@@ -1,7 +1,11 @@
 "use client";
 
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Sparkles } from "lucide-react";
+import {
+  detectBadgeCandidates,
+  type BadgeCandidate,
+} from "@/lib/badge-autoconvert";
 import {
   DocumentAssetSummary,
   DocumentSummary,
@@ -97,7 +101,144 @@ type ModalState =
   | { kind: "delete-all-docs"; count: number; totalBytes: number }
   | { kind: "delete-shared-asset"; asset: SharedAssetSummary }
   | { kind: "delete-all-shared-assets"; count: number }
+  | { kind: "badge-autoconvert"; sourceMarkdown: string; candidates: BadgeCandidate[]; excludedIndices: number[] }
   | null;
+
+export interface IndexedBadgeCandidate { index: number; candidate: BadgeCandidate }
+export interface BadgeCandidateGroup { keyword: string; items: IndexedBadgeCandidate[] }
+export interface BadgeReplacementChange { from: number; to: number; insert: string }
+
+function normalizeLineEndings(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
+
+function getFrontmatterEndOffset(markdown: string): number {
+  const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(markdown);
+  return match && /^[A-Za-z0-9_-]+[ \t]*:/m.test(match[1]) ? match[0].length : 0;
+}
+
+export function detectDocumentBadgeCandidates(markdown: string): BadgeCandidate[] {
+  if (typeof markdown !== "string" || markdown.length === 0) return [];
+  const offset = getFrontmatterEndOffset(markdown);
+  if (offset === 0) return detectBadgeCandidates(markdown);
+  return detectBadgeCandidates(markdown.slice(offset)).map((c) => ({
+    ...c,
+    start: c.start + offset,
+    end: c.end + offset,
+  }));
+}
+
+export function groupBadgeCandidates(candidates: readonly BadgeCandidate[]): BadgeCandidateGroup[] {
+  const groups = new Map<string, IndexedBadgeCandidate[]>();
+  candidates.forEach((candidate, index) => {
+    const { replacement, keyword } = candidate;
+    const canonical =
+      replacement.startsWith(":") && replacement.endsWith(":") && replacement.length > 2
+        ? replacement.slice(1, -1)
+        : keyword;
+    const list = groups.get(canonical);
+    if (list) list.push({ index, candidate });
+    else groups.set(canonical, [{ index, candidate }]);
+  });
+  return Array.from(groups.entries(), ([keyword, items]) => ({ keyword, items }));
+}
+
+export function buildBadgeReplacementChanges(
+  docText: string,
+  candidates: readonly BadgeCandidate[],
+  excludedIndices: ReadonlySet<number> = new Set()
+): BadgeReplacementChange[] {
+  const selected = candidates
+    .filter(
+      (c, i) =>
+        !excludedIndices.has(i) &&
+        Number.isInteger(c.start) &&
+        Number.isInteger(c.end) &&
+        c.start >= 0 &&
+        c.start < c.end &&
+        c.end <= docText.length
+    )
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const changes: BadgeReplacementChange[] = [];
+  let prevEnd = -1;
+  for (const c of selected) {
+    if (c.start < prevEnd) continue;
+    changes.push({ from: c.start, to: c.end, insert: c.replacement });
+    prevEnd = c.end;
+  }
+  return changes;
+}
+
+function mapNormalizedChangesToDoc(
+  docText: string,
+  changes: readonly BadgeReplacementChange[]
+): BadgeReplacementChange[] {
+  let rawIdx = 0;
+  let normIdx = 0;
+  const advanceTo = (targetNorm: number): number => {
+    while (normIdx < targetNorm && rawIdx < docText.length) {
+      rawIdx += docText[rawIdx] === "\r" && docText[rawIdx + 1] === "\n" ? 2 : 1;
+      normIdx += 1;
+    }
+    return rawIdx;
+  };
+  return changes.map(({ from, to, insert }) => ({
+    from: advanceTo(from),
+    to: advanceTo(to),
+    insert,
+  }));
+}
+
+export function resolveBadgeReplacementChanges(
+  docText: string,
+  normalizedSource: string,
+  changes: readonly BadgeReplacementChange[]
+): BadgeReplacementChange[] | null {
+  if (docText === normalizedSource) return [...changes];
+  if (normalizeLineEndings(docText) !== normalizedSource) return null;
+  return mapNormalizedChangesToDoc(docText, changes);
+}
+
+export function applyBadgeCandidates(
+  markdown: string,
+  candidates: readonly BadgeCandidate[],
+  excludedIndices: ReadonlySet<number> = new Set()
+): string {
+  const changes = buildBadgeReplacementChanges(markdown, candidates, excludedIndices);
+  if (changes.length === 0) return markdown;
+  let result = "";
+  let cursor = 0;
+  for (const { from, to, insert } of changes) {
+    result += markdown.slice(cursor, from) + insert;
+    cursor = to;
+  }
+  return result + markdown.slice(cursor);
+}
+
+function getBadgeAutoconvertLabels(locale: Locale) {
+  return locale === "en"
+    ? {
+        triggerLabel: "Auto-Badge",
+        title: "Auto-Badge",
+        description: "Review detected candidates and uncheck any items to exclude before applying.",
+        empty: "No badge candidates found.",
+        groupCount: (kw: string, n: number) => `${kw} (${n})`,
+        selectedSummary: (sel: number, total: number) => `${sel} / ${total} selected`,
+        applyAll: "Apply All",
+        applySelected: (n: number) => `Apply Selected (${n})`,
+      }
+    : {
+        triggerLabel: "自動バッジ化",
+        title: "自動バッジ化",
+        description: "変換候補を確認し、除外したい箇所のチェックを外して適用できます。",
+        empty: "変換候補は見つかりませんでした。",
+        groupCount: (kw: string, n: number) => `${kw}（${n}箇所）`,
+        selectedSummary: (sel: number, total: number) => `${sel} / ${total}件を選択中`,
+        applyAll: "すべて適用",
+        applySelected: (n: number) => `選択した${n}件を適用`,
+      };
+}
 
 const BULK_ASSET_RESTORE_CONCURRENCY = 4;
 
@@ -715,7 +856,51 @@ export function Workspace() {
     setJumpRequest(null);
     setEditRequest(null);
     setRestoreNotice(null);
+    setModalState((prev) => (prev?.kind === "badge-autoconvert" ? null : prev));
   }, [activeDocId]);
+
+  const badgeUi = useMemo(() => getBadgeAutoconvertLabels(activeLocale), [activeLocale]);
+  const badgeCandidateGroups = useMemo(
+    () => (effectiveModal?.kind === "badge-autoconvert" ? groupBadgeCandidates(effectiveModal.candidates) : []),
+    [effectiveModal]
+  );
+
+  const handleOpenBadgeAutoconvert = useCallback(() => {
+    const sourceMarkdown = normalizeLineEndings(markdownRef.current);
+    setModalState({
+      kind: "badge-autoconvert",
+      sourceMarkdown,
+      candidates: detectDocumentBadgeCandidates(sourceMarkdown),
+      excludedIndices: [],
+    });
+  }, []);
+
+  const handleToggleBadgeCandidate = useCallback((index: number) => {
+    setModalState((prev) => {
+      if (!prev || prev.kind !== "badge-autoconvert") return prev;
+      if (!Number.isInteger(index) || index < 0 || index >= prev.candidates.length) return prev;
+      const next = new Set(prev.excludedIndices);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return { ...prev, excludedIndices: Array.from(next) };
+    });
+  }, []);
+
+  const handleApplyBadgeAutoconvert = useCallback(() => {
+    if (modalState?.kind !== "badge-autoconvert") return;
+    const { sourceMarkdown, candidates, excludedIndices } = modalState;
+    const changes = buildBadgeReplacementChanges(sourceMarkdown, candidates, new Set(excludedIndices));
+    closeModal();
+    if (changes.length === 0) return;
+    const requestId = ++editRequestSeqRef.current;
+    setEditRequest({
+      requestId,
+      userEvent: "badge.autoconvert",
+      computeChanges: (docText) =>
+        resolveBadgeReplacementChanges(docText, sourceMarkdown, changes),
+    });
+    if (!isPreviewPoppedOut && viewMode === "preview") setViewMode("split");
+  }, [closeModal, isPreviewPoppedOut, modalState, viewMode]);
 
   const handleSelectOutlineHeading = useCallback(
     (heading: OutlineHeading) => {
@@ -1646,7 +1831,7 @@ export function Workspace() {
         >
           {(viewMode !== "preview" || isPreviewPoppedOut) && (
             <div
-              className="no-print min-h-0 overflow-hidden"
+              className="no-print flex min-h-0 flex-col overflow-hidden"
               style={{
                 width:
                   viewMode === "split" && !isPreviewPoppedOut
@@ -1654,15 +1839,27 @@ export function Workspace() {
                     : "100%",
               }}
             >
-              <EditorPane
-                value={markdown}
-                onChange={setMarkdown}
-                onUploadImage={handleUploadInlineImage}
-                onExtractBase64Images={handleExtractBase64Images}
-                jumpRequest={jumpRequest}
-                editRequest={editRequest}
-                onCursorLineChange={setCursorLine}
-              />
+              <div className="flex shrink-0 items-center justify-end border-b border-slate-800 bg-slate-900/90 px-2.5 py-1">
+                <button
+                  type="button"
+                  onClick={handleOpenBadgeAutoconvert}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-200 transition hover:border-sky-500/60 hover:bg-slate-700 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                >
+                  <Sparkles className="h-3 w-3 text-sky-400" />
+                  <span>{badgeUi.triggerLabel}</span>
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <EditorPane
+                  value={markdown}
+                  onChange={setMarkdown}
+                  onUploadImage={handleUploadInlineImage}
+                  onExtractBase64Images={handleExtractBase64Images}
+                  jumpRequest={jumpRequest}
+                  editRequest={editRequest}
+                  onCursorLineChange={setCursorLine}
+                />
+              </div>
             </div>
           )}
 
@@ -2109,6 +2306,73 @@ export function Workspace() {
             </div>
           </div>
         )}
+
+        {effectiveModal?.kind === "badge-autoconvert" && (() => {
+          const excludedSet = new Set(effectiveModal.excludedIndices);
+          const totalCount = effectiveModal.candidates.length;
+          const selectedCount = totalCount - excludedSet.size;
+          const applyLabel = excludedSet.size === 0 ? badgeUi.applyAll : badgeUi.applySelected(selectedCount);
+          return (
+            <div className="p-5">
+              <h2 id="mdpub-dialog-title" className="text-sm font-semibold text-white">{badgeUi.title}</h2>
+              {totalCount === 0 ? (
+                <>
+                  <p className="mt-2 text-xs leading-relaxed text-slate-300">{badgeUi.empty}</p>
+                  <div className="mt-4 flex justify-end">
+                    <button type="button" onClick={closeModal} className="rounded-md bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500">
+                      {dict.common.close}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300">{badgeUi.description}</p>
+                  <div className="mt-3 max-h-72 space-y-3 overflow-y-auto rounded border border-slate-800 bg-slate-950/70 p-3">
+                    {badgeCandidateGroups.map((group) => (
+                      <section key={group.keyword}>
+                        <h3 className="text-xs font-semibold text-sky-300">{badgeUi.groupCount(group.keyword, group.items.length)}</h3>
+                        <ul className="mt-1.5 space-y-1">
+                          {group.items.map(({ index, candidate }) => (
+                            <li key={`${candidate.start}-${candidate.end}`}>
+                              <label className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs text-slate-200 transition hover:bg-slate-800/70">
+                                <input
+                                  type="checkbox"
+                                  checked={!excludedSet.has(index)}
+                                  onChange={() => handleToggleBadgeCandidate(index)}
+                                  className="h-3.5 w-3.5 shrink-0 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-400"
+                                />
+                                <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={candidate.snippet}>
+                                  {candidate.snippet}
+                                </span>
+                                <span className="shrink-0 font-mono text-[10px] text-sky-300">→ {candidate.replacement}</span>
+                              </label>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    ))}
+                  </div>
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-400">{badgeUi.selectedSummary(selectedCount, totalCount)}</span>
+                    <div className="flex items-center gap-2">
+                      <button type="button" onClick={closeModal} className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800">
+                        {dict.common.cancel}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedCount === 0}
+                        onClick={handleApplyBadgeAutoconvert}
+                        className="rounded-md bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {applyLabel}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })()}
       </dialog>
       </div>
     </I18nProvider>
