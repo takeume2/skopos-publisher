@@ -176,7 +176,7 @@ toc: false
     expect(docXml).not.toContain("TOC \\h");
   });
 
-  it("inserts a page break after TOC for normal body headings, but avoids double page break before a chapter cover", async () => {
+  it("separates TOC into its own section for non-zone documents, and inserts a page break only before non-chapter headings inside explicit zones", async () => {
     const normalMd = `---
 title: "通常本文"
 cover: false
@@ -190,7 +190,29 @@ toc: true
       readZipEntries(await exportMarkdownToDocxBuffer(normalMd, {}, { locale: "ja" })),
       "word/document.xml"
     );
-    expect(normalXml).toContain('<w:br w:type="page"/>');
+    const normalSectPrs = normalXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    expect(normalSectPrs).toHaveLength(2);
+    expect(normalSectPrs[0]).toContain('w:fmt="lowerRoman"');
+    expect(normalSectPrs[1]).toContain('<w:type w:val="nextPage"/>');
+    expect(normalSectPrs[1]).toContain('w:fmt="decimal"');
+    expect(normalXml).not.toContain('<w:br w:type="page"/>');
+
+    const zonedMd = `---
+title: "ゾーン本文"
+cover: false
+back_cover: false
+toc: true
+---
+
+<!-- frontmatter -->
+
+# まえがき
+`;
+    const zonedXml = getZipText(
+      readZipEntries(await exportMarkdownToDocxBuffer(zonedMd, {}, { locale: "ja" })),
+      "word/document.xml"
+    );
+    expect(zonedXml).toContain('<w:br w:type="page"/>');
 
     const chapterMd = `---
 title: "チャプター開始"
@@ -210,6 +232,94 @@ toc: true
     expect(chapterXml).toContain("<w:sdt>");
     expect(chapterXml).toContain("<w:pageBreakBefore/>");
     expect(chapterXml).not.toContain('<w:br w:type="page"/>');
+  });
+
+  it("isolates TOC into a dedicated section matching @page toc in non-zone documents and preserves strict watermark (#234)", async () => {
+    const md = `---
+title: "非ゾーン目次独立テスト"
+author: "作成者"
+date: "2026-12-19"
+cover: true
+back_cover: true
+toc: true
+confidential_mode: "strict"
+confidential_label: "社外秘"
+header_left: "{title}"
+header_right: "{date}"
+footer_left: "{author}"
+footer_right: "{page} / {pages}"
+---
+
+# 第1章 本文
+
+本文内容です。
+`;
+
+    const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+    const docXml = getZipText(entries, "word/document.xml");
+    assertWellFormedXml(docXml, "word/document.xml");
+
+    // 4 sections: cover -> TOC -> body -> back_cover
+    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    expect(sectPrs).toHaveLength(4);
+    expect(sectPrs[0]).toContain("<w:pgNumType/>");
+    expect(sectPrs[1]).toContain('<w:type w:val="nextPage"/>');
+    expect(sectPrs[1]).toContain('w:fmt="lowerRoman"');
+    expect(sectPrs[1]).toContain('w:start="1"');
+    expect(sectPrs[2]).toContain('<w:type w:val="nextPage"/>');
+    expect(sectPrs[2]).toContain('w:fmt="decimal"');
+    expect(sectPrs[2]).toContain('w:start="1"');
+    expect(sectPrs[3]).toContain("<w:pgNumType/>");
+
+    // Header/footer checks per section: cover(1), TOC(2), body(3), back_cover(4)
+    const coverHeader = getZipText(entries, "word/header1.xml");
+    const tocHeader = getZipText(entries, "word/header2.xml");
+    const bodyHeader = getZipText(entries, "word/header3.xml");
+    const backHeader = getZipText(entries, "word/header4.xml");
+    const tocFooter = getZipText(entries, "word/footer2.xml");
+    const bodyFooter = getZipText(entries, "word/footer3.xml");
+
+    expect(coverHeader).not.toContain("PowerPlusWaterMarkObject");
+    expect(backHeader).not.toContain("PowerPlusWaterMarkObject");
+
+    // TOC section: strict watermark preserved, NO running header table/title/date, standalone PAGE without footer_left/SECTIONPAGES
+    expect(tocHeader).toContain("PowerPlusWaterMarkObject");
+    expect(tocHeader).not.toContain("<w:tbl>");
+    expect(tocHeader).not.toContain("非ゾーン目次独立テスト");
+    expect(tocHeader).not.toContain("2026-12-19");
+    expect(tocFooter).toContain("PAGE");
+    expect(tocFooter).not.toContain("SECTIONPAGES");
+    expect(tocFooter).not.toContain("作成者");
+    expect(tocFooter).not.toContain("<w:tbl>");
+
+    // Body section: full table header/footer + strict watermark
+    expect(bodyHeader).toContain("PowerPlusWaterMarkObject");
+    expect(bodyHeader).toContain("<w:tbl>");
+    expect(bodyHeader).toContain("非ゾーン目次独立テスト");
+    expect(bodyFooter).toContain("<w:tbl>");
+    expect(bodyFooter).toContain("作成者 | 社外秘");
+    expect(bodyFooter).toContain("PAGE");
+    expect(bodyFooter).toContain("SECTIONPAGES");
+
+    // frontmatter_page_number: none omits page number in TOC footer while keeping body start=1
+    const noFmNumMd = `---
+title: "目次番号なし"
+cover: false
+back_cover: false
+toc: true
+frontmatter_page_number: "none"
+page_number_mode: "continuous"
+---
+
+# 第1章
+`;
+    const noFmEntries = readZipEntries(await exportMarkdownToDocxBuffer(noFmNumMd, {}, { locale: "ja" }));
+    const noFmDocXml = getZipText(noFmEntries, "word/document.xml");
+    const noFmSectPrs = noFmDocXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    expect(noFmSectPrs).toHaveLength(2);
+    expect(noFmSectPrs[0]).not.toContain("w:fmt=");
+    expect(noFmSectPrs[1]).toContain('w:start="1"');
+    expect(getZipText(noFmEntries, "word/footer1.xml")).not.toContain("PAGE");
   });
 
   it("resolves confidential label only for standard/strict modes and defaults blank label to CONFIDENTIAL", () => {

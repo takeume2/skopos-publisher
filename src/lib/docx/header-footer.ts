@@ -4,16 +4,21 @@ import {
   Footer,
   Header,
   ImageRun,
+  LineRuleType,
   NumberFormat,
   PageNumber,
   Paragraph,
   SectionType,
-  TabStopType,
+  Table,
+  TableCell,
+  TableRow,
   TextRun,
+  VerticalAlign,
+  WidthType,
+  type IBorderOptions,
   type IPageNumberTypeAttributes,
   type ISectionOptions,
   type ParagraphChild,
-  type VerticalAlignSection,
 } from "docx";
 import { TextWatermark } from "docx/watermarks";
 import type { DocumentFrontmatter, PageNumberStyle } from "@/types/document";
@@ -251,66 +256,53 @@ export function buildMarginTemplateRuns(
   return runs;
 }
 
-function buildTwoColumnMarginParagraph(
+const NONE_MARGIN_BORDER: IBorderOptions = { style: BorderStyle.NONE, size: 0, color: "auto" };
+
+function buildMarginTable(
   leftRuns: ParagraphChild[],
   rightRuns: ParagraphChild[],
   theme: ResolvedDocxTheme,
   position: "header" | "footer",
-  centerRuns: ParagraphChild[] = [],
-  trailingRuns: ParagraphChild[] = []
-): Paragraph {
-  const children: ParagraphChild[] = [];
-  if (leftRuns.length > 0) {
-    children.push(...leftRuns);
-  }
-  if (centerRuns.length > 0) {
-    children.push(
-      new TextRun({ font: theme.fonts.body, size: 17, color: theme.colors.muted, text: "\t" }),
-      ...centerRuns
-    );
-  }
-  if (rightRuns.length > 0) {
-    children.push(
-      new TextRun({
-        font: theme.fonts.body,
-        size: 17,
-        color: theme.colors.muted,
-        text: "\t",
-      })
-    );
-    children.push(...rightRuns);
-  }
+  centerRuns: ParagraphChild[] = []
+): Table {
+  const hasCenter = centerRuns.length > 0;
+  const hasVisibleContent = leftRuns.length > 0 || hasCenter || rightRuns.length > 0;
+  const ruleBorder: IBorderOptions = hasVisibleContent
+    ? { style: BorderStyle.SINGLE, size: 4, color: theme.colors.border }
+    : NONE_MARGIN_BORDER;
+  const topBorder = position === "footer" ? ruleBorder : NONE_MARGIN_BORDER;
+  const bottomBorder = position === "header" ? ruleBorder : NONE_MARGIN_BORDER;
+  const cellBorders = { top: topBorder, bottom: bottomBorder, left: NONE_MARGIN_BORDER, right: NONE_MARGIN_BORDER };
+  const cellMargins = position === "header" ? { top: 0, bottom: 80, left: 0, right: 0 } : { top: 80, bottom: 0, left: 0, right: 0 };
 
-  const hasVisibleContent = children.length > 0;
-  if (trailingRuns.length > 0) {
-    children.push(...trailingRuns);
-  }
+  const totalWidth = theme.pageLayout.contentWidthTwips;
+  const sideWidth = hasCenter ? Math.floor(totalWidth * 0.36) : Math.floor(totalWidth / 2);
+  const colSpecs = hasCenter
+    ? [
+        { width: sideWidth, alignment: AlignmentType.LEFT, runs: leftRuns },
+        { width: totalWidth - sideWidth * 2, alignment: AlignmentType.CENTER, runs: centerRuns },
+        { width: sideWidth, alignment: AlignmentType.RIGHT, runs: rightRuns },
+      ]
+    : [
+        { width: sideWidth, alignment: AlignmentType.LEFT, runs: leftRuns },
+        { width: totalWidth - sideWidth, alignment: AlignmentType.RIGHT, runs: rightRuns },
+      ];
 
-  const borderSpec = hasVisibleContent
-    ? {
-        style: BorderStyle.SINGLE,
-        size: 4,
-        color: theme.colors.border,
-        space: 4,
-      }
-    : undefined;
-
-  return new Paragraph({
-    alignment: AlignmentType.LEFT,
-    tabStops: [
-      ...(centerRuns.length > 0
-        ? [{ type: TabStopType.CENTER, position: Math.round(theme.pageLayout.contentWidthTwips / 2) }]
-        : []),
-      {
-        type: TabStopType.RIGHT,
-        position: theme.pageLayout.contentWidthTwips,
-      },
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    columnWidths: colSpecs.map((c) => c.width),
+    borders: { ...cellBorders, insideHorizontal: NONE_MARGIN_BORDER, insideVertical: NONE_MARGIN_BORDER },
+    rows: [
+      new TableRow({
+        children: colSpecs.map((col) => new TableCell({
+          width: { size: col.width, type: WidthType.DXA },
+          verticalAlign: VerticalAlign.CENTER,
+          margins: cellMargins,
+          borders: cellBorders,
+          children: [new Paragraph({ alignment: col.alignment, spacing: { before: 0, after: 0 }, children: col.runs })],
+        })),
+      }),
     ],
-    border:
-      position === "header"
-        ? { bottom: borderSpec }
-        : { top: borderSpec },
-    children,
   });
 }
 
@@ -394,18 +386,19 @@ export function buildDocxHeader(
     }
   }
 
-  return new Header({
-    children: [
-      buildTwoColumnMarginParagraph(
-        leftRuns,
-        rightRuns,
-        theme,
-        "header",
-        centerRuns,
-        strictWatermark ? [strictWatermark] : []
-      ),
-    ],
-  });
+  const children: (Paragraph | Table)[] = [
+    buildMarginTable(leftRuns, rightRuns, theme, "header", centerRuns),
+  ];
+  if (strictWatermark) {
+    children.push(
+      new Paragraph({
+        spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT },
+        children: [strictWatermark],
+      })
+    );
+  }
+
+  return new Header({ children });
 }
 
 export function buildDocxFooter(
@@ -458,7 +451,7 @@ export function buildDocxFooter(
 
   return new Footer({
     children: [
-      buildTwoColumnMarginParagraph(leftRuns, rightRuns, theme, "footer"),
+      buildMarginTable(leftRuns, rightRuns, theme, "footer"),
     ],
   });
 }
@@ -469,12 +462,11 @@ export function buildDocxFooter(
  */
 export function buildUnnumberedCoverSectionProperties(
   theme: ResolvedDocxTheme,
-  options: { nextPage?: boolean; verticalAlign?: (typeof VerticalAlignSection)[keyof typeof VerticalAlignSection] } = {}
+  options: { nextPage?: boolean } = {}
 ): Pick<ISectionOptions, "properties" | "headers" | "footers"> {
   return {
     properties: {
       ...(options.nextPage ? { type: SectionType.NEXT_PAGE } : {}),
-      ...(options.verticalAlign ? { verticalAlign: options.verticalAlign } : {}),
       page: {
         size: theme.pageLayout.size,
         margin: theme.pageLayout.margin,

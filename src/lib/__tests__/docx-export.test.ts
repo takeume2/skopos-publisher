@@ -133,12 +133,12 @@ footer_right: "{page} / {pages}"
     expect(docXml).toContain('w:left="1020"');
     expect(docXml).toContain('w:right="1020"');
 
-    // Header/Footer expansion + SECTIONPAGES unified field
-    const headerXml = getZipText(entries, "word/header1.xml");
+    // Header/Footer expansion + SECTIONPAGES unified field (section 1 = standalone TOC, section 2 = body)
+    const headerXml = getZipText(entries, "word/header2.xml");
     expect(headerXml).toContain("提案書サンプル");
     expect(headerXml).toContain("2026-12-18");
 
-    const footerXml = getZipText(entries, "word/footer1.xml");
+    const footerXml = getZipText(entries, "word/footer2.xml");
     expect(footerXml).toContain("テスト著者");
     expect(footerXml).toContain("PAGE");
     expect(footerXml).toContain("SECTIONPAGES");
@@ -496,10 +496,14 @@ console.log(answer);
     const entries = readZipEntries(buf);
     const docXml = getZipText(entries, "word/document.xml");
 
-    // Table grid with 3 explicit <w:gridCol w:w="...">
-    expect(docXml).toContain("<w:tblGrid>");
+    // Body markdown table grid with 3 explicit <w:gridCol w:w="...">
+    const bodyTable = (docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/g) ?? []).find((t) =>
+      t.includes("Alpha")
+    );
+    expect(bodyTable).toBeDefined();
+    expect(bodyTable).toContain("<w:tblGrid>");
     const gridCols = Array.from(
-      docXml.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)
+      bodyTable!.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)
     ).map((m) => Number(m[1]));
     expect(gridCols.length).toBe(3);
     expect(gridCols.every((w) => w > 0)).toBe(true);
@@ -562,8 +566,8 @@ footer_left: "{author}"
 `;
       const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
       const entries = readZipEntries(buf);
-      const headerXml = getZipText(entries, "word/header1.xml");
-      const footerXml = getZipText(entries, "word/footer1.xml");
+      const headerXml = getZipText(entries, "word/header2.xml");
+      const footerXml = getZipText(entries, "word/footer2.xml");
 
       expect(headerXml).toContain("社外秘 | 2026-12-18");
       expect(footerXml).toContain("作成者 | 社外秘");
@@ -592,8 +596,8 @@ zone_page_numbering:
 
     const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
     const entries = readZipEntries(buf);
-    const headerXml = getZipText(entries, "word/header1.xml");
-    const footerXml = getZipText(entries, "word/footer1.xml");
+    const headerXml = getZipText(entries, "word/header2.xml");
+    const footerXml = getZipText(entries, "word/footer2.xml");
 
     expect(headerXml).toContain("番号非表示テスト");
     expect(headerXml).not.toContain("PAGE");
@@ -943,21 +947,24 @@ zone_page_numbering:
     expect(backHf.footerXml).toContain("PAGE");
     expect(backHf.footerXml).toContain("SECTIONPAGES");
 
-    // Back cover: nextPage, bottom aligned, unnumbered, no PAGE/SECTIONPAGES
+    // Back cover: nextPage, unnumbered, cell-level bottom alignment (no section vAlign), no PAGE/SECTIONPAGES
     expect(backCoverSect).toContain('<w:type w:val="nextPage"/>');
-    expect(backCoverSect).toContain('<w:vAlign w:val="bottom"/>');
+    expect(backCoverSect).not.toContain("<w:vAlign");
     expect(backCoverSect).not.toContain("w:start=");
     expect(backCoverSect).not.toContain("w:fmt=");
     const backCoverHf = resolveSectionHeaderFooterXml(backCoverSect, relsMap, entries);
     expect(backCoverHf.headerXml).not.toContain("PAGE");
     expect(backCoverHf.footerXml).not.toContain("PAGE");
 
-    // col-widths fixed table with exact DXA total
+    // col-widths fixed table with exact DXA total (excluding 1x1 cover/back-cover frame tables)
     const theme = resolveDocxTheme({ ...DEFAULT_FRONTMATTER }, "ja");
-    const tblMatch = docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/);
-    expect(tblMatch).not.toBeNull();
-    expect(tblMatch![0]).toContain('<w:tblLayout w:type="fixed"/>');
-    const gridCols = Array.from(tblMatch![0].matchAll(/<w:gridCol w:w="(\d+)"\/>/g)).map(
+    const allTables = docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/g) ?? [];
+    expect(allTables[0]).toContain('<w:vAlign w:val="center"/>');
+    expect(allTables[allTables.length - 1]).toContain('<w:vAlign w:val="bottom"/>');
+    const bodyTbl = allTables.find((t) => t.includes("基本設計書"));
+    expect(bodyTbl).toBeDefined();
+    expect(bodyTbl!).toContain('<w:tblLayout w:type="fixed"/>');
+    const gridCols = Array.from(bodyTbl!.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)).map(
       (m) => Number(m[1])
     );
     expect(gridCols.length).toBe(3);
@@ -1050,7 +1057,8 @@ back_cover: true
     expect(sectPrs[1]).toContain('w:fmt="decimal"');
     expect(sectPrs[1]).toContain('w:start="1"');
     expect(sectPrs[1]).not.toContain("lowerRoman");
-    expect(sectPrs[2]).toContain('<w:vAlign w:val="bottom"/>');
+    expect(sectPrs[2]).not.toContain("<w:vAlign");
+    expect(docXml).toContain('<w:vAlign w:val="bottom"/>');
     expect(docXml).toContain("実体のある本文です。");
   });
 
@@ -1105,15 +1113,17 @@ back_cover: true
     );
     const entries = readZipEntries(buf);
     const docXml = getZipText(entries, "word/document.xml");
-    const headerXml = getZipText(entries, "word/header1.xml");
-    const footerXml = getZipText(entries, "word/footer1.xml");
+    const headerXml = getZipText(entries, "word/header2.xml");
+    const footerXml = getZipText(entries, "word/footer2.xml");
     const footnotesXml = getZipText(entries, "word/footnotes.xml");
     const coreXml = getZipText(entries, "docProps/core.xml");
 
     for (const [name, xml] of [
       ["word/document.xml", docXml],
-      ["word/header1.xml", headerXml],
-      ["word/footer1.xml", footerXml],
+      ["word/header1.xml", getZipText(entries, "word/header1.xml")],
+      ["word/footer1.xml", getZipText(entries, "word/footer1.xml")],
+      ["word/header2.xml", headerXml],
+      ["word/footer2.xml", footerXml],
       ["word/footnotes.xml", footnotesXml],
       ["docProps/core.xml", coreXml],
     ] as const) {
@@ -1629,5 +1639,94 @@ back_cover_text: "Copyright <2026> & All Rights Reserved"
         `${name} has duplicate <wp:docPr id> values: ${docPrIds.join(",")}`
       ).toBe(docPrIds.length);
     }
+  });
+});
+
+describe("docx Word Online layout compatibility (#234)", () => {
+  it("renders headers and footers as 100%-width 2-column/3-column borderless tables without tab stops", async () => {
+    const baseMd = `---
+title: "ヘッダー表検証"
+author: "作成者"
+date: "2026-12-19"
+cover: false
+back_cover: false
+toc: false
+header_left: "{title}"
+header_right: "{date}"
+footer_left: "{author}"
+footer_right: "{page} / {pages}"
+---
+
+本文です。
+`;
+    const baseEntries = readZipEntries(await exportMarkdownToDocxBuffer(baseMd, {}, { locale: "ja" }));
+    const header2Col = getZipText(baseEntries, "word/header1.xml");
+    const footer2Col = getZipText(baseEntries, "word/footer1.xml");
+
+    // 2-column header/footer table with 100% width, left/right alignment, and no tab stops
+    for (const xml of [header2Col, footer2Col]) {
+      expect(xml).toContain("<w:tbl>");
+      expect(xml).toContain('<w:tblW w:type="pct" w:w="5000"/>');
+      expect((xml.match(/<w:gridCol\b/g) ?? []).length).toBe(2);
+      expect(xml).toContain('<w:jc w:val="left"/>');
+      expect(xml).toContain('<w:jc w:val="right"/>');
+      expect(xml).not.toContain("<w:tabs>");
+      expect(xml).not.toContain("<w:tab/>");
+    }
+    // Header has bottom-only single border; footer has top-only single border
+    expect(header2Col).toContain('<w:top w:val="none"');
+    expect(header2Col).toContain('<w:bottom w:val="single"');
+    expect(footer2Col).toContain('<w:top w:val="single"');
+    expect(footer2Col).toContain('<w:bottom w:val="none"');
+
+    // 3-column header table when header logo is active
+    const logoMd = `---
+title: "ロゴ付きヘッダー"
+author: "作成者"
+date: "2026-12-19"
+cover: false
+back_cover: false
+toc: false
+logo: "asset:hdr-logo.png"
+logo_position: "header-only"
+header_left: "{title}"
+header_right: "{date}"
+---
+
+本文です。
+`;
+    const logoEntries = readZipEntries(
+      await exportMarkdownToDocxBuffer(logoMd, { "asset:hdr-logo.png": SAMPLE_PNG_DATA_URL }, { locale: "ja" })
+    );
+    const header3Col = getZipText(logoEntries, "word/header1.xml");
+    expect(header3Col).toContain("<w:tbl>");
+    expect((header3Col.match(/<w:gridCol\b/g) ?? []).length).toBe(3);
+    expect(header3Col).toContain('<w:jc w:val="left"/>');
+    expect(header3Col).toContain('<w:jc w:val="center"/>');
+    expect(header3Col).toContain('<w:jc w:val="right"/>');
+    expect(header3Col).toContain('name="Logo"');
+    expect(header3Col).not.toContain("<w:tabs>");
+  });
+
+  it("omits SECTIONPAGES when footer_right uses {page} without {pages}", async () => {
+    const md = `---
+title: "単独ページ番号テスト"
+author: "作成者"
+cover: false
+back_cover: false
+toc: false
+footer_left: "{author}"
+footer_right: "{page}"
+---
+
+本文です。
+`;
+    const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+    const footerXml = getZipText(entries, "word/footer1.xml");
+
+    expect(footerXml).toContain("作成者");
+    expect(footerXml).toContain("PAGE");
+    expect(footerXml).not.toContain("SECTIONPAGES");
+    expect(footerXml).not.toContain("NUMPAGES");
   });
 });

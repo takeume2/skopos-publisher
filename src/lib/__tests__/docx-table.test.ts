@@ -55,7 +55,9 @@ function extractDocumentXml(buffer: Buffer): string {
 }
 
 function extractTables(docXml: string): string[] {
-  return docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/g) ?? [];
+  return (docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/g) ?? []).filter(
+    (tbl) => !tbl.includes("<w:trHeight")
+  );
 }
 
 describe("docx table conversion (#98)", () => {
@@ -472,8 +474,8 @@ orientation: "${orientation}"
       );
       const docXml = extractDocumentXml(buf);
       const tblGrids = docXml.match(/<w:tblGrid>[\s\S]*?<\/w:tblGrid>/g) ?? [];
-      // 2 markdown tables + 1 unresolved image placeholder table
-      expect(tblGrids.length).toBe(3);
+      // cover frame + 2 markdown tables + 1 unresolved image placeholder table + back cover frame
+      expect(tblGrids.length).toBe(5);
 
       for (const gridXml of tblGrids) {
         const colMatches = Array.from(
@@ -493,7 +495,7 @@ orientation: "${orientation}"
         "ja"
       );
       const fixedCols = Array.from(
-        tblGrids[1].matchAll(/<w:gridCol\s+w:w="(\d+)"\/>/g)
+        tblGrids[2].matchAll(/<w:gridCol\s+w:w="(\d+)"\/>/g)
       ).map((m) => Number(m[1]));
       expect(fixedCols.length).toBe(10);
       expect(fixedCols.reduce((a, b) => a + b, 0)).toBe(
