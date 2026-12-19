@@ -77,7 +77,7 @@ export const DEFAULT_FRONTMATTER: DocumentFrontmatter = {
   subtitle: "サブタイトル",
   author: "作成者・組織名",
   recipient: "",
-  date: "2026-11-14",
+  date: "",
   page_size: "A4",
   orientation: "portrait",
   cover: true,

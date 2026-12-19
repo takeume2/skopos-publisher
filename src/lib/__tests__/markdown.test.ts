@@ -1060,4 +1060,38 @@ back_cover: false
       '<span class="toc-text"><span class="doc-badge doc-badge-generic">a &lt; b &amp; c &gt; d</span> 特殊見出し</span>'
     );
   });
+
+  it("hides cover and back-cover date when omitted in frontmatter and renders explicit date (#227)", async () => {
+    const omittedMd = `---
+title: "日付省略テスト"
+author: "執筆者A"
+cover: true
+back_cover: true
+toc: false
+---
+
+# 本文
+`;
+    const omitted = await compileMarkdownToHtml(omittedMd);
+    expect(omitted.html).not.toContain("2026-11-14");
+    expect(omitted.html).not.toContain('class="cover-date"');
+    expect(omitted.html).toContain('<div class="cover-author">執筆者A</div>');
+    expect(omitted.html).toContain('<div class="backcover-meta">');
+    expect(omitted.html).not.toContain("<span></span>");
+
+    const explicitMd = `---
+title: "日付指定テスト"
+author: "執筆者A"
+date: "2026-12-20"
+cover: true
+back_cover: true
+toc: false
+---
+
+# 本文
+`;
+    const explicit = await compileMarkdownToHtml(explicitMd);
+    expect(explicit.html).toContain('<div class="cover-date">2026-12-20</div>');
+    expect(explicit.html).toContain("<span>2026-12-20</span>");
+  });
 });

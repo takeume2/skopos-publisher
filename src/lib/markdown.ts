@@ -1707,6 +1707,22 @@ function buildCoverHtml(
     ? `<div class="cover-recipient">${escapeHtml(fm.recipient)}</div>`
     : "";
 
+  const authorHtml = fm.author.trim()
+    ? `<div class="cover-author">${escapeHtml(fm.author)}</div>`
+    : "";
+
+  const dateHtml = fm.date.trim()
+    ? `<div class="cover-date">${escapeHtml(fm.date)}</div>`
+    : "";
+
+  const metaHtml =
+    authorHtml || dateHtml
+      ? `<div class="cover-meta">
+          ${authorHtml}
+          ${dateHtml}
+        </div>`
+      : "";
+
   const overlayMode = fm.cover_overlay || "light-fade";
   const overlayGradient =
     overlayMode === "light-fade"
@@ -1747,10 +1763,7 @@ function buildCoverHtml(
           ${subtitleHtml}
           ${recipientHtml}
         </div>
-        <div class="cover-meta">
-          <div class="cover-author">${escapeHtml(fm.author)}</div>
-          <div class="cover-date">${escapeHtml(fm.date)}</div>
-        </div>
+        ${metaHtml}
       </div>
     </section>
   `;
@@ -1857,6 +1870,15 @@ function buildBackCoverHtml(
     ? ` style="position:relative;background-color:transparent;"`
     : "";
   const innerStyle = backCoverImageSrc ? ` style="z-index:2;"` : "";
+  const hasAuthor = fm.author.trim().length > 0;
+  const hasDate = fm.date.trim().length > 0;
+  const metaHtml =
+    hasAuthor || hasDate
+      ? `<div class="backcover-meta">
+          <span>${escapeHtml(fm.author)}</span>
+          ${hasDate ? `<span>${escapeHtml(fm.date)}</span>` : ""}
+        </div>`
+      : "";
 
   return `
     <section class="doc-backcover${extraClass}"${sectionStyle}>
@@ -1865,10 +1887,7 @@ function buildBackCoverHtml(
         <div class="backcover-title">${escapeHtml(formatSingleLineTitle(fm.title))}</div>
         <div class="backcover-divider"></div>
         <p class="backcover-text">${lines}</p>
-        <div class="backcover-meta">
-          <span>${escapeHtml(fm.author)}</span>
-          <span>${escapeHtml(fm.date)}</span>
-        </div>
+        ${metaHtml}
       </div>
     </section>
   `;

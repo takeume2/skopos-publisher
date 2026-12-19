@@ -943,6 +943,7 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         name: "business theme / cover on (with cover_image) / TOC on / ja",
         fm: {
           ...DEFAULT_FRONTMATTER,
+          date: "2026-11-14",
           theme: "business" as const,
           cover: true,
           cover_image: "https://example.com/cover.png",
@@ -959,6 +960,7 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         name: "business theme / cover off / TOC off / ja",
         fm: {
           ...DEFAULT_FRONTMATTER,
+          date: "2026-11-14",
           theme: "business" as const,
           cover: false,
           cover_image: "",
@@ -975,6 +977,7 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         name: "minimal theme / cover on / TOC on in front zone / en",
         fm: {
           ...DEFAULT_FRONTMATTER,
+          date: "2026-11-14",
           theme: "minimal" as const,
           cover: true,
           cover_image: "",
@@ -993,6 +996,7 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         name: "technical theme / cover off / TOC on / B5 landscape",
         fm: {
           ...DEFAULT_FRONTMATTER,
+          date: "2026-11-14",
           theme: "technical" as const,
           cover: false,
           cover_image: "",
@@ -1010,6 +1014,7 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
         fm: {
           ...DEFAULT_FRONTMATTER,
+          date: "2026-11-14",
           theme: "technical" as const,
           cover: true,
           toc: false,

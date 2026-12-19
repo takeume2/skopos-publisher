@@ -220,4 +220,26 @@ zone_page_numbering:
       DEFAULT_ZONE_PAGE_NUMBERING
     );
   });
+
+  it("defaults date to an empty string when omitted and preserves explicit date (#227)", () => {
+    expect(DEFAULT_FRONTMATTER.date).toBe("");
+
+    const omitted = parseMarkdownDocument(`---
+title: "日付省略文書"
+---
+
+# 本文
+`);
+    expect(omitted.frontmatter.date).toBe("");
+    expect(omitted.frontmatter.date).not.toBe("2026-11-14");
+
+    const explicit = parseMarkdownDocument(`---
+title: "日付指定文書"
+date: "2026-12-20"
+---
+
+# 本文
+`);
+    expect(explicit.frontmatter.date).toBe("2026-12-20");
+  });
 });
