@@ -1094,4 +1094,173 @@ toc: false
     expect(explicit.html).toContain('<div class="cover-date">2026-12-20</div>');
     expect(explicit.html).toContain("<span>2026-12-20</span>");
   });
+
+  it("resolves cross-zone footnote references from frontmatter and mainmatter to definitions in backmatter (#226)", async () => {
+    const md = `---
+title: "ゾーン跨ぎ脚注テスト"
+cover: false
+toc: true
+back_cover: false
+---
+
+<!-- frontmatter -->
+# 序文
+
+前付けの本文[^f1]
+
+<!-- mainmatter -->
+# 第1章
+
+本論の本文[^m1]
+
+<!-- backmatter -->
+[^f1]: 前付けの脚注
+[^m1]: 本文の脚注
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    // 生の脚注記法や内部ゾーンマーカーが残らないこと
+    expect(compiled.html).not.toContain("[^f1]");
+    expect(compiled.html).not.toContain("[^m1]");
+    expect(compiled.html).not.toContain("data-doc-zone-marker");
+    expect(compiled.html).not.toContain("user-content-user-content-");
+
+    // ゾーンラッパー構造と TOC 収集が維持され、Footnotes 見出しが TOC に混入しないこと
+    expect(compiled.html).toContain(
+      '<section class="doc-zone doc-zone-front" data-doc-zone="front">'
+    );
+    expect(compiled.html).toContain(
+      '<section class="doc-zone doc-zone-main" data-doc-zone="main">'
+    );
+    expect(compiled.html).toContain(
+      '<section class="doc-zone doc-zone-back" data-doc-zone="back">'
+    );
+    expect(compiled.tocEntries.map((e) => e.text)).toEqual(["序文", "第1章"]);
+
+    // 参照リンクと脚注本文が描画されていること
+    expect(compiled.html).toContain('href="#user-content-fn-f1"');
+    expect(compiled.html).toContain('id="user-content-fn-f1"');
+    expect(compiled.html).toContain("前付けの脚注");
+    expect(compiled.html).toContain('href="#user-content-fn-m1"');
+    expect(compiled.html).toContain('id="user-content-fn-m1"');
+    expect(compiled.html).toContain("本文の脚注");
+    expect(compiled.html).toContain('id="user-content-footnote-label"');
+    expect(compiled.html).toContain('aria-describedby="user-content-footnote-label"');
+
+    // frontmatter 側に f1、mainmatter 側に m1 の参照が配置されていること
+    const frontStart = compiled.html.indexOf('data-doc-zone="front"');
+    const mainStart = compiled.html.indexOf('data-doc-zone="main"');
+    const backStart = compiled.html.indexOf('data-doc-zone="back"');
+    const f1RefIdx = compiled.html.indexOf('href="#user-content-fn-f1"');
+    const m1RefIdx = compiled.html.indexOf('href="#user-content-fn-m1"');
+    expect(f1RefIdx).toBeGreaterThan(frontStart);
+    expect(f1RefIdx).toBeLessThan(mainStart);
+    expect(m1RefIdx).toBeGreaterThan(mainStart);
+    expect(m1RefIdx).toBeLessThan(backStart);
+
+    // HTML 内の全 id に重複がなく、全ハッシュリンク先 id が存在すること
+    const ids = Array.from(compiled.html.matchAll(/\sid="([^"]+)"/g), (m) => m[1]);
+    expect(new Set(ids).size).toBe(ids.length);
+    const idSet = new Set(ids);
+    const hashHrefs = Array.from(
+      compiled.html.matchAll(/\shref="#([^"]+)"/g),
+      (m) => m[1]
+    );
+    expect(hashHrefs.length).toBeGreaterThanOrEqual(4);
+    for (const targetId of hashHrefs) {
+      expect(idSet.has(targetId)).toBe(true);
+    }
+  });
+
+  it("handles shared cross-zone footnotes, chapter covers in zones, and strips spoofed zone markers (#226)", async () => {
+    const md = `---
+title: "複合ゾーン脚注テスト"
+cover: false
+toc: true
+back_cover: false
+---
+
+<!-- frontmatter -->
+# はじめに
+
+共通注[^shared]と独自注[^a]を参照します。
+<div data-doc-zone-marker="spoofed:back">偽マーカー</div>
+
+<!-- mainmatter -->
+<!-- chapter -->
+# 第1章
+
+章のリード文です。
+
+本論でも共通注[^shared]と大文字注[^NoteB]を参照します。
+
+<!-- backmatter -->
+# 付録
+
+付録テキスト。
+
+[^shared]: 複数ゾーンで共有される脚注
+[^a]: 前付けのみの脚注
+[^NoteB]: 大文字小文字混在の脚注
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    expect(compiled.html).not.toContain("[^shared]");
+    expect(compiled.html).not.toContain("[^a]");
+    expect(compiled.html).not.toContain("[^NoteB]");
+    expect(compiled.html).not.toContain("data-doc-zone-marker");
+
+    // ゾーン内の章扉が維持されること
+    expect(compiled.html).toContain('<section class="doc-chapter-cover">');
+    expect(compiled.tocEntries.map((e) => e.text)).toEqual([
+      "はじめに",
+      "第1章",
+      "付録",
+    ]);
+
+    // 複数回参照された脚注の id 重複・リンク切れがないこと
+    expect(compiled.html).toContain("複数ゾーンで共有される脚注");
+    expect(compiled.html).toContain("前付けのみの脚注");
+    expect(compiled.html).toContain("大文字小文字混在の脚注");
+    const ids = Array.from(compiled.html.matchAll(/\sid="([^"]+)"/g), (m) => m[1]);
+    expect(new Set(ids).size).toBe(ids.length);
+    const idSet = new Set(ids);
+    const hashHrefs = Array.from(
+      compiled.html.matchAll(/\shref="#([^"]+)"/g),
+      (m) => m[1]
+    );
+    for (const targetId of hashHrefs) {
+      expect(idSet.has(targetId)).toBe(true);
+    }
+
+    // 偽マーカーで余分な doc-zone-back が増えないこと
+    const backZoneMatches = compiled.html.match(/data-doc-zone="back"/g) ?? [];
+    expect(backZoneMatches).toHaveLength(1);
+  });
+
+  it("omits non-final zones that contain only footnote definitions while still resolving references in later zones (#226)", async () => {
+    const md = `---
+title: "前付け定義のみテスト"
+cover: false
+toc: false
+back_cover: false
+---
+
+<!-- frontmatter -->
+[^m1]: 前付けで定義された本文向け脚注
+
+<!-- mainmatter -->
+本文から参照[^m1]
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    expect(compiled.html).not.toContain("[^m1]");
+    expect(compiled.html).not.toContain('data-doc-zone="front"');
+    expect(compiled.html).toContain(
+      '<section class="doc-zone doc-zone-main" data-doc-zone="main">'
+    );
+    expect(compiled.html).toContain('href="#user-content-fn-m1"');
+    expect(compiled.html).toContain('id="user-content-fn-m1"');
+    expect(compiled.html).toContain("前付けで定義された本文向け脚注");
+  });
 });
