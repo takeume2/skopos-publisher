@@ -430,4 +430,33 @@ back_cover_text: "裏表紙テキスト"
     expect(mainFooterXml).toContain("PAGE");
     expect(mainFooterXml).toContain("SECTIONPAGES");
   });
+
+  it("does not output a hardcoded date on cover, back cover, or headers when date is omitted (#227)", async () => {
+    const md = `---
+title: "日付省略Word文書"
+author: "テスト作成者"
+cover: true
+back_cover: true
+toc: false
+---
+
+# 本文
+
+テスト内容です。
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+
+    expect(docXml).toContain("日付省略Word文書");
+    expect(docXml).toContain("テスト作成者");
+    expect(docXml).not.toContain("2026-11-14");
+
+    for (const [name] of entries) {
+      if (name.startsWith("word/header") || name.startsWith("word/footer")) {
+        expect(getZipText(entries, name)).not.toContain("2026-11-14");
+      }
+    }
+  });
 });
