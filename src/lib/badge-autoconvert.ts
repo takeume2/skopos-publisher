@@ -90,10 +90,17 @@ function isEscaped(text: string, index: number, minIndex = 0): boolean {
   return count % 2 === 1;
 }
 
-function collectFencedCodeRanges(lines: LineInfo[]): TextRange[] {
+function collectFrontmatterRanges(text: string): TextRange[] {
+  const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!match || !/^[A-Za-z0-9_-]+[ \t]*:/m.test(match[1])) return [];
+  return [{ start: 0, end: match[0].length }];
+}
+
+function collectFencedCodeRanges(lines: LineInfo[], frontmatter: TextRange[]): TextRange[] {
   const ranges: TextRange[] = [];
   let open: { char: string; length: number; start: number } | null = null;
   for (const line of lines) {
+    if (overlapsRange(line.start, Math.max(line.start + 1, line.end), frontmatter)) continue;
     if (!open) {
       const m = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line.text);
       if (m && !(m[1][0] === "`" && m[2].includes("`"))) open = { char: m[1][0], length: m[1].length, start: line.start };
@@ -106,17 +113,17 @@ function collectFencedCodeRanges(lines: LineInfo[]): TextRange[] {
   return ranges;
 }
 
-function collectInlineCodeRanges(text: string, fenced: TextRange[]): TextRange[] {
+function collectInlineCodeRanges(text: string, blocked: TextRange[]): TextRange[] {
   const ranges: TextRange[] = [];
   for (let i = 0; i < text.length; ) {
-    if (text[i] !== "`" || overlapsRange(i, i + 1, fenced) || isEscaped(text, i)) { i++; continue; }
+    if (text[i] !== "`" || overlapsRange(i, i + 1, blocked) || isEscaped(text, i)) { i++; continue; }
     let tickEnd = i;
     while (tickEnd < text.length && text[tickEnd] === "`") tickEnd++;
     const tickCount = tickEnd - i;
     let j = tickEnd;
     let closedAt = -1;
     while (j < text.length) {
-      if ((text[j] === "\n" && text[j + 1] === "\n") || (text[j] === "\r" && text[j + 1] === "\n" && text[j + 2] === "\r" && text[j + 3] === "\n") || overlapsRange(j, j + 1, fenced)) break;
+      if ((text[j] === "\n" && text[j + 1] === "\n") || (text[j] === "\r" && text[j + 1] === "\n" && text[j + 2] === "\r" && text[j + 3] === "\n") || overlapsRange(j, j + 1, blocked)) break;
       if (text[j] === "`") {
         let closeEnd = j;
         while (closeEnd < text.length && text[closeEnd] === "`") closeEnd++;
@@ -130,14 +137,80 @@ function collectInlineCodeRanges(text: string, fenced: TextRange[]): TextRange[]
   return ranges;
 }
 
-function collectExcludedRanges(text: string, lines: LineInfo[]): { fenced: TextRange[]; all: TextRange[] } {
-  const fenced = mergeRanges(collectFencedCodeRanges(lines));
+function collectHtmlCommentRanges(text: string, blocked: TextRange[]): TextRange[] {
+  const ranges: TextRange[] = [];
+  for (let i = 0; i < text.length; ) {
+    const openIdx = text.indexOf("<!--", i);
+    if (openIdx === -1) break;
+    if (overlapsRange(openIdx, openIdx + 4, blocked)) { i = openIdx + 4; continue; }
+    const closeIdx = text.indexOf("-->", openIdx + 4);
+    if (closeIdx === -1) break;
+    const end = closeIdx + 3;
+    ranges.push({ start: openIdx, end });
+    i = end;
+  }
+  return ranges;
+}
+
+function collectLinkUrlRanges(text: string, lines: LineInfo[], blocked: TextRange[]): TextRange[] {
+  const ranges: TextRange[] = [];
+  for (const line of lines) {
+    if (overlapsRange(line.start, Math.max(line.start + 1, Math.min(line.end, line.start + 1)), blocked)) continue;
+    const m = /^[ \t]{0,3}\[[^\]\r\n]+\]:[ \t]*(.+)$/.exec(line.text);
+    if (m) ranges.push({ start: line.start + line.text.length - m[1].length, end: line.end });
+  }
+  for (let i = 0; i < text.length - 1; i++) {
+    if (text[i] !== "]" || text[i + 1] !== "(" || isEscaped(text, i) || overlapsRange(i, i + 2, blocked)) continue;
+    let hasOpenBracket = false;
+    for (let b = i - 1; b >= 0; b--) {
+      if ((text[b] === "\n" && text[b - 1] === "\n") || (text[b] === "\n" && text[b - 1] === "\r" && text[b - 2] === "\n")) break;
+      if (text[b] === "[" && !isEscaped(text, b) && !overlapsRange(b, b + 1, blocked)) { hasOpenBracket = true; break; }
+    }
+    if (!hasOpenBracket) continue;
+    let j = i + 2;
+    let depth = 1;
+    let inAngle = false;
+    while (j < text.length && depth > 0) {
+      if ((text[j] === "\n" && text[j + 1] === "\n") || (text[j] === "\r" && text[j + 1] === "\n" && text[j + 2] === "\r" && text[j + 3] === "\n")) break;
+      if (text[j] === "\\" && j + 1 < text.length) { j += 2; continue; }
+      if (inAngle) {
+        if (text[j] === ">" || text[j] === "\n") inAngle = false;
+        j++;
+        continue;
+      }
+      if (text[j] === "<" && text.slice(i + 2, j).trim() === "") { inAngle = true; j++; continue; }
+      if (text[j] === "(") depth++;
+      else if (text[j] === ")") depth--;
+      j++;
+    }
+    if (depth === 0) { ranges.push({ start: i + 1, end: j }); i = j - 1; }
+  }
+  for (const regex of [/<(?:https?:\/\/|mailto:)[^<>\s]+>/gi, /\bhttps?:\/\/[^\s<>()「」『』（）【】、。]+/gi]) {
+    for (let m: RegExpExecArray | null; (m = regex.exec(text)) !== null; ) {
+      if (!overlapsRange(m.index, m.index + m[0].length, blocked)) ranges.push({ start: m.index, end: m.index + m[0].length });
+    }
+  }
+  return ranges;
+}
+
+function collectExcludedRanges(text: string, lines: LineInfo[]): { blockExcluded: TextRange[]; all: TextRange[] } {
+  const frontmatter = collectFrontmatterRanges(text);
+  const fenced = mergeRanges(collectFencedCodeRanges(lines, frontmatter));
+  const codeOrFrontmatter = mergeRanges([...frontmatter, ...fenced]);
+  const inlineCode = collectInlineCodeRanges(text, codeOrFrontmatter);
+  const beforeComments = mergeRanges([...codeOrFrontmatter, ...inlineCode]);
+  const htmlComments = collectHtmlCommentRanges(text, beforeComments);
+  const beforeLinks = mergeRanges([...beforeComments, ...htmlComments]);
+  const linkUrls = collectLinkUrlRanges(text, lines, beforeLinks);
   const badges: TextRange[] = [];
   EXISTING_BADGE_REGEX.lastIndex = 0;
   for (let m: RegExpExecArray | null; (m = EXISTING_BADGE_REGEX.exec(text)) !== null; ) {
     badges.push({ start: m.index, end: m.index + m[0].length });
   }
-  return { fenced, all: mergeRanges([...fenced, ...collectInlineCodeRanges(text, fenced), ...badges]) };
+  return {
+    blockExcluded: mergeRanges([...codeOrFrontmatter, ...htmlComments]),
+    all: mergeRanges([...beforeLinks, ...linkUrls, ...badges]),
+  };
 }
 
 function resolveOfficialKeyword(raw: string, allowAmbiguousJa: boolean): string | null {
@@ -160,20 +233,37 @@ function findUnescapedPipes(line: LineInfo, offset: number, excluded: TextRange[
   return pipes;
 }
 
-function detectTableCellCandidates(lines: LineInfo[], fenced: TextRange[], excluded: TextRange[]): RawCandidate[] {
+function isRangeCovered(start: number, end: number, ranges: TextRange[]): boolean {
+  let lo = 0;
+  let hi = ranges.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (ranges[mid].end <= start) lo = mid + 1;
+    else if (ranges[mid].start > start) hi = mid - 1;
+    else return ranges[mid].end >= end;
+  }
+  return false;
+}
+
+function detectTableCellCandidates(lines: LineInfo[], blockExcluded: TextRange[], excluded: TextRange[]): RawCandidate[] {
   const tableRows = new Set<number>();
   const delimiterRows = new Set<number>();
-  const inFenced = (l: LineInfo): boolean => overlapsRange(l.start, Math.max(l.start + 1, l.end), fenced);
+  const inBlockExcluded = (l: LineInfo): boolean => {
+    const trimmed = l.text.trim();
+    if (trimmed.length === 0) return overlapsRange(l.start, Math.max(l.start + 1, l.end), blockExcluded);
+    const start = l.start + (l.text.length - l.text.trimStart().length);
+    return isRangeCovered(start, start + trimmed.length, blockExcluded);
+  };
 
   for (let i = 0; i < lines.length; i++) {
-    if (inFenced(lines[i])) continue;
+    if (inBlockExcluded(lines[i])) continue;
     const content = lines[i].text.slice(stripQuoteOffset(lines[i].text));
     if (!TABLE_DELIMITER_REGEX.test(content)) continue;
     delimiterRows.add(i);
-    if (i > 0 && !inFenced(lines[i - 1]) && findUnescapedPipes(lines[i - 1], stripQuoteOffset(lines[i - 1].text), excluded).length > 0) {
+    if (i > 0 && !inBlockExcluded(lines[i - 1]) && findUnescapedPipes(lines[i - 1], stripQuoteOffset(lines[i - 1].text), excluded).length > 0) {
       tableRows.add(i - 1);
     }
-    for (let j = i + 1; j < lines.length && !inFenced(lines[j]); j++) {
+    for (let j = i + 1; j < lines.length && !inBlockExcluded(lines[j]); j++) {
       const off = stripQuoteOffset(lines[j].text);
       if (!lines[j].text.slice(off).trim() || findUnescapedPipes(lines[j], off, excluded).length === 0) break;
       tableRows.add(j);
@@ -181,7 +271,7 @@ function detectTableCellCandidates(lines: LineInfo[], fenced: TextRange[], exclu
   }
 
   for (let i = 0; i < lines.length; i++) {
-    if (delimiterRows.has(i) || tableRows.has(i) || inFenced(lines[i])) continue;
+    if (delimiterRows.has(i) || tableRows.has(i) || inBlockExcluded(lines[i])) continue;
     const off = stripQuoteOffset(lines[i].text);
     const trimmed = lines[i].text.slice(off).trim();
     if (trimmed.startsWith("|") && trimmed.endsWith("|") && findUnescapedPipes(lines[i], off, excluded).length >= 2) {
@@ -259,9 +349,9 @@ function buildSnippet(line: LineInfo, start: number, end: number): string {
 export function detectBadgeCandidates(markdown: string): BadgeCandidate[] {
   if (typeof markdown !== "string" || markdown.length === 0) return [];
   const lines = splitLinesWithOffsets(markdown);
-  const { fenced, all: excluded } = collectExcludedRanges(markdown, lines);
+  const { blockExcluded, all: excluded } = collectExcludedRanges(markdown, lines);
   const raw: RawCandidate[] = [
-    ...detectTableCellCandidates(lines, fenced, excluded),
+    ...detectTableCellCandidates(lines, blockExcluded, excluded),
     ...detectRegexCandidates(lines, excluded, LABEL_REGEX, "label"),
     ...detectRegexCandidates(lines, excluded, BOLD_REGEX, "bold"),
     ...detectRegexCandidates(lines, excluded, QUOTE_REGEX, "quote"),
