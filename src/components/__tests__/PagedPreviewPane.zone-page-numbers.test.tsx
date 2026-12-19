@@ -636,4 +636,166 @@ describe("applyBodyPageNumbers unified zone page number rendering (#183, #191)",
     expect(labels["page-6"]).toBe("1");
     expect(labels["page-7"]).toBe("2");
   });
+
+  it("renders standalone page numbers on zone-front (TOC + frontmatter) while keeping denominator/custom footer_right on main and back (#203)", () => {
+    const frontStandaloneMargin: MockMarginSpec[] = [
+      {
+        marginClass: "pagedjs_margin-bottom-right",
+        afterContent: '"__MD_PAGE__"',
+        textContent: "__MD_PAGE__",
+      },
+    ];
+    const bodyDefaultFooterMargin: MockMarginSpec[] = [
+      {
+        marginClass: "pagedjs_margin-bottom-right",
+        afterContent: '"__MD_PAGE__ / __MD_PAGES__"',
+        textContent: "__MD_PAGE__ / __MD_PAGES__",
+      },
+    ];
+
+    const specs: MockPageSpec[] = [
+      {
+        id: "page-1",
+        classes: ["pagedjs_cover_page"],
+        innerHtml: '<div class="doc-cover"></div>',
+      },
+      {
+        id: "page-2",
+        classes: ["pagedjs_zone-front_page"],
+        innerHtml: '<div class="doc-toc"></div>',
+        margins: frontStandaloneMargin,
+      },
+      {
+        id: "page-3",
+        classes: ["pagedjs_zone-front_page"],
+        innerHtml:
+          '<section class="doc-zone doc-zone-front" data-doc-zone="front"></section>',
+        margins: frontStandaloneMargin,
+      },
+      {
+        id: "page-4",
+        classes: ["pagedjs_zone-main_page"],
+        innerHtml:
+          '<section class="doc-zone doc-zone-main" data-doc-zone="main"></section>',
+        margins: bodyDefaultFooterMargin,
+      },
+      {
+        id: "page-5",
+        classes: ["pagedjs_zone-main_page"],
+        innerHtml:
+          '<section class="doc-zone doc-zone-main" data-doc-zone="main"></section>',
+        margins: bodyDefaultFooterMargin,
+      },
+      {
+        id: "page-6",
+        classes: ["pagedjs_zone-back_page"],
+        innerHtml:
+          '<section class="doc-zone doc-zone-back" data-doc-zone="back"></section>',
+        margins: bodyDefaultFooterMargin,
+      },
+      {
+        id: "page-7",
+        classes: ["pagedjs_zone-back_page"],
+        innerHtml:
+          '<section class="doc-zone doc-zone-back" data-doc-zone="back"></section>',
+        margins: bodyDefaultFooterMargin,
+      },
+    ];
+
+    // back 継続: front は単独 (i, ii)、main/back は分母付き (1 / 4 .. 4 / 4)
+    const { root: continueRoot, afterContentMap: continueMap } =
+      buildPagedRoot(specs);
+    const continueStyleEl = withMockedAfterContent(continueMap, () =>
+      applyBodyPageNumbers(continueRoot, 20, {
+        zone_page_numbering: {
+          front: { style: "lower-roman", startMode: "restart", start: 1 },
+          main: { style: "decimal", startMode: "restart", start: 1 },
+          back: { style: "decimal", startMode: "continue" },
+        },
+      })
+    );
+    expect(continueStyleEl).not.toBeNull();
+    expect(extractMarginLabels(continueStyleEl!.textContent ?? "")).toEqual({
+      "page-2": "i",
+      "page-3": "ii",
+      "page-4": "1 / 4",
+      "page-5": "2 / 4",
+      "page-6": "3 / 4",
+      "page-7": "4 / 4",
+    });
+    expect(
+      ["#page-2", "#page-3", "#page-4", "#page-5", "#page-6", "#page-7"].map(
+        (sel) =>
+          continueRoot.querySelector(`${sel} .pagedjs_margin-content`)
+            ?.textContent
+      )
+    ).toEqual(["i", "ii", "1 / 4", "2 / 4", "3 / 4", "4 / 4"]);
+
+    // カスタム footer_right + back リセット＋接頭辞: front は単独 (i, ii)、main/back はカスタム書式
+    const customBodyMargin: MockMarginSpec[] = [
+      {
+        marginClass: "pagedjs_margin-bottom-right",
+        afterContent: '"P.__MD_PAGE__ (__MD_PAGES__)"',
+      },
+    ];
+    const customSpecs: MockPageSpec[] = specs.map((spec) =>
+      spec.classes.includes("pagedjs_zone-main_page") ||
+      spec.classes.includes("pagedjs_zone-back_page")
+        ? { ...spec, margins: customBodyMargin }
+        : spec
+    );
+    const { root: customRoot, afterContentMap: customMap } =
+      buildPagedRoot(customSpecs);
+    const customStyleEl = withMockedAfterContent(customMap, () =>
+      applyBodyPageNumbers(customRoot, 21, {
+        zone_page_numbering: {
+          front: { style: "lower-roman", startMode: "restart", start: 1 },
+          main: { style: "decimal", startMode: "restart", start: 1 },
+          back: {
+            style: "decimal",
+            startMode: "restart",
+            start: 1,
+            prefix: "A-",
+          },
+        },
+      })
+    );
+    expect(customStyleEl).not.toBeNull();
+    expect(extractMarginLabels(customStyleEl!.textContent ?? "")).toEqual({
+      "page-2": "i",
+      "page-3": "ii",
+      "page-4": "P.1 (2)",
+      "page-5": "P.2 (2)",
+      "page-6": "P.A-1 (A-2)",
+      "page-7": "P.A-2 (A-2)",
+    });
+
+    // front style: "none" のときは前付けにラベル出力せず、main/back は書式どおり
+    const { root: hiddenRoot, afterContentMap: hiddenMap } =
+      buildPagedRoot(customSpecs);
+    const hiddenStyleEl = withMockedAfterContent(hiddenMap, () =>
+      applyBodyPageNumbers(hiddenRoot, 22, {
+        zone_page_numbering: {
+          front: { style: "none" },
+          main: { style: "decimal", startMode: "restart", start: 1 },
+          back: {
+            style: "decimal",
+            startMode: "restart",
+            start: 1,
+            prefix: "A-",
+          },
+        },
+      })
+    );
+    expect(hiddenStyleEl).not.toBeNull();
+    const hiddenLabels = extractMarginLabels(hiddenStyleEl!.textContent ?? "");
+    expect(hiddenLabels).toEqual({
+      "page-4": "P.1 (2)",
+      "page-5": "P.2 (2)",
+      "page-6": "P.A-1 (A-2)",
+      "page-7": "P.A-2 (A-2)",
+    });
+    expect(hiddenLabels["page-2"]).toBeUndefined();
+    expect(hiddenLabels["page-3"]).toBeUndefined();
+  });
 });

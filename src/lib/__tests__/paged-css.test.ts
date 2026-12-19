@@ -723,7 +723,9 @@ describe("buildZonePagedCss (#160, #191)", () => {
       { includeToc: true }
     );
 
-    expect(css).toContain("@page zone-front {\n    }");
+    expect(css).toContain(
+      '@page zone-front {\n      @bottom-right {\n        content: "__MD_PAGE__";\n      }\n    }'
+    );
     expect(css).toContain(".doc-toc {\n      page: zone-front;\n    }");
     expect(css).not.toContain(".doc-zone-front");
     expect(css).toContain(".doc-zone-main {\n      page: zone-main;\n    }");
@@ -769,7 +771,9 @@ describe("buildZonePagedCss (#160, #191)", () => {
       {},
       { zones: parseDocumentZones("<!-- mainmatter -->\n# 第1章") }
     );
-    expect(zonedCss).toContain("@page zone-front {\n    }");
+    expect(zonedCss).toContain(
+      '@page zone-front {\n      @bottom-right {\n        content: "__MD_PAGE__";\n      }\n    }'
+    );
     expect(zonedCss).toContain('content: "__MD_PAGE__ / __MD_PAGES__";');
     expect(zonedCss).not.toContain("counter(page");
 
@@ -800,6 +804,96 @@ describe("buildZonePagedCss (#160, #191)", () => {
       "@bottom-right { content: none; border: none; background-image: none; }"
     );
     expect(hiddenTocBlock).not.toContain("__MD_PAGE__");
+  });
+
+  it("renders standalone __MD_PAGE__ on @page zone-front without inheriting footer_right while preserving main/back footer_right (#203)", () => {
+    const zones = parseDocumentZones(
+      [
+        "<!-- frontmatter -->",
+        "# 序文",
+        "<!-- mainmatter -->",
+        "# 第1章",
+        "<!-- backmatter -->",
+        "# 付録A",
+      ].join("\n")
+    );
+
+    // デフォルトの footer_right ("{page} / {pages}") でも zone-front は単独 __MD_PAGE__ になること
+    const defaultCss = buildPagedMediaCss(
+      { ...DEFAULT_FRONTMATTER, toc: true },
+      {},
+      { zones }
+    );
+    expect(defaultCss).toContain(
+      '@page zone-front {\n      @bottom-right {\n        content: "__MD_PAGE__";\n      }\n    }'
+    );
+    expect(defaultCss).toContain("@page zone-main {\n    }");
+    expect(defaultCss).toContain("@page zone-back {\n    }");
+    expect(defaultCss).toContain('content: "__MD_PAGE__ / __MD_PAGES__";');
+
+    // カスタム footer_right や空 footer_right でも zone-front は単独 __MD_PAGE__ を維持し、main/back は footer_right を継承すること
+    const customFooterCss = buildPagedMediaCss(
+      {
+        ...DEFAULT_FRONTMATTER,
+        toc: true,
+        footer_right: "P.{page} ({pages})",
+      },
+      {},
+      { zones }
+    );
+    expect(customFooterCss).toContain(
+      '@page zone-front {\n      @bottom-right {\n        content: "__MD_PAGE__";\n      }\n    }'
+    );
+    expect(customFooterCss).toContain("@page zone-main {\n    }");
+    expect(customFooterCss).toContain("@page zone-back {\n    }");
+    expect(customFooterCss).toContain('content: "P.__MD_PAGE__ (__MD_PAGES__)";');
+
+    const emptyFooterCss = buildPagedMediaCss(
+      {
+        ...DEFAULT_FRONTMATTER,
+        toc: true,
+        footer_right: "",
+      },
+      {},
+      { zones }
+    );
+    expect(emptyFooterCss).toContain(
+      '@page zone-front {\n      @bottom-right {\n        content: "__MD_PAGE__";\n      }\n    }'
+    );
+
+    // 非ゾーン文書の @page toc / @page frontmatter もカスタム footer_right の影響を受けないこと
+    const noZoneCustomCss = buildPagedMediaCss({
+      ...DEFAULT_FRONTMATTER,
+      toc: true,
+      footer_right: "P.{page} ({pages})",
+    });
+    const noZoneTocBlock =
+      noZoneCustomCss.match(/@page toc \{[\s\S]*?\n    \}/)?.[0] ?? "";
+    const noZoneFrontmatterBlock =
+      noZoneCustomCss.match(/@page frontmatter \{[\s\S]*?\n    \}/)?.[0] ?? "";
+    expect(noZoneTocBlock).toContain('@bottom-right { content: "__MD_PAGE__";');
+    expect(noZoneFrontmatterBlock).toContain(
+      '@bottom-right { content: "__MD_PAGE__";'
+    );
+    expect(noZoneTocBlock).not.toContain("__MD_PAGES__");
+    expect(noZoneFrontmatterBlock).not.toContain("__MD_PAGES__");
+
+    // front.style === "none" のときは現行どおり非表示であること
+    const hiddenFrontCss = buildPagedMediaCss(
+      {
+        ...DEFAULT_FRONTMATTER,
+        toc: true,
+        zone_page_numbering: { front: { style: "none" } },
+      },
+      {},
+      { zones }
+    );
+    expect(hiddenFrontCss).toContain(
+      "@page zone-front {\n      @bottom-right {\n        content: none;\n      }\n    }"
+    );
+    const hiddenZoneFrontBlock =
+      hiddenFrontCss.match(/@page zone-front \{[\s\S]*?\n    \}/)?.[0] ?? "";
+    expect(hiddenZoneFrontBlock).not.toContain("__MD_PAGE__");
   });
 });
 
@@ -891,9 +985,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 44150,
+        expectedLength: 44212,
         expectedSha256:
-          "8d15f5cd3eb5c33771e77ff04e845ab3de4abbf4a16cd8b220a9db9855cfd922",
+          "c1b18bc5e6af8f967e05c23825f5ec2982df04f0082eee0865436a9578e940db",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
