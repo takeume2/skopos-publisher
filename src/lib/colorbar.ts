@@ -141,7 +141,13 @@ export function parseColorBarSpec(rawSpec: string): ParsedColorBar | null {
   }
 
   const rawTotal = parsedEntries.reduce((sum, entry) => sum + entry.value, 0);
-  const total = Math.round(rawTotal * 10000) / 10000;
+  if (!Number.isFinite(rawTotal)) {
+    return null;
+  }
+  const total =
+    Math.abs(rawTotal) < Number.MAX_SAFE_INTEGER / 10000
+      ? Math.round(rawTotal * 10000) / 10000
+      : rawTotal;
 
   if (total <= 0) {
     return {

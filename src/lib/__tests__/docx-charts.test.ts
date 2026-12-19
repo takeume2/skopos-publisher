@@ -47,6 +47,13 @@ function readZipEntries(buffer: Buffer): Map<string, Buffer> {
   return entries;
 }
 
+function assertWellFormedXml(xml: string, label: string): Document {
+  const parsed = new DOMParser().parseFromString(xml, "application/xml");
+  const err = parsed.querySelector("parsererror");
+  expect(err, `Invalid XML in ${label}: ${err?.textContent ?? ""}`).toBeNull();
+  return parsed;
+}
+
 // Distinct valid 1x1 blue PNG for verifying custom rasterized PNG fallback bytes
 const CUSTOM_PNG_DATA_URL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -313,6 +320,252 @@ describe("docx Phase 2 charts SVG embedding (#101)", () => {
       const docXml = entries.get("word/document.xml")!.toString("utf8");
       expect(docXml).toContain('w:type="page"');
       expect(docXml).toContain("次ページ");
+    });
+  });
+
+  describe("adversarial QA (#223)", () => {
+    it("[boundary] handles empty, zero, negative, extreme large values, and Japanese + XML special chars in charts", async () => {
+      // 0 items / blank spec -> null
+      expect(buildColorBarSvg("", jaTheme)).toBeNull();
+      expect(buildColorBarSvg("   ", jaTheme)).toBeNull();
+      expect(buildPieOrDonutSvg("pie", "", "空", jaTheme)).toBeNull();
+      expect(buildPieOrDonutSvg("donut", "  ", "空", jaTheme)).toBeNull();
+
+      // Negative values only -> null; mixed negative + positive -> ignores negative
+      expect(buildColorBarSvg("NegA=-5, NegB=-10", jaTheme)).toBeNull();
+      expect(buildPieOrDonutSvg("pie", "Neg=-1", "負数", jaTheme)).toBeNull();
+      const mixedNeg = buildColorBarSvg("負数=-5, 有効=10", jaTheme);
+      expect(mixedNeg).not.toBeNull();
+      expect(mixedNeg!.svg).toContain("計 10");
+      expect(mixedNeg!.svg).toContain("100%");
+      expect(mixedNeg!.svg).not.toContain("負数");
+
+      // Extreme large finite values must not overflow total to Infinity/0
+      const hugeBar = buildColorBarSvg("極大=999999999999, 極小=1", jaTheme);
+      expect(hugeBar).not.toBeNull();
+      assertWellFormedXml(hugeBar!.svg, "hugeBar");
+      expect(hugeBar!.svg).toContain("計 1000000000000");
+      expect(hugeBar!.svg).not.toContain("NaN");
+      expect(hugeBar!.svg).not.toContain("Infinity");
+
+      const overflowNearMax = buildColorBarSvg(`超大=${"9".repeat(306)}`, jaTheme);
+      expect(overflowNearMax).not.toBeNull();
+      assertWellFormedXml(overflowNearMax!.svg, "overflowNearMax");
+      expect(overflowNearMax!.svg).toContain("100%");
+      expect(overflowNearMax!.svg).not.toContain("計 0");
+      expect(overflowNearMax!.svg).not.toContain("Infinity");
+
+      // Sum overflowing Number.MAX_VALUE to Infinity must safely return null
+      expect(buildColorBarSvg(`A=${"9".repeat(308)}, B=${"9".repeat(308)}`, jaTheme)).toBeNull();
+
+      // Japanese + all 5 XML special chars (< > & " ') inside real .docx archive
+      const md = [
+        "---",
+        "cover: false",
+        "back_cover: false",
+        "toc: false",
+        "---",
+        "",
+        `<!-- colorbar: 日本語<&>"'=5, ゼロ=0 -->`,
+        "",
+        `<!-- pie(見出し<&>"'): 項目A<&>"'=3, 項目B=7 -->`,
+        "",
+        "<!-- donut(全ゼロ): X=0, Y=0 -->",
+      ].join("\n");
+
+      const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      const svgEntries = [...entries.entries()].filter(([k]) => k.startsWith("word/media/") && k.endsWith(".svg"));
+      expect(svgEntries).toHaveLength(3);
+      for (const [name, data] of svgEntries) {
+        assertWellFormedXml(data.toString("utf8"), name);
+      }
+      const allSvg = svgEntries.map(([, d]) => d.toString("utf8")).join("\n");
+      expect(allSvg).toContain("日本語&lt;&amp;&gt;&quot;&#39;");
+      expect(allSvg).toContain("見出し&lt;&amp;&gt;&quot;&#39;");
+      assertWellFormedXml(entries.get("word/document.xml")!.toString("utf8"), "word/document.xml");
+    });
+
+    it("[error] safely ignores broken chart definitions, non-numeric values, invalid hex colors, and unclosed comments", async () => {
+      expect(parseChartDirectivesFromHtml("<!-- colorbar: Unclosed=10, StillUnclosed=20")).toEqual([]);
+
+      const md = [
+        "---",
+        "cover: false",
+        "back_cover: false",
+        "toc: false",
+        "---",
+        "",
+        "先行テキストは保持される。",
+        "",
+        "<!-- colorbar: A=abc, B=NaN, C=Infinity, =10, NoEquals -->",
+        "",
+        "<!-- pie(壊れた定義): X=not-a-number -->",
+        "",
+        "<!-- colorbar: Broken, InvalidHex=5 (#zzzzzz), Valid=5 -->",
+        "",
+        "<!-- colorbar: Unclosed=10, StillUnclosed=20",
+      ].join("\n");
+
+      const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      const svgEntries = [...entries.entries()].filter(([k]) => k.startsWith("word/media/") && k.endsWith(".svg"));
+      // Only the 3rd directive has valid numeric segments (InvalidHex=5 + Valid=5)
+      expect(svgEntries).toHaveLength(1);
+      const svg = svgEntries[0][1].toString("utf8");
+      assertWellFormedXml(svg, svgEntries[0][0]);
+      expect(svg).toContain("InvalidHex");
+      expect(svg).toContain("計 10");
+      expect(svg).not.toContain("#zzzzzz");
+
+      const docXml = entries.get("word/document.xml")!.toString("utf8");
+      assertWellFormedXml(docXml, "word/document.xml");
+      expect(docXml).toContain("先行テキストは保持される。");
+    });
+
+    it("[security] prevents raw <script> and XML attribute breakouts in chart SVGs and document.xml altText", async () => {
+      const labelXss = `"><script>alert(1)</script><rect x="0`;
+      const titleXss = `"><script>evil</script><rect x="0`;
+      const imgPayload = `Label & '<img src=x onerror=1>'`;
+      const md = [
+        "---",
+        "cover: false",
+        "back_cover: false",
+        "toc: false",
+        "---",
+        "",
+        `<!-- colorbar: ${labelXss}=4, ${imgPayload}=6 -->`,
+        "",
+        `<!-- donut(${titleXss}): ${imgPayload}=10 -->`,
+      ].join("\n");
+
+      const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      const svgEntries = [...entries.entries()].filter(([k]) => k.startsWith("word/media/") && k.endsWith(".svg"));
+      expect(svgEntries).toHaveLength(2);
+
+      for (const [name, data] of svgEntries) {
+        const svgStr = data.toString("utf8");
+        const svgDoc = assertWellFormedXml(svgStr, name);
+        expect(svgDoc.getElementsByTagName("script")).toHaveLength(0);
+        expect(svgDoc.getElementsByTagName("img")).toHaveLength(0);
+        expect(svgStr).not.toContain("<script>");
+        expect(svgStr).not.toContain("<img ");
+        expect(svgStr).toContain("&lt;script&gt;");
+      }
+
+      const docXml = entries.get("word/document.xml")!.toString("utf8");
+      const docDom = assertWellFormedXml(docXml, "word/document.xml");
+      expect(docDom.getElementsByTagName("script")).toHaveLength(0);
+      expect(docXml).not.toContain("<script>");
+      // wp:docPr altText attributes must also be strictly escaped
+      expect(docXml).toContain("<wp:docPr");
+      expect(docXml).toContain("&lt;script&gt;");
+    });
+
+    it("[repetition] embeds multiple distinct and duplicate charts with unique docPr/rId references and deduped rasterization", async () => {
+      const md = [
+        "---",
+        "cover: false",
+        "back_cover: false",
+        "toc: false",
+        "---",
+        "",
+        "<!-- colorbar: High=2, Low=8 -->",
+        "<!-- colorbar: High=2, Low=8 -->",
+        "<!-- colorbar: Critical=1, Medium=3 -->",
+        "<!-- pie(P1): A=1, B=3 -->",
+        "<!-- pie(P2): C=2, D=2 -->",
+        "<!-- donut(D1): X=4, Y=6 -->",
+        "<!-- donut(D2): M=5, N=5 -->",
+      ].join("\n");
+
+      const svgToPng = vi.fn(async () => CUSTOM_PNG_BYTES);
+      const buf1 = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja", svgToPng });
+      // 7 chart blocks, 6 unique SVGs -> rasterizer called 6 times
+      expect(svgToPng).toHaveBeenCalledTimes(6);
+
+      const entries = readZipEntries(buf1);
+      const docXml = entries.get("word/document.xml")!.toString("utf8");
+      const relsXml = entries.get("word/_rels/document.xml.rels")!.toString("utf8");
+      const docDom = assertWellFormedXml(docXml, "word/document.xml");
+      const relsDom = assertWellFormedXml(relsXml, "word/_rels/document.xml.rels");
+
+      // All 7 drawings must have unique wp:docPr id values
+      const docPrIds = Array.from(docDom.getElementsByTagName("wp:docPr")).map((el) => el.getAttribute("id"));
+      expect(docPrIds).toHaveLength(7);
+      expect(new Set(docPrIds).size).toBe(7);
+
+      // Relationship IDs must be unique and every r:embed must resolve to an existing ZIP media entry
+      const relMap = new Map<string, string>();
+      for (const rel of Array.from(relsDom.getElementsByTagName("Relationship"))) {
+        const id = rel.getAttribute("Id")!;
+        const target = rel.getAttribute("Target")!;
+        expect(relMap.has(id)).toBe(false);
+        relMap.set(id, target);
+      }
+      const svgBlips = Array.from(docDom.getElementsByTagName("asvg:svgBlip"));
+      expect(svgBlips).toHaveLength(7);
+      for (const blip of svgBlips) {
+        const rId = blip.getAttribute("r:embed");
+        expect(rId && relMap.has(rId)).toBe(true);
+        const mediaPath = `word/${relMap.get(rId!)}`;
+        expect(entries.has(mediaPath)).toBe(true);
+      }
+
+      // Deterministic second run: identical document.xml and SVG payloads
+      const buf2 = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja", svgToPng: async () => CUSTOM_PNG_BYTES });
+      const entries2 = readZipEntries(buf2);
+      expect(entries2.get("word/document.xml")!.toString("utf8")).toBe(docXml);
+      const svgs1 = [...entries.entries()].filter(([k]) => k.endsWith(".svg")).map(([k, v]) => [k, v.toString("utf8")]);
+      const svgs2 = [...entries2.entries()].filter(([k]) => k.endsWith(".svg")).map(([k, v]) => [k, v.toString("utf8")]);
+      expect(svgs2).toEqual(svgs1);
+    });
+
+    it("[invariant] guarantees strict XML well-formedness and referential integrity across all ZIP XML/SVG parts on a maximally stressed document", async () => {
+      const md = [
+        "---",
+        'title: "統合 & <検証> \\"文書\\""',
+        'author: "監査 <A&B>"',
+        "cover: false",
+        "back_cover: false",
+        "toc: true",
+        "toc_depth: 3",
+        'confidential_mode: "strict"',
+        'confidential_label: "社外秘 & <STRICT> \\"ONLY\\""',
+        "---",
+        "",
+        '# 第1章 :Critical: 検証 & <テスト>',
+        "",
+        "<!-- cards -->",
+        '- リスク <&> | 100% | "要対応" | critical',
+        "<!-- /cards -->",
+        "",
+        '> [!WARNING] 注意 & <確認>',
+        '> バッジ ::<TAG>&"X":: と数式 $x < y$ と不正数式 $\\badcmd{<&>}$ です。',
+        "",
+        '<!-- colorbar: 重大<&>=2, 注意"B"=3 -->',
+        '<!-- pie(構成<&>"C"): 甲=4, 乙=6 -->',
+      ].join("\n");
+
+      const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+      const xmlLikeKeys = [...entries.keys()].filter(
+        (k) => k.endsWith(".xml") || k.endsWith(".rels") || k.endsWith(".svg")
+      );
+      expect(xmlLikeKeys.length).toBeGreaterThanOrEqual(8);
+
+      for (const key of xmlLikeKeys) {
+        assertWellFormedXml(entries.get(key)!.toString("utf8"), key);
+      }
+
+      // Every image relationship in document.xml.rels resolves to an existing ZIP entry
+      const relsDom = assertWellFormedXml(
+        entries.get("word/_rels/document.xml.rels")!.toString("utf8"),
+        "word/_rels/document.xml.rels"
+      );
+      for (const rel of Array.from(relsDom.getElementsByTagName("Relationship"))) {
+        const target = rel.getAttribute("Target") ?? "";
+        if (target.startsWith("media/")) {
+          expect(entries.has(`word/${target}`), `Missing media target: word/${target}`).toBe(true);
+        }
+      }
     });
   });
 });

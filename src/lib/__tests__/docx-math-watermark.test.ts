@@ -61,6 +61,13 @@ function getZipText(entries: Map<string, Buffer>, path: string): string {
   return buf.toString("utf8");
 }
 
+function assertWellFormedXml(xml: string, label: string): Document {
+  const parsed = new DOMParser().parseFromString(xml, "application/xml");
+  const err = parsed.querySelector("parsererror");
+  expect(err, `Invalid XML in ${label}: ${err?.textContent ?? ""}`).toBeNull();
+  return parsed;
+}
+
 describe("Word export Phase 3: OMML math conversion (#103)", () => {
   const theme = resolveDocxTheme(DEFAULT_FRONTMATTER, "ja");
 
@@ -325,5 +332,215 @@ confidential_label: "STRICT ONLY"
     expect(xmls[2]).toContain("STRICT ONLY");
     expect(xmls[3]).toContain("PowerPlusWaterMarkObject");
     expect(xmls[3]).toContain("STRICT ONLY");
+  });
+});
+
+describe("Word export Phase 3 adversarial QA (#223)", () => {
+  it("[boundary] renders deeply nested OMML (frac/rad/sub+sup/matrix) and bounds extremely long multilingual confidential_label", async () => {
+    const a4Layout = resolveDocxPageLayout("A4", "portrait");
+    const longLabel = `${"社外秘CONFIDENTIAL-".repeat(18)}END`;
+    const dims = computeWatermarkDimensions(longLabel, a4Layout);
+    expect(Number.isFinite(dims.widthPt)).toBe(true);
+    expect(Number.isFinite(dims.heightPt)).toBe(true);
+    expect(dims.heightPt).toBeGreaterThanOrEqual(28);
+    expect(dims.heightPt).toBeLessThanOrEqual(96);
+    expect(dims.widthPt).toBeGreaterThan(0);
+    expect(dims.widthPt).toBeLessThanOrEqual(540);
+
+    const md = `---
+title: "境界値数式・透かし"
+cover: false
+back_cover: false
+toc: false
+confidential_mode: "strict"
+confidential_label: "${"極秘".repeat(80)}\\nLINE2"
+---
+
+深いネスト: $\\frac{\\frac{a_1 + b^2}{c_{i_1}^{k^2}}}{\\sqrt{1 + \\sqrt{x^2 + y^2}}}$
+
+$$
+M = \\begin{pmatrix} \\frac{1}{2} & \\sqrt{3} \\\\ x_{1}^{2} & y_{2}^{3} \\end{pmatrix}
+$$
+`;
+
+    const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+    const docXml = getZipText(entries, "word/document.xml");
+    const headerXml = getZipText(entries, "word/header1.xml");
+    assertWellFormedXml(docXml, "word/document.xml");
+    assertWellFormedXml(headerXml, "word/header1.xml");
+
+    // Deeply nested OMML structures
+    expect(docXml).toContain("<m:oMath>");
+    expect(docXml).toContain("<m:oMathPara>");
+    expect((docXml.match(/<m:f>/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect((docXml.match(/<m:rad>/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect(docXml).toContain("<m:m>");
+    expect(docXml).toContain("<m:mr>");
+
+    // Extremely long watermark label has flattened newlines and bounded dimensions
+    expect(headerXml).toContain("PowerPlusWaterMarkObject");
+    expect(headerXml).toContain(`${"極秘".repeat(80)} LINE2`);
+    expect(headerXml).not.toMatch(/string="[^"]*\n[^"]*"/);
+  });
+
+  it("[error] safely handles unclosed math blocks, unclosed inline math, unsupported macros/envs, and unmatched delimiters", async () => {
+    const md = `---
+title: "異常数式テスト"
+cover: false
+back_cover: false
+toc: false
+---
+
+未閉鎖インライン $x + y
+
+非対応マクロ $\\newcommand{\\foo}{1}$ と未閉鎖デリミタ $\\left( x$ と不完全添字 $a_$。
+
+$$
+\\begin{unknownenv}
+x & y
+\\end{unknownenv}
+$$
+
+$$
+\\frac{1}{
+`;
+
+    const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+    const docXml = getZipText(entries, "word/document.xml");
+    assertWellFormedXml(docXml, "word/document.xml");
+
+    expect(docXml).toContain("$x + y");
+    expect(docXml).toContain("\\newcommand{\\foo}{1}");
+    expect(docXml).toContain("\\left( x");
+    expect(docXml).toContain("a_");
+    expect(docXml).toContain("\\begin{unknownenv}");
+    expect(docXml).toContain("\\frac{1}{");
+    expect(docXml).not.toContain("<m:oMath>");
+    expect(docXml).not.toContain("<m:oMath/>");
+  });
+
+  it("[security] escapes XML/VML/OMML breakout payloads and leaks zero confidential markers when confidential_mode is none", async () => {
+    const maliciousLabel = `"><script>alert(1)</script><v:shape id="evil" '&`;
+    const strictMd = `---
+title: "セキュリティ検証"
+cover: false
+back_cover: false
+toc: false
+confidential_mode: "strict"
+confidential_label: '${maliciousLabel.replaceAll("'", "''")}'
+header_right: "Right"
+footer_left: "Left"
+---
+
+有効数式 $\\text{<script>"&'}$ および $a < b$ と、フォールバック数式 $\\badcmd{"><script>alert(1)</script><w:t>}$。
+`;
+
+    const strictEntries = readZipEntries(await exportMarkdownToDocxBuffer(strictMd, {}, { locale: "ja" }));
+    const docXml = getZipText(strictEntries, "word/document.xml");
+    const headerXml = getZipText(strictEntries, "word/header1.xml");
+    const footerXml = getZipText(strictEntries, "word/footer1.xml");
+
+    const docDom = assertWellFormedXml(docXml, "word/document.xml");
+    const headerDom = assertWellFormedXml(headerXml, "word/header1.xml");
+    const footerDom = assertWellFormedXml(footerXml, "word/footer1.xml");
+
+    expect(docDom.getElementsByTagName("script")).toHaveLength(0);
+    expect(headerDom.getElementsByTagName("script")).toHaveLength(0);
+    expect(footerDom.getElementsByTagName("script")).toHaveLength(0);
+    expect(docXml).not.toContain("<script>");
+    expect(headerXml).not.toContain("<script>");
+    expect(headerXml).not.toContain('<v:shape id="evil"');
+    expect(headerDom.getElementsByTagName("v:shape")).toHaveLength(1);
+    expect(docXml).toContain("&lt;script&gt;");
+
+    // Negative condition: confidential_mode: "none" must emit zero watermark & zero confidential label across all sections
+    const noneMd = `---
+title: "公開文書"
+cover: true
+back_cover: true
+toc: false
+confidential_mode: "none"
+confidential_label: "TOP_SECRET_NEVER_LEAK"
+header_right: "{date}"
+footer_left: "{author}"
+---
+
+<!-- frontmatter -->
+前付
+<!-- mainmatter -->
+# 本編
+<!-- backmatter -->
+# 付録
+`;
+    const noneEntries = readZipEntries(await exportMarkdownToDocxBuffer(noneMd, {}, { locale: "ja" }));
+    const hfEntries = [...noneEntries.entries()].filter(([k]) => /^word\/(?:header|footer)\d+\.xml$/.test(k));
+    expect(hfEntries.length).toBeGreaterThanOrEqual(10);
+    for (const [name, data] of hfEntries) {
+      const xml = data.toString("utf8");
+      assertWellFormedXml(xml, name);
+      expect(xml).not.toContain("TOP_SECRET_NEVER_LEAK");
+      expect(xml).not.toContain("<w:pict>");
+      expect(xml).not.toContain("PowerPlusWaterMarkObject");
+    }
+  });
+
+  it("[repetition] renders multiple OMML expressions cleanly and produces deterministic multi-section strict watermark output", async () => {
+    const md = `---
+title: "反復・冪等性検証"
+cover: false
+back_cover: false
+toc: false
+confidential_mode: "strict"
+confidential_label: "INTERNAL"
+---
+
+<!-- frontmatter -->
+式1 $a_1 + b_1$ と式2 $c^2 + d^2$。
+
+<!-- mainmatter -->
+式3 $\\frac{1}{2}$、式4 $\\sqrt{x}$、式5 $\\alpha + \\beta$。
+
+$$
+x_1 = \\frac{-b + \\sqrt{b^2 - 4ac}}{2a}
+$$
+
+$$
+y_1 = \\sum_{i=1}^{n} i^2
+$$
+
+<!-- backmatter -->
+$$
+z_1 = \\int_0^1 t\\,dt
+$$
+`;
+
+    const entries1 = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+    const entries2 = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+
+    const doc1 = getZipText(entries1, "word/document.xml");
+    const doc2 = getZipText(entries2, "word/document.xml");
+    assertWellFormedXml(doc1, "doc1");
+    assertWellFormedXml(doc2, "doc2");
+
+    // 5 inline + 3 display = 8 <m:oMath> and 3 <m:oMathPara>
+    expect(doc1.match(/<m:oMath>/g) ?? []).toHaveLength(8);
+    expect(doc1.match(/<m:oMathPara>/g) ?? []).toHaveLength(3);
+    expect(doc2).toBe(doc1);
+
+    // Each of the 3 zone headers has its own unique VML watermark shape ID; normalized headers match across runs
+    const normalizeWmId = (xml: string) =>
+      xml.replace(/PowerPlusWaterMarkObject[A-Za-z0-9_-]+/g, "PowerPlusWaterMarkObject_ID");
+    const shapeIds = new Set<string>();
+    for (const idx of [1, 2, 3]) {
+      const h1 = getZipText(entries1, `word/header${idx}.xml`);
+      const h2 = getZipText(entries2, `word/header${idx}.xml`);
+      assertWellFormedXml(h1, `run1 header${idx}`);
+      assertWellFormedXml(h2, `run2 header${idx}`);
+      const idMatch = h1.match(/id="(PowerPlusWaterMarkObject[^"]+)"/);
+      expect(idMatch).not.toBeNull();
+      shapeIds.add(idMatch![1]);
+      expect(normalizeWmId(h2)).toBe(normalizeWmId(h1));
+    }
+    expect(shapeIds.size).toBe(3);
   });
 });
