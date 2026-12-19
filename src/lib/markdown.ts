@@ -52,7 +52,11 @@ import {
   COL_WIDTHS_COMMENT_REGEX,
   resolveTableColumnWidths,
 } from "./table-col-widths";
-import { parseDocumentZones } from "./document-zones";
+import {
+  parseDocumentZones,
+  type DocumentZone,
+  type DocumentZoneKind,
+} from "./document-zones";
 import { hasExplicitDocumentZones } from "./page-numbering";
 
 type CalloutType =
@@ -113,6 +117,158 @@ const SANITIZE_SCHEMA: NonNullable<Parameters<typeof rehypeSanitize>[0]> = {
     src: ["http", "https", "data", "asset", "rel"],
   },
 };
+
+const VALID_ZONE_KINDS = new Set<DocumentZoneKind>(["front", "main", "back"]);
+
+function createZoneMarkerToken(body: string): string {
+  const randomSuffix =
+    typeof globalThis.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID().replace(/-/g, "")
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  let token = `skopos-zone-${randomSuffix}`;
+  let counter = 0;
+  while (body.includes(token)) {
+    token = `skopos-zone-${randomSuffix}-${++counter}`;
+  }
+  return token;
+}
+
+function createSanitizeSchema(
+  zoneMarkerToken?: string
+): NonNullable<Parameters<typeof rehypeSanitize>[0]> {
+  if (!zoneMarkerToken) return SANITIZE_SCHEMA;
+  return {
+    ...SANITIZE_SCHEMA,
+    attributes: {
+      ...SANITIZE_SCHEMA.attributes,
+      div: [
+        ...(SANITIZE_SCHEMA.attributes?.div || []),
+        [
+          "dataDocZoneMarker",
+          `${zoneMarkerToken}:front`,
+          `${zoneMarkerToken}:main`,
+          `${zoneMarkerToken}:back`,
+        ],
+      ],
+    },
+  };
+}
+
+function buildZonedMarkdownInput(
+  zones: readonly DocumentZone[],
+  markerToken: string
+): string {
+  const parts: string[] = [];
+  for (const z of zones) {
+    if (z.content.trim().length === 0) continue;
+    parts.push(
+      `<div data-doc-zone-marker="${markerToken}:${z.zone}"></div>\n\n${z.content}`
+    );
+  }
+  return parts.join("\n\n");
+}
+
+function extractZoneMarkerKind(
+  node: RootContent,
+  markerToken: string
+): DocumentZoneKind | null {
+  if (node.type !== "element" || node.tagName !== "div") return null;
+  const raw = node.properties?.dataDocZoneMarker;
+  if (typeof raw !== "string") return null;
+  const prefix = `${markerToken}:`;
+  if (!raw.startsWith(prefix)) return null;
+  const kind = raw.slice(prefix.length) as DocumentZoneKind;
+  return VALID_ZONE_KINDS.has(kind) ? kind : null;
+}
+
+function trimEdgeWhitespaceNodes(nodes: RootContent[]): RootContent[] {
+  let start = 0;
+  let end = nodes.length;
+  while (start < end && isWhitespaceText(nodes[start])) {
+    start++;
+  }
+  while (end > start && isWhitespaceText(nodes[end - 1])) {
+    end--;
+  }
+  return nodes.slice(start, end);
+}
+
+function isDocumentZoneSection(node: RootContent | undefined): node is Element {
+  return Boolean(
+    node &&
+      node.type === "element" &&
+      node.tagName === "section" &&
+      typeof node.properties?.dataDocZone === "string"
+  );
+}
+
+function isFootnotesSectionElement(node: unknown): boolean {
+  if (!node || typeof node !== "object") return false;
+  const el = node as Partial<Element>;
+  return (
+    el.type === "element" &&
+    el.tagName === "section" &&
+    Boolean(
+      el.properties &&
+        "dataFootnotes" in el.properties &&
+        el.properties.dataFootnotes !== false &&
+        el.properties.dataFootnotes !== undefined
+    )
+  );
+}
+
+function rehypeDocumentZones(markerToken?: string) {
+  return () => (tree: Root) => {
+    if (!markerToken) return;
+    const buckets: Array<{ zone: DocumentZoneKind; children: RootContent[] }> = [];
+    let currentBucket: { zone: DocumentZoneKind; children: RootContent[] } | null = null;
+
+    for (const child of tree.children) {
+      const zoneKind = extractZoneMarkerKind(child, markerToken);
+      if (zoneKind) {
+        currentBucket = { zone: zoneKind, children: [] };
+        buckets.push(currentBucket);
+        continue;
+      }
+      if (currentBucket) {
+        currentBucket.children.push(child);
+      }
+    }
+
+    for (const bucket of buckets) {
+      for (const node of bucket.children) {
+        if (node.type !== "element") continue;
+        visit(node, "element", (el: Element, index, parent) => {
+          if (
+            parent &&
+            typeof index === "number" &&
+            extractZoneMarkerKind(el, markerToken) !== null
+          ) {
+            parent.children.splice(index, 1);
+            return index;
+          }
+        });
+      }
+    }
+
+    const wrappedSections: Element[] = [];
+    for (const bucket of buckets) {
+      const trimmed = trimEdgeWhitespaceNodes(bucket.children);
+      if (trimmed.length === 0) continue;
+      wrappedSections.push({
+        type: "element",
+        tagName: "section",
+        properties: {
+          className: ["doc-zone", `doc-zone-${bucket.zone}`],
+          dataDocZone: bucket.zone,
+        },
+        children: trimmed as Element["children"],
+      });
+    }
+
+    tree.children = wrappedSections;
+  };
+}
 
 const SAFE_RASTER_DATA_URI_REGEX =
   /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=_\-\s]+$/i;
@@ -585,11 +741,20 @@ function rehypeSafeHeadingIds(sharedUsedIds?: Set<string>) {
     const usedIds = sharedUsedIds ?? new Set<string>();
     let fallbackIndex = usedIds.size + 1;
 
-    visit(tree, "element", (node: Element) => {
+    visit(tree, "element", (node: Element, _index, parent) => {
       if (!/^h[1-6]$/.test(node.tagName)) return;
 
       const rawId =
         typeof node.properties?.id === "string" ? node.properties.id : "";
+
+      if (
+        isFootnotesSectionElement(parent) &&
+        rawId === "user-content-footnote-label" &&
+        !usedIds.has(rawId)
+      ) {
+        usedIds.add(rawId);
+        return;
+      }
 
       const sanitized = rawId
         .replace(/[^\p{L}\p{N}_-]/gu, "-")
@@ -638,11 +803,8 @@ function isWhitespaceText(node: RootContent | undefined): boolean {
   );
 }
 
-function rehypeChapterCovers() {
-  return (tree: Root) => {
-    const children = tree.children;
-
-    for (let i = 0; i < children.length; i++) {
+function transformChapterCoversChildren(children: RootContent[]) {
+  for (let i = 0; i < children.length; i++) {
       if (!isChapterMarkerNode(children[i], "start")) continue;
 
       let cursor = i + 1;
@@ -737,6 +899,16 @@ function rehypeChapterCovers() {
       };
 
       children.splice(i, replaceEndIdx - i + 1, chapterSection);
+    }
+}
+
+function rehypeChapterCovers() {
+  return (tree: Root) => {
+    transformChapterCoversChildren(tree.children);
+    for (const child of tree.children) {
+      if (isDocumentZoneSection(child)) {
+        transformChapterCoversChildren(child.children as RootContent[]);
+      }
     }
   };
 }
@@ -1644,7 +1816,8 @@ function rehypeCallouts() {
 
 function createTocCollector(tocDepth: 1 | 2 | 3, collector: TocEntry[]) {
   return () => (tree: Root) => {
-    visit(tree, "element", (node: Element) => {
+    visit(tree, "element", (node: Element, _index, parent) => {
+      if (isFootnotesSectionElement(parent)) return;
       if (
         node.tagName !== "h1" &&
         node.tagName !== "h2" &&
@@ -2778,6 +2951,8 @@ export async function compileMarkdownToHtml(
   const zones = parseDocumentZones(body);
   const hasZones = hasExplicitDocumentZones(zones);
   const usedHeadingIds = new Set<string>();
+  const zoneMarkerToken = hasZones ? createZoneMarkerToken(body) : undefined;
+  const sanitizeSchema = createSanitizeSchema(zoneMarkerToken);
 
   const processor = unified()
     .use(remarkParse)
@@ -2791,8 +2966,9 @@ export async function compileMarkdownToHtml(
     .use(remarkTableColWidthsMarkers)
     .use(remarkRehype, { allowDangerousHtml: true })
     .use(rehypeRaw)
-    .use(rehypeSanitize, SANITIZE_SCHEMA)
+    .use(rehypeSanitize, sanitizeSchema)
     .use(rehypeNormalizeClobberPrefix)
+    .use(rehypeDocumentZones(zoneMarkerToken))
     .use(rehypeSlug)
     .use(rehypeSafeHeadingIds(usedHeadingIds))
     .use(createTocCollector(frontmatter.toc_depth, tocEntries))
@@ -2816,16 +2992,8 @@ export async function compileMarkdownToHtml(
   if (!hasZones) {
     bodyHtml = String(await processor.process(body));
   } else {
-    const zoneHtmlParts: string[] = [];
-    for (const z of zones) {
-      if (z.content.trim().length === 0) continue;
-      const compiledZone = String(await processor.process(z.content));
-      if (!compiledZone.trim()) continue;
-      zoneHtmlParts.push(
-        `<section class="doc-zone doc-zone-${z.zone}" data-doc-zone="${z.zone}">${compiledZone}</section>`
-      );
-    }
-    bodyHtml = zoneHtmlParts.join("");
+    const zonedInput = buildZonedMarkdownInput(zones, zoneMarkerToken!);
+    bodyHtml = zonedInput ? String(await processor.process(zonedInput)) : "";
   }
 
   const logoSrc = resolveLogoUrl(frontmatter.logo, assets);
