@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { inflateRawSync } from "node:zlib";
+import { deflateSync, inflateRawSync } from "node:zlib";
 import {
   exportMarkdownToDocxBuffer,
 } from "@/lib/docx/export-docx";
@@ -10,11 +10,20 @@ import {
   DOCX_MARGIN_TOP_MM,
   mixHexWithWhite,
   resolveDocxHeadingStyle,
+  resolveDocxPageLayout,
   resolveDocxTheme,
 } from "@/lib/docx/theme";
-import { buildUnresolvedImagePlaceholder, decodeDocxRasterDataUrl } from "@/lib/docx/assets";
+import {
+  buildUnresolvedImagePlaceholder,
+  decodeDocxRasterDataUrl,
+  scaleImageDimensions,
+} from "@/lib/docx/assets";
 import { buildUnnumberedCoverSectionProperties } from "@/lib/docx/header-footer";
-import { DEFAULT_FRONTMATTER } from "@/types/document";
+import {
+  DEFAULT_FRONTMATTER,
+  type PageOrientation,
+  type PageSize,
+} from "@/types/document";
 
 /**
  * Minimal pure-Node ZIP entry extractor (reads Central Directory + inflates DEFLATE entries)
@@ -686,5 +695,939 @@ back_cover: false
     expect(extractTextRuns(docXml)).not.toContain("_");
     expect(extractTextRuns(footnotesXml)).not.toContain("_");
     expect(footnotesXml).not.toContain("[^");
+  });
+});
+
+function buildSolidPngDataUrl(width: number, height: number): string {
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const makeChunk = (type: string, data: Buffer): Buffer => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, 4, "ascii");
+    data.copy(out, 8);
+    let crc = 0xffffffff;
+    for (let i = 4; i < 8 + data.length; i++) {
+      crc ^= out[i];
+      for (let j = 0; j < 8; j++) {
+        crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+      }
+    }
+    out.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 8 + data.length);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  // Minimal valid scanlines (1 filter byte + width * 3 bytes per row)
+  const rowSize = 1 + width * 3;
+  const raw = Buffer.alloc(rowSize * height);
+  const idat = deflateSync(raw);
+  const png = Buffer.concat([
+    sig,
+    makeChunk("IHDR", ihdr),
+    makeChunk("IDAT", idat),
+    makeChunk("IEND", Buffer.alloc(0)),
+  ]);
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+function buildMinimalJpegBytes(width: number, height: number): Buffer {
+  // SOI + SOF0 (length 11, 8-bit, H, W, 1 component) + EOI
+  const buf = Buffer.from([
+    0xff, 0xd8,
+    0xff, 0xc0, 0x00, 0x0b, 0x08,
+    (height >> 8) & 0xff, height & 0xff,
+    (width >> 8) & 0xff, width & 0xff,
+    0x01, 0x01, 0x11, 0x00,
+    0xff, 0xd9,
+  ]);
+  return buf;
+}
+
+function buildMinimalGifBytes(width: number, height: number): Buffer {
+  const buf = Buffer.alloc(14);
+  buf.write("GIF89a", 0, "ascii");
+  buf.writeUInt16LE(width, 6);
+  buf.writeUInt16LE(height, 8);
+  buf[13] = 0x3b;
+  return buf;
+}
+
+function buildMinimalBmpBytes(width: number, height: number): Buffer {
+  const buf = Buffer.alloc(26);
+  buf.write("BM", 0, "ascii");
+  buf.writeUInt32LE(26, 2);
+  buf.writeUInt32LE(26, 10);
+  buf.writeUInt32LE(12, 14);
+  buf.writeInt32LE(width, 18);
+  buf.writeInt32LE(height, 22);
+  return buf;
+}
+
+function parseRelationshipsMap(relsXml: string): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const m of relsXml.matchAll(/<Relationship\b([^>]*?)\/>/g)) {
+    const attrs = m[1];
+    const id = attrs.match(/\bId="([^"]+)"/)?.[1];
+    const target = attrs.match(/\bTarget="([^"]+)"/)?.[1];
+    if (id && target) {
+      map.set(id, target);
+    }
+  }
+  return map;
+}
+
+function resolveSectionHeaderFooterXml(
+  sectPr: string,
+  relsMap: Map<string, string>,
+  entries: Map<string, Buffer>
+): { headerXml: string; footerXml: string } {
+  const headerRid = sectPr.match(/<w:headerReference[^>]*r:id="([^"]+)"/)?.[1];
+  const footerRid = sectPr.match(/<w:footerReference[^>]*r:id="([^"]+)"/)?.[1];
+  const headerTarget = headerRid ? relsMap.get(headerRid) : undefined;
+  const footerTarget = footerRid ? relsMap.get(footerRid) : undefined;
+  return {
+    headerXml: headerTarget ? getZipText(entries, `word/${headerTarget}`) : "",
+    footerXml: footerTarget ? getZipText(entries, `word/${footerTarget}`) : "",
+  };
+}
+
+function assertWellFormedXml(xml: string, partName: string): void {
+  // Reject unescaped ampersands anywhere in the XML part
+  const unescapedAmp = xml.match(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/);
+  expect(unescapedAmp, `${partName} has unescaped '&'`).toBeNull();
+
+  // Strip XML declaration and comments, then validate tag nesting & text nodes
+  const body = xml
+    .replace(/<\?xml[\s\S]*?\?>/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "");
+  const stack: string[] = [];
+  const tokenRe = /<(\/)?([A-Za-z_][\w:.-]*)((?:\s+[^<>]*?)?)(\/)?>|([^<]+)/g;
+  let lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(body)) !== null) {
+    expect(m.index, `${partName} has malformed '<' at offset ${lastIndex}`).toBe(lastIndex);
+    lastIndex = tokenRe.lastIndex;
+    const [, isClose, tagName, attrs, isSelfClose, text] = m;
+    if (text !== undefined) {
+      expect(text, `${partName} has unescaped '>' in text node`).not.toContain(">");
+      continue;
+    }
+    if (isClose) {
+      const opened = stack.pop();
+      expect(opened, `${partName} mismatched closing tag </${tagName}>`).toBe(tagName);
+    } else if (!isSelfClose) {
+      // Attribute values must not contain unescaped '<'
+      expect(attrs, `${partName} malformed attributes on <${tagName}>`).not.toContain("<");
+      stack.push(tagName);
+    }
+  }
+  expect(lastIndex, `${partName} trailing unparsed XML`).toBe(body.length);
+  expect(stack, `${partName} unclosed XML tags`).toEqual([]);
+}
+
+describe("docx export adversarial QA (#222)", () => {
+  // ── 1. 複合・相互作用 ──────────────────────────────────────────────
+  it("keeps section count, w:sectPr, w:pgNumType, and header/footer links intact with cover + all zones + col-widths table + image + footnotes + back cover", async () => {
+    const logoPng = buildSolidPngDataUrl(40, 20);
+    const bodyPng = buildSolidPngDataUrl(120, 80);
+    const md = `---
+title: "総合仕様書"
+subtitle: "全機能統合テスト"
+author: "品質保証部"
+date: "2026-12-19"
+cover: true
+back_cover: true
+logo: "asset:logo.png"
+logo_position: "cover-and-header"
+back_cover_text: "発行元: 品質保証部"
+header_left: "{title}"
+header_right: "{date}"
+footer_left: "{author}"
+footer_right: "{page} / {pages}"
+zone_page_numbering:
+  front:
+    style: "lower-roman"
+    start_mode: "restart"
+    start: 1
+  main:
+    style: "decimal"
+    start_mode: "restart"
+    start: 1
+  back:
+    style: "decimal"
+    start_mode: "restart"
+    start: 1
+    prefix: "A-"
+---
+
+<!-- frontmatter -->
+# はじめに
+
+前付の本文です[^f1]。
+
+<!-- mainmatter -->
+# 本論
+
+<!-- col-widths: 20, 50, 30 -->
+
+| 項目 | 説明 | 担当 |
+| --- | --- | --- |
+| 設計 | 基本設計書[^m1] | 開発 |
+| 検証 | 結合テスト | QA |
+
+![構成図](asset:arch.png)
+
+<!-- backmatter -->
+# 付録
+
+付録セクションです。
+
+[^f1]: 前付からの参照脚注です。
+[^m1]: 本論表セルからの参照脚注です。
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      { "asset:logo.png": logoPng, "asset:arch.png": bodyPng },
+      { locale: "ja" }
+    );
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const relsMap = parseRelationshipsMap(
+      getZipText(entries, "word/_rels/document.xml.rels")
+    );
+    const footnotesXml = getZipText(entries, "word/footnotes.xml");
+
+    // 5 sections: cover -> front -> main -> back -> back_cover
+    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    expect(sectPrs.length).toBe(5);
+
+    const [coverSect, frontSect, mainSect, backSect, backCoverSect] = sectPrs;
+
+    // Cover: unnumbered, no PAGE/SECTIONPAGES in linked header/footer
+    expect(coverSect).not.toContain("w:start=");
+    expect(coverSect).not.toContain("w:fmt=");
+    const coverHf = resolveSectionHeaderFooterXml(coverSect, relsMap, entries);
+    expect(coverHf.headerXml).not.toContain("PAGE");
+    expect(coverHf.footerXml).not.toContain("PAGE");
+
+    // Frontmatter: nextPage, lowerRoman start=1, empty header, footer has PAGE but no SECTIONPAGES
+    expect(frontSect).toContain('<w:type w:val="nextPage"/>');
+    expect(frontSect).toContain('w:fmt="lowerRoman"');
+    expect(frontSect).toContain('w:start="1"');
+    const frontHf = resolveSectionHeaderFooterXml(frontSect, relsMap, entries);
+    expect(frontHf.headerXml).not.toContain("総合仕様書");
+    expect(frontHf.footerXml).toContain("PAGE");
+    expect(frontHf.footerXml).not.toContain("SECTIONPAGES");
+
+    // Mainmatter: nextPage, decimal start=1, header has title + logo drawing, footer has PAGE + SECTIONPAGES
+    expect(mainSect).toContain('<w:type w:val="nextPage"/>');
+    expect(mainSect).toContain('w:fmt="decimal"');
+    expect(mainSect).toContain('w:start="1"');
+    const mainHf = resolveSectionHeaderFooterXml(mainSect, relsMap, entries);
+    expect(mainHf.headerXml).toContain("総合仕様書");
+    expect(mainHf.headerXml).toContain("<w:drawing>");
+    expect(mainHf.footerXml).toContain("PAGE");
+    expect(mainHf.footerXml).toContain("SECTIONPAGES");
+
+    // Backmatter: nextPage, decimal start=1, footer has A- prefix + PAGE + SECTIONPAGES
+    expect(backSect).toContain('<w:type w:val="nextPage"/>');
+    expect(backSect).toContain('w:fmt="decimal"');
+    expect(backSect).toContain('w:start="1"');
+    const backHf = resolveSectionHeaderFooterXml(backSect, relsMap, entries);
+    expect(backHf.headerXml).toContain("総合仕様書");
+    expect(backHf.footerXml).toContain("A-");
+    expect(backHf.footerXml).toContain("PAGE");
+    expect(backHf.footerXml).toContain("SECTIONPAGES");
+
+    // Back cover: nextPage, bottom aligned, unnumbered, no PAGE/SECTIONPAGES
+    expect(backCoverSect).toContain('<w:type w:val="nextPage"/>');
+    expect(backCoverSect).toContain('<w:vAlign w:val="bottom"/>');
+    expect(backCoverSect).not.toContain("w:start=");
+    expect(backCoverSect).not.toContain("w:fmt=");
+    const backCoverHf = resolveSectionHeaderFooterXml(backCoverSect, relsMap, entries);
+    expect(backCoverHf.headerXml).not.toContain("PAGE");
+    expect(backCoverHf.footerXml).not.toContain("PAGE");
+
+    // col-widths fixed table with exact DXA total
+    const theme = resolveDocxTheme({ ...DEFAULT_FRONTMATTER }, "ja");
+    const tblMatch = docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/);
+    expect(tblMatch).not.toBeNull();
+    expect(tblMatch![0]).toContain('<w:tblLayout w:type="fixed"/>');
+    const gridCols = Array.from(tblMatch![0].matchAll(/<w:gridCol w:w="(\d+)"\/>/g)).map(
+      (m) => Number(m[1])
+    );
+    expect(gridCols.length).toBe(3);
+    expect(gridCols.reduce((a, b) => a + b, 0)).toBe(theme.pageLayout.contentWidthTwips);
+
+    // Embedded images & cross-zone footnotes resolved
+    const mediaKeys = Array.from(entries.keys()).filter((k) => k.startsWith("word/media/"));
+    expect(mediaKeys.length).toBeGreaterThanOrEqual(2);
+    expect(docXml).toContain('name="構成図"');
+    expect(footnotesXml).toContain("前付からの参照脚注です。");
+    expect(footnotesXml).toContain("本論表セルからの参照脚注です。");
+  });
+
+  it("applies strict confidential watermark to zoned body sections while keeping cover and back cover headers clean", async () => {
+    const md = `---
+title: "機密統合文書"
+author: "法務部"
+cover: true
+back_cover: true
+confidential_mode: "strict"
+confidential_label: "取扱注意"
+---
+
+<!-- frontmatter -->
+前付内容
+
+<!-- mainmatter -->
+本論内容
+
+<!-- backmatter -->
+付録内容
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const relsMap = parseRelationshipsMap(
+      getZipText(entries, "word/_rels/document.xml.rels")
+    );
+    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    expect(sectPrs.length).toBe(5);
+
+    const [coverSect, frontSect, mainSect, backSect, backCoverSect] = sectPrs;
+    const coverHf = resolveSectionHeaderFooterXml(coverSect, relsMap, entries);
+    const frontHf = resolveSectionHeaderFooterXml(frontSect, relsMap, entries);
+    const mainHf = resolveSectionHeaderFooterXml(mainSect, relsMap, entries);
+    const backHf = resolveSectionHeaderFooterXml(backSect, relsMap, entries);
+    const backCoverHf = resolveSectionHeaderFooterXml(backCoverSect, relsMap, entries);
+
+    // Cover & back cover do not carry watermark or confidential running labels
+    expect(coverHf.headerXml).not.toContain("取扱注意");
+    expect(backCoverHf.headerXml).not.toContain("取扱注意");
+
+    // Frontmatter keeps strict watermark in header without running title
+    expect(frontHf.headerXml).toContain("取扱注意");
+    expect(frontHf.headerXml).not.toContain("機密統合文書");
+
+    // Main & back keep both watermark and confidential header/footer labels
+    expect(mainHf.headerXml).toContain("取扱注意");
+    expect(mainHf.footerXml).toContain("取扱注意");
+    expect(backHf.headerXml).toContain("取扱注意");
+    expect(backHf.footerXml).toContain("取扱注意");
+  });
+
+  it("omits empty zones when explicit zone markers include empty frontmatter and backmatter alongside cover and back cover", async () => {
+    const md = `---
+title: "空ゾーン混在テスト"
+cover: true
+back_cover: true
+---
+
+<!-- frontmatter -->
+
+<!-- mainmatter -->
+# 本論のみ
+
+実体のある本文です。
+
+<!-- backmatter -->
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+
+    // Empty front/back zones are dropped -> cover + main + back_cover = 3 sections
+    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    expect(sectPrs.length).toBe(3);
+    expect(sectPrs[0]).not.toContain("w:fmt=");
+    expect(sectPrs[1]).toContain('w:fmt="decimal"');
+    expect(sectPrs[1]).toContain('w:start="1"');
+    expect(sectPrs[1]).not.toContain("lowerRoman");
+    expect(sectPrs[2]).toContain('<w:vAlign w:val="bottom"/>');
+    expect(docXml).toContain("実体のある本文です。");
+  });
+
+  // ── 2. 境界値・極端入力 ────────────────────────────────────────────
+  it("produces valid .docx sections for empty body, frontmatter-only, and all-empty explicit zones", async () => {
+    const cases = [
+      "",
+      `---\ntitle: "フロントマターのみ"\ncover: false\nback_cover: false\n---\n`,
+      `---\ntitle: "全空ゾーン"\ncover: false\nback_cover: false\n---\n<!-- frontmatter -->\n\n<!-- mainmatter -->\n`,
+    ];
+
+    for (const md of cases) {
+      const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+      const entries = readZipEntries(buf);
+      const docXml = getZipText(entries, "word/document.xml");
+
+      expect(docXml).toContain("<w:body>");
+      expect(docXml).toContain("<w:p");
+      expect(docXml).toContain("<w:sectPr");
+      assertWellFormedXml(docXml, "word/document.xml");
+    }
+  });
+
+  it("handles CRLF line endings and properly XML-escapes special characters (< > & \" ') across title, body, headers, footnotes, and image alt text", async () => {
+    const validPng = buildSolidPngDataUrl(16, 16);
+    const md = [
+      "---",
+      `title: "R&D <Alpha> 'Beta' \\"Gamma\\""`,
+      `author: "Tom & Jerry <QA>"`,
+      `header_left: "{title}"`,
+      `footer_left: "{author}"`,
+      "cover: false",
+      "back_cover: false",
+      "---",
+      "",
+      "# 見出し <1> & '2'",
+      "",
+      `本文の特殊文字: 1 < 2 && 3 > 2, "quoted" & 'single'[^sp1]。`,
+      "",
+      `![図 <A&B> "C" 'D'](asset:ok.png)`,
+      "",
+      `![未解決 <X&Y>](asset:missing.png)`,
+      "",
+      `[^sp1]: 脚注 a < b & "value" 'ok' > 0 \`<tag>\``,
+      "",
+    ].join("\r\n");
+
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      { "asset:ok.png": validPng },
+      { locale: "ja" }
+    );
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const headerXml = getZipText(entries, "word/header1.xml");
+    const footerXml = getZipText(entries, "word/footer1.xml");
+    const footnotesXml = getZipText(entries, "word/footnotes.xml");
+    const coreXml = getZipText(entries, "docProps/core.xml");
+
+    for (const [name, xml] of [
+      ["word/document.xml", docXml],
+      ["word/header1.xml", headerXml],
+      ["word/footer1.xml", footerXml],
+      ["word/footnotes.xml", footnotesXml],
+      ["docProps/core.xml", coreXml],
+    ] as const) {
+      assertWellFormedXml(xml, name);
+    }
+
+    expect(headerXml).toContain("R&amp;D &lt;Alpha&gt;");
+    expect(footerXml).toContain("Tom &amp; Jerry &lt;QA&gt;");
+    expect(docXml).toContain("1 &lt; 2 &amp;&amp; 3 &gt; 2");
+    expect(docXml).toContain("図 &lt;A&amp;B&gt; &quot;C&quot;");
+    expect(docXml).toContain("missing.png (未解決 &lt;X&amp;Y&gt;)");
+    expect(footnotesXml).toContain("脚注 a &lt; b &amp; &quot;value&quot; &apos;ok&apos; &gt; 0");
+    expect(footnotesXml).toContain("&lt;tag&gt;");
+    expect(coreXml).toContain("R&amp;D &lt;Alpha&gt;");
+  });
+
+  it("clamps extreme aspect-ratio images (tall 2x2000 and wide 2000x2) to positive EMU extents within page bounds", async () => {
+    const tallPng = buildSolidPngDataUrl(2, 2000);
+    const widePng = buildSolidPngDataUrl(2000, 2);
+
+    const theme = resolveDocxTheme({ ...DEFAULT_FRONTMATTER }, "ja");
+    const maxW = theme.pageLayout.contentWidthPx;
+    expect(scaleImageDimensions(2, 2000, maxW)).toEqual({ width: 1, height: 520 });
+    expect(scaleImageDimensions(2000, 2, maxW)).toEqual({ width: maxW, height: 1 });
+
+    const md = `---
+title: "極端アスペクト比画像"
+cover: false
+back_cover: false
+---
+
+![縦長画像](asset:tall.png)
+
+![横長画像](asset:wide.png)
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      { "asset:tall.png": tallPng, "asset:wide.png": widePng },
+      { locale: "ja" }
+    );
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+
+    const extents = Array.from(
+      docXml.matchAll(/<wp:extent\s+cx="(\d+)"\s+cy="(\d+)"\/>/g)
+    ).map((m) => ({ cx: Number(m[1]), cy: Number(m[2]) }));
+    expect(extents.length).toBe(2);
+
+    // 1 px = 9525 EMU; both images must stay >= 1 px and <= page bounds
+    const maxCx = maxW * 9525;
+    const maxCy = 520 * 9525;
+    for (const ext of extents) {
+      expect(ext.cx).toBeGreaterThanOrEqual(9525);
+      expect(ext.cy).toBeGreaterThanOrEqual(9525);
+      expect(ext.cx).toBeLessThanOrEqual(maxCx);
+      expect(ext.cy).toBeLessThanOrEqual(maxCy);
+    }
+    // Tall image hits height cap while wide image hits width cap
+    expect(extents[0].cy).toBe(maxCy);
+    expect(extents[0].cx).toBe(9525);
+    expect(extents[1].cx).toBe(maxCx);
+    expect(extents[1].cy).toBe(9525);
+  });
+
+  // ── 3. 異常系・破損データ ──────────────────────────────────────────
+  it("rejects corrupted JPEG/GIF/BMP bytes and MIME-mismatched data URLs without writing word/media/, while decoding valid headers", async () => {
+    const validJpeg = buildMinimalJpegBytes(320, 240);
+    const validGif = buildMinimalGifBytes(64, 48);
+    const validBmp = buildMinimalBmpBytes(100, 50);
+    const validPngBytes = Buffer.from(SAMPLE_PNG_DATA_URL.split(",")[1], "base64");
+
+    // Sanity check: valid minimal headers decode accurately
+    expect(
+      decodeDocxRasterDataUrl(`data:image/jpeg;base64,${validJpeg.toString("base64")}`)
+    ).toMatchObject({ type: "jpg", widthPx: 320, heightPx: 240 });
+    expect(
+      decodeDocxRasterDataUrl(`data:image/gif;base64,${validGif.toString("base64")}`)
+    ).toMatchObject({ type: "gif", widthPx: 64, heightPx: 48 });
+    expect(
+      decodeDocxRasterDataUrl(`data:image/bmp;base64,${validBmp.toString("base64")}`)
+    ).toMatchObject({ type: "bmp", widthPx: 100, heightPx: 50 });
+
+    const corruptedPayloads: Record<string, string> = {
+      // Truncated / malformed JPEG (SOI only, zero-dim SOF0, truncated segment)
+      "asset:bad-jpg-1.jpg": `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64")}`,
+      "asset:bad-jpg-2.jpg": `data:image/jpeg;base64,${buildMinimalJpegBytes(0, 100).toString("base64")}`,
+      "asset:bad-jpg-3.jpg": `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x01]).toString("base64")}`,
+      // Truncated / zero-dim GIF
+      "asset:bad-gif-1.gif": `data:image/gif;base64,${Buffer.from("GIF89a").toString("base64")}`,
+      "asset:bad-gif-2.gif": `data:image/gif;base64,${buildMinimalGifBytes(0, 10).toString("base64")}`,
+      // Truncated / zero-dim BMP
+      "asset:bad-bmp-1.bmp": `data:image/bmp;base64,${Buffer.from("BM1234").toString("base64")}`,
+      "asset:bad-bmp-2.bmp": `data:image/bmp;base64,${buildMinimalBmpBytes(10, 0).toString("base64")}`,
+      // MIME vs actual payload mismatches
+      "asset:mismatch-jpg.jpg": `data:image/jpeg;base64,${validPngBytes.toString("base64")}`,
+      "asset:mismatch-png.png": `data:image/png;base64,${validGif.toString("base64")}`,
+      "asset:mismatch-gif.gif": `data:image/gif;base64,${validBmp.toString("base64")}`,
+      "asset:mismatch-bmp.bmp": `data:image/bmp;base64,${validJpeg.toString("base64")}`,
+      // Non-base64 & unsupported SVG data URLs
+      "asset:non-b64.png": "data:image/png,raw-not-base64",
+      "asset:svg-img.svg": `data:image/svg+xml;base64,${Buffer.from("<svg/>").toString("base64")}`,
+    };
+
+    for (const [key, dataUrl] of Object.entries(corruptedPayloads)) {
+      expect(decodeDocxRasterDataUrl(dataUrl), `${key} must be rejected`).toBeNull();
+    }
+
+    const md = [
+      "---",
+      'title: "破損データ網羅テスト"',
+      "cover: false",
+      "back_cover: false",
+      "---",
+      "",
+      ...Object.keys(corruptedPayloads).map((k) => `![${k}](${k})`),
+    ].join("\n\n");
+
+    const buf = await exportMarkdownToDocxBuffer(md, corruptedPayloads, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const mediaKeys = Array.from(entries.keys()).filter((k) => k.startsWith("word/media/"));
+    expect(mediaKeys).toEqual([]);
+
+    const docXml = getZipText(entries, "word/document.xml");
+    expect(docXml).not.toContain("<w:drawing>");
+    expect(docXml).toContain("[Image: bad-jpg-1.jpg");
+    expect(docXml).toContain("[Image: mismatch-png.png");
+    expect(docXml).toContain("[Image: bad-bmp-2.bmp");
+  });
+
+  it("safely falls back for out-of-range and invalid page_size, orientation, font_size, and line_height values", async () => {
+    // 1. Direct resolveDocxTheme guardrails with invalid runtime values
+    const extremeLow = resolveDocxTheme(
+      {
+        ...DEFAULT_FRONTMATTER,
+        page_size: "INVALID_SIZE" as PageSize,
+        orientation: "diagonal" as PageOrientation,
+        font_size: -50,
+        line_height: 0.2,
+        primary_color: "not-hex",
+        accent_color: "#zzzzzz",
+      },
+      "ja"
+    );
+    const a4Portrait = resolveDocxPageLayout("A4", "portrait");
+    expect(extremeLow.pageLayout.size).toEqual(a4Portrait.size);
+    expect(extremeLow.bodySizeHalfPt).toBe(14); // 7pt lower clamp
+    expect(extremeLow.lineSpacing).toBe(Math.round(1.1 * 240)); // 1.1 lower clamp
+    expect(extremeLow.colors.primary).toBe("1E3A5F");
+
+    const extremeHigh = resolveDocxTheme(
+      {
+        ...DEFAULT_FRONTMATTER,
+        font_size: 999,
+        line_height: 12,
+      },
+      "ja"
+    );
+    expect(extremeHigh.bodySizeHalfPt).toBe(40); // 20pt upper clamp
+    expect(extremeHigh.lineSpacing).toBe(Math.round(2.5 * 240)); // 2.5 upper clamp
+
+    const nonFinite = resolveDocxTheme(
+      {
+        ...DEFAULT_FRONTMATTER,
+        font_size: Number.NaN,
+        line_height: Number.POSITIVE_INFINITY,
+      },
+      "ja"
+    );
+    expect(nonFinite.bodySizeHalfPt).toBe(20); // 10pt default
+    expect(nonFinite.lineSpacing).toBe(Math.round(1.7 * 240)); // 1.7 default
+
+    // 2. End-to-end YAML frontmatter with invalid/out-of-range values
+    const md = `---
+title: "不正ページ設定フォールバック"
+cover: false
+back_cover: false
+page_size: "A0"
+orientation: "upside-down"
+font_size: 999
+line_height: -3
+---
+
+フォールバック本文です。
+`;
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const stylesXml = getZipText(entries, "word/styles.xml");
+
+    // A4 portrait fallback matches resolveDocxPageLayout("A4", "portrait")
+    expect(docXml).toContain(`w:w="${a4Portrait.size.width}"`);
+    expect(docXml).toContain(`w:h="${a4Portrait.size.height}"`);
+    expect(docXml).not.toContain('w:orient="landscape"');
+    // Clamped font_size (999 -> 12pt = 24 half-pt) and line_height (-3 -> 1.4 = 336) in docDefaults & body
+    const docDefaults = stylesXml.match(/<w:docDefaults>[\s\S]*?<\/w:docDefaults>/)?.[0] ?? "";
+    expect(docDefaults).toContain('<w:sz w:val="24"/>');
+    expect(docDefaults).toContain('w:line="336"');
+    expect(docXml).toContain('<w:sz w:val="24"/>');
+    expect(docXml).toContain('w:line="336"');
+  });
+
+  // ── 4. セキュリティ・否定条件 ──────────────────────────────────────
+  it("blocks dangerous link schemes (mixed-case javascript:, vbscript:, file:, data:) and external/HTML/SVG images from .rels, hyperlinks, and word/media/", async () => {
+    const md = `---
+title: "セキュリティ否定条件テスト"
+cover: false
+back_cover: false
+---
+
+- [大文字JS](JAVASCRIPT:alert(1))
+- [VBScript](vbscript:msgbox(1))
+- [FileURI](file:///etc/passwd)
+- [DataHTML](data:text/html;base64,PHNjcmlwdD4=)
+- [安全HTTPS](https://example.com/ok)
+- [安全Mailto](mailto:qa@example.com)
+
+![外部HTTP画像](http://evil.example/pixel.png)
+
+<img src="https://evil.example/tracker.gif" alt="tracker" />
+
+![インラインSVG](data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9ImFsZXJ0KDEpIi8+)
+
+![インラインHTML](data:text/html,<script>alert(1)</script>)
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+
+    // Collect every .rels file in the archive
+    const allRelsXml = Array.from(entries.entries())
+      .filter(([name]) => name.endsWith(".rels"))
+      .map(([, content]) => content.toString("utf8"))
+      .join("\n");
+
+    // Only the 2 safe links emit <w:hyperlink>
+    const hyperlinks = docXml.match(/<w:hyperlink\b/g) ?? [];
+    expect(hyperlinks.length).toBe(2);
+    expect(allRelsXml).toContain("https://example.com/ok");
+    expect(allRelsXml).toContain("mailto:qa@example.com");
+
+    // Dangerous schemes & external image hosts must never appear in .rels
+    for (const forbidden of [
+      "javascript:",
+      "JAVASCRIPT:",
+      "vbscript:",
+      "file://",
+      "data:text/html",
+      "data:image/svg",
+      "evil.example",
+    ]) {
+      expect(allRelsXml.toLowerCase()).not.toContain(forbidden.toLowerCase());
+    }
+
+    // No external or SVG images are written into word/media/
+    const mediaKeys = Array.from(entries.keys()).filter((k) => k.startsWith("word/media/"));
+    expect(mediaKeys).toEqual([]);
+    expect(docXml).not.toContain("<w:drawing>");
+  });
+
+  it("does not resolve traversal-like or javascript: HTML img paths into word/media/ or relationships", async () => {
+    const md = `---
+title: "不正画像パス検証"
+cover: false
+back_cover: false
+---
+
+![traversal](../../etc/passwd)
+
+![asset-traversal](asset:../secret.png)
+
+<img src="javascript:alert(1)" alt="xss-img" />
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      { "asset:secret.png": SAMPLE_PNG_DATA_URL },
+      { locale: "ja" }
+    );
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
+
+    const mediaKeys = Array.from(entries.keys()).filter((k) => k.startsWith("word/media/"));
+    expect(mediaKeys).toEqual([]);
+    expect(docXml).not.toContain("<w:drawing>");
+    expect(relsXml).not.toContain("javascript:");
+    expect(relsXml).not.toContain("passwd");
+    expect(docXml).toContain("[Image:");
+  });
+
+  // ── 5. 繰り返し・状態分離・冪等性 ──────────────────────────────────
+  it("isolates w:numId across nested ordered lists inside bullet items and across document zones", async () => {
+    const md = `---
+title: "リストID分離テスト"
+cover: false
+back_cover: false
+---
+
+<!-- frontmatter -->
+1. 前付リスト1
+2. 前付リスト2
+
+<!-- mainmatter -->
+- 親箇条書きA
+  1. ネスト順序A-1
+  2. ネスト順序A-2
+- 親箇条書きB
+  1. ネスト順序B-1
+  2. ネスト順序B-2
+
+1. 親順序1
+   1. 子順序1-a
+   2. 子順序1-b
+2. 親順序2
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const numberingXml = getZipText(entries, "word/numbering.xml");
+
+    // Extract (ilvl, numId) pairs in document order
+    const numPrMatches = Array.from(
+      docXml.matchAll(
+        /<w:numPr><w:ilvl w:val="(\d+)"\/><w:numId w:val="(\d+)"\/><\/w:numPr>/g
+      )
+    ).map((m) => ({ ilvl: Number(m[1]), numId: m[2] }));
+
+    // Expected items:
+    // 0,1: front ordered (ilvl 0)
+    // 2: bullet A (ilvl 0), 3,4: nested ordered A (ilvl 1)
+    // 5: bullet B (ilvl 0), 6,7: nested ordered B (ilvl 1)
+    // 8: parent ordered 1 (ilvl 0), 9,10: child ordered (ilvl 1), 11: parent ordered 2 (ilvl 0)
+    expect(numPrMatches.length).toBe(12);
+
+    const frontNumId = numPrMatches[0].numId;
+    const nestedANumId = numPrMatches[3].numId;
+    const nestedBNumId = numPrMatches[6].numId;
+    const parentOrderedNumId = numPrMatches[8].numId;
+
+    // Pairs inside the same list share a numId
+    expect(numPrMatches[1].numId).toBe(frontNumId);
+    expect(numPrMatches[4].numId).toBe(nestedANumId);
+    expect(numPrMatches[7].numId).toBe(nestedBNumId);
+    expect(numPrMatches[9].numId).toBe(parentOrderedNumId);
+    expect(numPrMatches[10].numId).toBe(parentOrderedNumId);
+    expect(numPrMatches[11].numId).toBe(parentOrderedNumId);
+
+    // Nesting levels are accurate
+    expect(numPrMatches[3].ilvl).toBe(1);
+    expect(numPrMatches[6].ilvl).toBe(1);
+    expect(numPrMatches[9].ilvl).toBe(1);
+
+    // All 4 distinct ordered lists have mutually distinct w:numId values
+    expect(new Set([frontNumId, nestedANumId, nestedBNumId, parentOrderedNumId]).size).toBe(4);
+
+    // Every emitted w:numId is declared in word/numbering.xml
+    for (const { numId } of numPrMatches) {
+      expect(numberingXml).toContain(`<w:num w:numId="${numId}">`);
+    }
+  });
+
+  it("produces identical XML structure across repeated runs with the same input (idempotent & isolated from intervening exports)", async () => {
+    const md = `---
+title: "冪等性検証文書"
+author: "テスト著者"
+date: "2026-12-19"
+cover: true
+back_cover: true
+---
+
+<!-- frontmatter -->
+# はじめに
+
+前付[^fn1]。
+
+<!-- mainmatter -->
+# 本文
+
+1. 項目1
+2. 項目2
+
+<!-- col-widths: 30, 70 -->
+
+| A | B |
+| --- | --- |
+| 1 | 2 |
+
+![図](asset:img.png)
+
+<!-- backmatter -->
+[^fn1]: 共通脚注。
+`;
+    const assets = { "asset:img.png": SAMPLE_PNG_DATA_URL };
+
+    const buf1 = await exportMarkdownToDocxBuffer(md, assets, { locale: "ja" });
+    // Run an unrelated export in between to detect any leaked module-level state
+    await exportMarkdownToDocxBuffer("# 別文書\n\n1. X\n2. Y\n", {}, { locale: "en" });
+    const buf2 = await exportMarkdownToDocxBuffer(md, assets, { locale: "ja" });
+
+    const entries1 = readZipEntries(buf1);
+    const entries2 = readZipEntries(buf2);
+
+    const keys1 = Array.from(entries1.keys()).sort();
+    const keys2 = Array.from(entries2.keys()).sort();
+    expect(keys1).toEqual(keys2);
+
+    const normalizeVolatileXml = (name: string, xml: string): string => {
+      if (name === "docProps/core.xml") {
+        return xml.replace(
+          /<dcterms:(created|modified)[^>]*>[^<]*<\/dcterms:(created|modified)>/g,
+          "<dcterms:$1/>"
+        );
+      }
+      return xml;
+    };
+
+    for (const key of keys1) {
+      if (key.endsWith(".xml") || key.endsWith(".rels")) {
+        const xml1 = normalizeVolatileXml(key, getZipText(entries1, key));
+        const xml2 = normalizeVolatileXml(key, getZipText(entries2, key));
+        expect(xml2, `XML mismatch on repeated export for ${key}`).toBe(xml1);
+      }
+    }
+  });
+
+  // ── 6. 不変条件（Invariant）────────────────────────────────────────
+  it("satisfies XML well-formedness, zero unescaped characters, and unique w:id / wp:docPr id invariants across all parts", async () => {
+    const imgA = buildSolidPngDataUrl(40, 30);
+    const imgB = buildSolidPngDataUrl(60, 20);
+    const md = `---
+title: "不変条件 <Check> & Verify"
+subtitle: "A & B"
+author: "QA <Team>"
+date: "2026-12-19"
+cover: true
+back_cover: true
+logo: "asset:logo.png"
+logo_position: "cover-and-header"
+confidential_mode: "strict"
+confidential_label: "社外秘 & 限定"
+back_cover_text: "Copyright <2026> & All Rights Reserved"
+---
+
+<!-- frontmatter -->
+# 前付 <1>
+
+参照[^a]と[^b]。
+
+<!-- mainmatter -->
+# 本論 & 詳細
+
+1. リストA[^a]
+2. リストB
+
+![図A <1&2>](asset:a.png)
+
+![図B "quote"](asset:b.png)
+
+![欠損図 <3>](asset:missing.png)
+
+<!-- col-widths: 25, 75 -->
+
+| キー | 値 |
+| --- | --- |
+| k1 | v1 & <v2> |
+
+<!-- backmatter -->
+# 付録
+
+[^a]: 脚注A <ok> & 1
+[^b]: 脚注B "ok" & 2
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      { "asset:logo.png": imgA, "asset:a.png": imgA, "asset:b.png": imgB },
+      { locale: "ja" }
+    );
+    const entries = readZipEntries(buf);
+
+    const xmlEntries = Array.from(entries.entries()).filter(
+      ([name]) => name.endsWith(".xml") || name.endsWith(".rels")
+    );
+    expect(xmlEntries.length).toBeGreaterThan(5);
+
+    for (const [name, content] of xmlEntries) {
+      const xml = content.toString("utf8");
+      assertWellFormedXml(xml, name);
+
+      // Unique w:id per element type within each XML part (e.g. footnote, footnoteReference, bookmarkStart)
+      const idsByTag = new Map<string, Set<string>>();
+      for (const m of xml.matchAll(/<([A-Za-z_][\w:.-]*)\b[^>]*\bw:id="([^"]+)"/g)) {
+        const [, tag, idVal] = m;
+        if (tag === "w:bookmarkEnd") continue; // pairs with bookmarkStart
+        const seen = idsByTag.get(tag) ?? new Set<string>();
+        expect(
+          seen.has(idVal),
+          `${name} has duplicate w:id="${idVal}" on <${tag}>`
+        ).toBe(false);
+        seen.add(idVal);
+        idsByTag.set(tag, seen);
+      }
+
+      // Unique <wp:docPr id="..."/> within each XML part
+      const docPrIds = Array.from(xml.matchAll(/<wp:docPr\b[^>]*\bid="(\d+)"/g)).map(
+        (m) => m[1]
+      );
+      expect(
+        new Set(docPrIds).size,
+        `${name} has duplicate <wp:docPr id> values: ${docPrIds.join(",")}`
+      ).toBe(docPrIds.length);
+    }
   });
 });

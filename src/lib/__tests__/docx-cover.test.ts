@@ -313,3 +313,121 @@ back_cover_text: "連絡先テスト"
     expect(docXml).toContain("連絡先テスト");
   });
 });
+
+describe("docx cover & back cover adversarial QA (#222)", () => {
+  it("falls back safely when cover_image is corrupted JPEG, back_cover_image has MIME mismatch, and logo is unregistered", async () => {
+    const corruptedJpeg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0x00, 0x00]).toString("base64")}`;
+    const gifBytes = Buffer.alloc(14);
+    gifBytes.write("GIF89a", 0, "ascii");
+    gifBytes.writeUInt16LE(10, 6);
+    gifBytes.writeUInt16LE(10, 8);
+    const mimeMismatchPng = `data:image/png;base64,${gifBytes.toString("base64")}`;
+
+    const md = `---
+title: "破損カバー異常系テスト"
+author: "QA"
+cover: true
+back_cover: true
+cover_image: "asset:corrupt-cover.jpg"
+back_cover_image: "asset:mismatch-back.png"
+logo: "asset:unregistered-logo.png"
+logo_position: "cover-and-header"
+back_cover_text: "奥付テキスト"
+---
+
+本文段落です。
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      {
+        "asset:corrupt-cover.jpg": corruptedJpeg,
+        "asset:mismatch-back.png": mimeMismatchPng,
+      },
+      { locale: "ja" }
+    );
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+
+    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    expect(sectPrs.length).toBe(3); // cover + body + back_cover
+
+    // Corrupted cover/back images fall back to solid theme backgrounds (not "Cover Background" / "Back Cover Background" / "Logo")
+    expect(docXml).not.toContain('name="Cover Background"');
+    expect(docXml).not.toContain('name="Back Cover Background"');
+    expect(docXml).not.toContain('name="Logo"');
+    expect(docXml).toContain('name="Cover Theme Background"');
+    expect(docXml).toContain('name="Back Cover Theme Background"');
+    expect(docXml).toContain("破損カバー異常系テスト");
+    expect(docXml).toContain("奥付テキスト");
+
+    // Header on body section does not embed any drawing for unregistered logo
+    const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
+    const bodyHeaderRid = sectPrs[1].match(/<w:headerReference[^>]*r:id="([^"]+)"/)?.[1];
+    const bodyHeaderTarget = bodyHeaderRid
+      ? relsXml.match(new RegExp(`<Relationship[^>]*Id="${bodyHeaderRid}"[^>]*Target="([^"]+)"`))?.[1]
+      : undefined;
+    expect(bodyHeaderTarget).toBeDefined();
+    expect(getZipText(entries, `word/${bodyHeaderTarget}`)).not.toContain("<w:drawing>");
+  });
+
+  it("never emits PAGE or SECTIONPAGES fields in cover or back_cover headers/footers even when all margin templates contain page tokens", async () => {
+    const md = `---
+title: "表紙ページ番号否定条件テスト"
+author: "作成者"
+cover: true
+back_cover: true
+header_left: "{page} / {pages}"
+header_right: "{title} ({page})"
+footer_left: "{author} {page}"
+footer_right: "{page} / {pages}"
+back_cover_text: "裏表紙テキスト"
+---
+
+<!-- frontmatter -->
+前付
+
+<!-- mainmatter -->
+本論
+
+<!-- backmatter -->
+付録
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
+
+    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    expect(sectPrs.length).toBe(5);
+
+    const resolveTarget = (sectPr: string, tag: "headerReference" | "footerReference"): string => {
+      const rid = sectPr.match(new RegExp(`<w:${tag}[^>]*r:id="([^"]+)"`))?.[1];
+      if (!rid) return "";
+      const target = relsXml.match(
+        new RegExp(`<Relationship[^>]*Id="${rid}"[^>]*Target="([^"]+)"`)
+      )?.[1];
+      return target ? getZipText(entries, `word/${target}`) : "";
+    };
+
+    for (const unnumberedSect of [sectPrs[0], sectPrs[4]]) {
+      expect(unnumberedSect).not.toContain("w:start=");
+      expect(unnumberedSect).not.toContain("w:fmt=");
+
+      const headerXml = resolveTarget(unnumberedSect, "headerReference");
+      const footerXml = resolveTarget(unnumberedSect, "footerReference");
+      for (const xml of [headerXml, footerXml]) {
+        expect(xml).not.toContain("PAGE");
+        expect(xml).not.toContain("SECTIONPAGES");
+        expect(xml).not.toContain("<w:fldSimple");
+        expect(xml).not.toContain("<w:instrText");
+      }
+    }
+
+    // Contrast: mainmatter section DOES emit PAGE and SECTIONPAGES fields
+    const mainFooterXml = resolveTarget(sectPrs[2], "footerReference");
+    expect(mainFooterXml).toContain("PAGE");
+    expect(mainFooterXml).toContain("SECTIONPAGES");
+  });
+});
