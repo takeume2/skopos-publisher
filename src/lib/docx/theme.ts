@@ -83,6 +83,7 @@ export interface DocxHeadingStyleSpec {
 }
 
 export interface ResolvedDocxTheme {
+  themeName: DocumentTheme;
   lang: DocumentLang;
   colors: DocxThemeColors;
   fonts: DocxThemeFonts;
@@ -235,7 +236,13 @@ export function resolveDocxTheme(
   locale: Locale = "ja"
 ): ResolvedDocxTheme {
   const lang = resolveDocumentLang(frontmatter.lang, locale);
-  const base = THEME_BASE_COLORS[frontmatter.theme] ?? THEME_BASE_COLORS.business;
+  const themeName: DocumentTheme = Object.prototype.hasOwnProperty.call(
+    THEME_BASE_COLORS,
+    frontmatter.theme
+  )
+    ? frontmatter.theme
+    : "business";
+  const base = THEME_BASE_COLORS[themeName];
   const primary = normalizeHexColor(frontmatter.primary_color) ?? base.primary;
   const accent = normalizeHexColor(frontmatter.accent_color) ?? base.accent;
 
@@ -257,9 +264,10 @@ export function resolveDocxTheme(
     : 1.7;
 
   return {
+    themeName,
     lang,
     colors,
-    fonts: resolveDocxFonts(frontmatter.theme, frontmatter.font_family, lang),
+    fonts: resolveDocxFonts(themeName, frontmatter.font_family, lang),
     bodySizeHalfPt: Math.round(fontSizePt * 2),
     lineSpacing: Math.round(lineHeight * 240),
     headingHighlight: frontmatter.heading_highlight,
