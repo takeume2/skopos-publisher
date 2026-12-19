@@ -318,3 +318,187 @@ orientation: "landscape"
     ).toEqual(resolveTableColumnWidthsDxa("40, 60", 2, totalDxa));
   });
 });
+
+describe("docx table adversarial QA (#222)", () => {
+  it("normalizes col-widths summing below 100%, above 100%, with fewer/more values than columns, and extreme ratios in real OOXML", async () => {
+    const md = `---
+title: "col-widths境界値テスト"
+page_size: "A4"
+orientation: "portrait"
+---
+
+<!-- col-widths: 10, 20, 10 -->
+
+| A | B | C |
+| --- | --- | --- |
+| 1 | 2 | 3 |
+
+<!-- col-widths: 80, 90, 70 -->
+
+| A | B | C |
+| --- | --- | --- |
+| 1 | 2 | 3 |
+
+<!-- col-widths: 15, 25 -->
+
+| A | B | C |
+| --- | --- | --- |
+| 1 | 2 | 3 |
+
+<!-- col-widths: 10, 20, 30, 40, 50 -->
+
+| A | B | C |
+| --- | --- | --- |
+| 1 | 2 | 3 |
+
+<!-- col-widths: 1, 99 -->
+
+| Narrow | Wide |
+| --- | --- |
+| x | y |
+`;
+
+    const theme = resolveDocxTheme({ ...DEFAULT_FRONTMATTER }, "ja");
+    const totalDxa = theme.pageLayout.contentWidthTwips;
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const docXml = extractDocumentXml(buf);
+    const tables = extractTables(docXml);
+    expect(tables.length).toBe(5);
+
+    const expectedSpecs: Array<{ spec: string; cols: number }> = [
+      { spec: "10, 20, 10", cols: 3 },
+      { spec: "80, 90, 70", cols: 3 },
+      { spec: "15, 25", cols: 3 },
+      { spec: "10, 20, 30, 40, 50", cols: 3 },
+      { spec: "1, 99", cols: 2 },
+    ];
+
+    expectedSpecs.forEach(({ spec, cols }, idx) => {
+      const tblXml = tables[idx];
+      const expected = resolveTableColumnWidthsDxa(spec, cols, totalDxa);
+      expect(expected).not.toBeNull();
+
+      expect(tblXml).toContain('<w:tblLayout w:type="fixed"/>');
+      expect(tblXml).toContain(`<w:tblW w:type="dxa" w:w="${totalDxa}"/>`);
+
+      const gridCols = Array.from(tblXml.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)).map(
+        (m) => Number(m[1])
+      );
+      expect(gridCols).toEqual(expected);
+      expect(gridCols.reduce((a, b) => a + b, 0)).toBe(totalDxa);
+
+      const cellWidths = Array.from(
+        tblXml.matchAll(/<w:tcW w:type="dxa" w:w="(\d+)"\/>/g)
+      ).map((m) => Number(m[1]));
+      expect(cellWidths).toEqual([...expected!, ...expected!]);
+    });
+
+    // Extreme ratio (1, 99) clamps minimum column to 5% (>= 4% of totalDxa)
+    const extremeGrid = Array.from(tables[4].matchAll(/<w:gridCol w:w="(\d+)"\/>/g)).map(
+      (m) => Number(m[1])
+    );
+    expect(extremeGrid[0]).toBe(Math.round(totalDxa * 0.05));
+  });
+
+  it("escapes XML special characters (< > & \" ') in table cells and pads ragged rows cleanly", async () => {
+    const md = `---
+title: "特殊文字と欠損セル表テスト"
+---
+
+<!-- col-widths: 30, 30, 40 -->
+
+| Header <1> & "A" | Header 'B' | Header > 2 |
+| --- | --- | --- |
+| Cell 1 < 2 & 'y' \`<x>\` |
+| R2C1 | R2C2 & "quoted" | R2C3 > 0 |
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const docXml = extractDocumentXml(buf);
+    const tables = extractTables(docXml);
+    expect(tables.length).toBe(1);
+
+    // No unescaped '&' inside table XML
+    expect(
+      tables[0].match(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/)
+    ).toBeNull();
+    expect(tables[0]).toContain("Header &lt;1&gt; &amp; &quot;A&quot;");
+    expect(tables[0]).toContain("Header &apos;B&apos;");
+    expect(tables[0]).toContain("Cell 1 &lt; 2 &amp; &apos;y&apos;");
+    expect(tables[0]).toContain("&lt;x&gt;");
+    expect(tables[0]).toContain("R2C3 &gt; 0");
+
+    // Ragged row with 1 cell is padded to 3 cells matching <w:tblGrid>
+    const rows = tables[0].match(/<w:tr>[\s\S]*?<\/w:tr>/g) ?? [];
+    expect(rows.length).toBe(3);
+    for (const rowXml of rows) {
+      const cells = rowXml.match(/<w:tc>/g) ?? [];
+      expect(cells.length).toBe(3);
+    }
+  });
+
+  it("invariant: every <w:tblGrid> across autofit, fixed, wide multi-column, and placeholder tables emits positive integer <w:gridCol> widths across all page sizes", async () => {
+    const mdTemplate = (pageSize: string, orientation: string) => `---
+title: "グリッド不変条件"
+page_size: "${pageSize}"
+orientation: "${orientation}"
+---
+
+| C1 | C2 |
+| --- | --- |
+| A | B |
+
+<!-- col-widths: 10, 10, 10, 10, 10, 10, 10, 10, 10, 10 -->
+
+| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| a | b | c | d | e | f | g | h | i | j |
+
+![未解決画像プレースホルダー](asset:missing-for-grid.png)
+`;
+
+    const combos = [
+      ["A4", "portrait"],
+      ["A5", "portrait"],
+      ["B5", "landscape"],
+      ["Letter", "landscape"],
+    ] as const;
+
+    for (const [pageSize, orientation] of combos) {
+      const buf = await exportMarkdownToDocxBuffer(
+        mdTemplate(pageSize, orientation),
+        {},
+        { locale: "ja" }
+      );
+      const docXml = extractDocumentXml(buf);
+      const tblGrids = docXml.match(/<w:tblGrid>[\s\S]*?<\/w:tblGrid>/g) ?? [];
+      // 2 markdown tables + 1 unresolved image placeholder table
+      expect(tblGrids.length).toBe(3);
+
+      for (const gridXml of tblGrids) {
+        const colMatches = Array.from(
+          gridXml.matchAll(/<w:gridCol\s+w:w="([^"]+)"\/>/g)
+        );
+        expect(colMatches.length).toBeGreaterThan(0);
+        for (const match of colMatches) {
+          const width = Number(match[1]);
+          expect(Number.isInteger(width)).toBe(true);
+          expect(width).toBeGreaterThan(0);
+        }
+      }
+
+      // The 10-column fixed table sums exactly to contentWidthTwips
+      const theme = resolveDocxTheme(
+        { ...DEFAULT_FRONTMATTER, page_size: pageSize, orientation },
+        "ja"
+      );
+      const fixedCols = Array.from(
+        tblGrids[1].matchAll(/<w:gridCol\s+w:w="(\d+)"\/>/g)
+      ).map((m) => Number(m[1]));
+      expect(fixedCols.length).toBe(10);
+      expect(fixedCols.reduce((a, b) => a + b, 0)).toBe(
+        theme.pageLayout.contentWidthTwips
+      );
+    }
+  });
+});
