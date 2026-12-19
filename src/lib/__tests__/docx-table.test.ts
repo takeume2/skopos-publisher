@@ -4,10 +4,13 @@ import { AlignmentType } from "docx";
 import { exportMarkdownToDocxBuffer } from "@/lib/docx/export-docx";
 import { resolveDocxTheme } from "@/lib/docx/theme";
 import {
+  computeAutoTableColumnWidthsDxa,
   extractColWidthsDirectiveSpec,
+  measureDisplayWidth,
   resolveTableCellAlignment,
   resolveTableColumnWidthsDxa,
 } from "@/lib/docx/convert-table";
+import type { MdastNode } from "@/lib/docx/convert-body";
 import { DEFAULT_FRONTMATTER } from "@/types/document";
 
 function extractDocumentXml(buffer: Buffer): string {
@@ -183,9 +186,11 @@ orientation: "portrait"
     ]);
   });
 
-  it("delegates column sizing to Word autofit when col-widths is omitted or invalid", async () => {
+  it("computes automatic DXA column widths when col-widths is omitted or invalid", async () => {
     const md = `---
 title: "自動幅テーブルテスト"
+page_size: "A4"
+orientation: "portrait"
 ---
 
 | 項目 | 値 |
@@ -199,21 +204,38 @@ title: "自動幅テーブルテスト"
 | B | 2 |
 `;
 
+    const theme = resolveDocxTheme(
+      { ...DEFAULT_FRONTMATTER, page_size: "A4", orientation: "portrait" },
+      "ja"
+    );
+    const totalDxa = theme.pageLayout.contentWidthTwips;
+
     const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
     const docXml = extractDocumentXml(buf);
     const tables = extractTables(docXml);
     expect(tables.length).toBe(2);
 
     for (const tblXml of tables) {
-      expect(tblXml).toContain('<w:tblLayout w:type="autofit"/>');
-      expect(tblXml).toContain('<w:tblW w:type="pct" w:w="5000"/>');
-      expect(tblXml).not.toContain("<w:tcW ");
+      expect(tblXml).toContain('<w:tblLayout w:type="fixed"/>');
+      expect(tblXml).toContain(`<w:tblW w:type="dxa" w:w="${totalDxa}"/>`);
+      const gridCols = Array.from(tblXml.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)).map(
+        (m) => Number(m[1])
+      );
+      expect(gridCols.length).toBe(2);
+      expect(gridCols.reduce((a, b) => a + b, 0)).toBe(totalDxa);
+      expect(gridCols[0]).toBeGreaterThan(gridCols[1]);
+      const cellWidths = Array.from(
+        tblXml.matchAll(/<w:tcW w:type="dxa" w:w="(\d+)"\/>/g)
+      ).map((m) => Number(m[1]));
+      expect(cellWidths).toEqual([...gridCols, ...gridCols]);
     }
   });
 
   it("does not leak a dangling col-widths directive across a non-table block", async () => {
     const md = `---
 title: "ディレクティブ非漏洩テスト"
+page_size: "A4"
+orientation: "portrait"
 ---
 
 <!-- col-widths: 20, 80 -->
@@ -225,12 +247,23 @@ title: "ディレクティブ非漏洩テスト"
 | X | Y |
 `;
 
+    const theme = resolveDocxTheme(
+      { ...DEFAULT_FRONTMATTER, page_size: "A4", orientation: "portrait" },
+      "ja"
+    );
+    const totalDxa = theme.pageLayout.contentWidthTwips;
+    const leakedDxa = resolveTableColumnWidthsDxa("20, 80", 2, totalDxa)!;
+
     const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
     const docXml = extractDocumentXml(buf);
     const tables = extractTables(docXml);
     expect(tables.length).toBe(1);
-    expect(tables[0]).toContain('<w:tblLayout w:type="autofit"/>');
-    expect(tables[0]).not.toContain("<w:tcW ");
+    const gridCols = Array.from(tables[0].matchAll(/<w:gridCol w:w="(\d+)"\/>/g)).map(
+      (m) => Number(m[1])
+    );
+    expect(gridCols.reduce((a, b) => a + b, 0)).toBe(totalDxa);
+    expect(gridCols).not.toEqual(leakedDxa);
+    expect(Math.abs(gridCols[0] - gridCols[1])).toBeLessThanOrEqual(1);
   });
 
   it("reflects left, center, and right column alignments and repeats only the header row", async () => {
@@ -502,5 +535,204 @@ orientation: "${orientation}"
         theme.pageLayout.contentWidthTwips
       );
     }
+  });
+});
+
+function makeTableRows(matrix: string[][]): MdastNode[] {
+  return matrix.map((cells) => ({
+    type: "tableRow",
+    children: cells.map((text) => ({
+      type: "tableCell",
+      children: text ? [{ type: "text", value: text }] : [],
+    })),
+  }));
+}
+
+describe("docx table theme styling, zebra rows, and auto column widths (#235)", () => {
+  describe("measureDisplayWidth", () => {
+    it("counts full-width chars as 2, half-width chars as 1, and uses widest line for multiline", () => {
+      expect(measureDisplayWidth("")).toBe(0);
+      expect(measureDisplayWidth("   ")).toBe(0);
+      expect(measureDisplayWidth("ABC123")).toBe(6);
+      expect(measureDisplayWidth("日本語")).toBe(6);
+      expect(measureDisplayWidth("項目A1")).toBe(6);
+      expect(measureDisplayWidth("ｱｲｳ")).toBe(3);
+      expect(measureDisplayWidth("ＡＢ")).toBe(4);
+      expect(measureDisplayWidth("短い\nとても長い説明文")).toBe(16);
+    });
+  });
+
+  describe("computeAutoTableColumnWidthsDxa", () => {
+    it("allocates unequal widths proportional to cell display width and clamps extremes", () => {
+      const rows = makeTableRows([
+        ["No", "項目", "詳細説明"],
+        ["1", "認証機能", "OAuth2.0によるトークン検証とセッション管理を実施する詳細仕様テキストです。"],
+        ["2", "監査ログ", "全ての重要操作を改ざん防止付きで記録し、定期アーカイブを行います。"],
+      ]);
+      const widths = computeAutoTableColumnWidthsDxa(rows, 3, 10000);
+      expect(widths).not.toBeNull();
+      expect(widths!.length).toBe(3);
+      expect(widths!.reduce((a, b) => a + b, 0)).toBe(10000);
+      expect(widths![2]).toBeGreaterThan(widths![1]);
+      expect(widths![1]).toBeGreaterThan(widths![0]);
+      // Clamped within [8%, 65%]
+      expect(widths![0]).toBeGreaterThanOrEqual(800);
+      expect(widths![2]).toBeLessThanOrEqual(6500);
+    });
+
+    it("clamps extreme 2-column disparity and handles single-column and invalid inputs", () => {
+      const extremeRows = makeTableRows([
+        ["#", "内容"],
+        ["1", "あ".repeat(120)],
+      ]);
+      const twoCol = computeAutoTableColumnWidthsDxa(extremeRows, 2, 10000);
+      expect(twoCol).not.toBeNull();
+      expect(twoCol!.reduce((a, b) => a + b, 0)).toBe(10000);
+      expect(twoCol![0]).toBeGreaterThanOrEqual(1999);
+      expect(twoCol![1]).toBeLessThanOrEqual(8001);
+
+      expect(computeAutoTableColumnWidthsDxa(makeTableRows([["Only"]]), 1, 9865)).toEqual([
+        9865,
+      ]);
+      expect(computeAutoTableColumnWidthsDxa(extremeRows, 0, 10000)).toBeNull();
+      expect(computeAutoTableColumnWidthsDxa(extremeRows, 2, 0)).toBeNull();
+      expect(computeAutoTableColumnWidthsDxa(extremeRows, 2, Number.NaN)).toBeNull();
+    });
+  });
+
+  it("preserves resolved themeName in resolveDocxTheme", () => {
+    expect(resolveDocxTheme({ ...DEFAULT_FRONTMATTER, theme: "business" }).themeName).toBe(
+      "business"
+    );
+    expect(resolveDocxTheme({ ...DEFAULT_FRONTMATTER, theme: "technical" }).themeName).toBe(
+      "technical"
+    );
+    expect(resolveDocxTheme({ ...DEFAULT_FRONTMATTER, theme: "minimal" }).themeName).toBe(
+      "minimal"
+    );
+  });
+
+  it("renders business, technical, and custom primary_color headers with primary fill + white bold text and zebra striping", async () => {
+    const cases = [
+      { theme: "business", primaryColor: undefined, expectedFill: "1E3A5F", expectedZebra: "F9FAFB" },
+      { theme: "technical", primaryColor: undefined, expectedFill: "0F172A", expectedZebra: "F8FAFC" },
+      { theme: "business", primaryColor: "#2B6CB0", expectedFill: "2B6CB0", expectedZebra: "F9FAFB" },
+    ] as const;
+
+    for (const c of cases) {
+      const primaryLine = c.primaryColor ? `primary_color: "${c.primaryColor}"\n` : "";
+      const md = `---
+title: "テーマ連動表テスト"
+theme: "${c.theme}"
+${primaryLine}---
+
+| No | 項目 | 説明 |
+| --- | --- | --- |
+| 1 | 認証 | ユーザー認証基盤の設計と実装 |
+| 2 | 認可 | ロールベースアクセス制御の定義 |
+| 3 | 監査 | 操作ログの長期保全と定期検証 |
+| 4 | 監視 | メトリクス収集とアラート通知 |
+`;
+
+      const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+      const docXml = extractDocumentXml(buf);
+      const tables = extractTables(docXml);
+      expect(tables.length).toBe(1);
+
+      const rows = tables[0].match(/<w:tr>[\s\S]*?<\/w:tr>/g) ?? [];
+      expect(rows.length).toBe(5);
+
+      // Header row: repeats, primary background fill, white bold text
+      expect(rows[0]).toContain("<w:tblHeader/>");
+      expect(rows[0]).toContain(`w:fill="${c.expectedFill}"`);
+      expect(rows[0]).toContain('<w:color w:val="FFFFFF"/>');
+      expect(rows[0]).toContain("<w:b/>");
+
+      // Odd data rows (1st, 3rd) have no zebra shading; even data rows (2nd, 4th) have bgSubtle shading
+      expect(rows[1]).not.toContain("<w:shd ");
+      expect(rows[2]).toContain(`w:fill="${c.expectedZebra}"`);
+      expect(rows[3]).not.toContain("<w:shd ");
+      expect(rows[4]).toContain(`w:fill="${c.expectedZebra}"`);
+    }
+  });
+
+  it("renders minimal theme headers with bgSubtle fill, primary bold text, thick bottom border, and zebra rows", async () => {
+    const md = `---
+title: "ミニマル表テスト"
+theme: "minimal"
+---
+
+| 項目 | 内容 |
+| --- | --- |
+| A | 1行目のデータ |
+| B | 2行目のデータ |
+`;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const docXml = extractDocumentXml(buf);
+    const tables = extractTables(docXml);
+    expect(tables.length).toBe(1);
+
+    const rows = tables[0].match(/<w:tr>[\s\S]*?<\/w:tr>/g) ?? [];
+    expect(rows.length).toBe(3);
+
+    expect(rows[0]).toContain("<w:tblHeader/>");
+    expect(rows[0]).toContain('w:fill="FAFAFA"');
+    expect(rows[0]).toContain('<w:color w:val="18181B"/>');
+    expect(rows[0]).toContain("<w:b/>");
+    expect(rows[0]).toContain('<w:bottom w:val="single" w:color="18181B" w:sz="10"/>');
+
+    // Data row 1 (odd) has no shading, Data row 2 (even) has bgSubtle zebra fill
+    expect(rows[1]).not.toContain("<w:shd ");
+    expect(rows[2]).toContain('w:fill="FAFAFA"');
+  });
+
+  it("assigns unequal auto widths for short vs long columns following page orientation, while prioritizing explicit col-widths", async () => {
+    const md = `---
+title: "自動列幅と明示指定優先テスト"
+page_size: "A4"
+orientation: "landscape"
+---
+
+| No | 詳細説明 |
+| --- | --- |
+| 1 | これは自動列幅計算を検証するための十分に長い日本語とEnglish混在の説明テキストです。 |
+| 2 | 短文列と長文列で不均等な実幅が自動配分されることを確認します。 |
+
+<!-- col-widths: 40, 60 -->
+
+| No | 詳細説明 |
+| --- | --- |
+| 1 | これは自動列幅計算を検証するための十分に長い日本語とEnglish混在の説明テキストです。 |
+| 2 | 明示的なcol-widths指定が最優先されることを確認します。 |
+`;
+
+    const landscapeTheme = resolveDocxTheme(
+      { ...DEFAULT_FRONTMATTER, page_size: "A4", orientation: "landscape" },
+      "ja"
+    );
+    const totalDxa = landscapeTheme.pageLayout.contentWidthTwips;
+
+    const buf = await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" });
+    const docXml = extractDocumentXml(buf);
+    const tables = extractTables(docXml);
+    expect(tables.length).toBe(2);
+
+    // Table 1: auto-calculated unequal widths summing to landscape contentWidthTwips
+    const autoGridCols = Array.from(
+      tables[0].matchAll(/<w:gridCol w:w="(\d+)"\/>/g)
+    ).map((m) => Number(m[1]));
+    expect(autoGridCols.length).toBe(2);
+    expect(autoGridCols.reduce((a, b) => a + b, 0)).toBe(totalDxa);
+    expect(autoGridCols[1]).toBeGreaterThan(autoGridCols[0] * 2);
+
+    // Table 2: explicit col-widths takes priority over auto widths
+    const explicitGridCols = Array.from(
+      tables[1].matchAll(/<w:gridCol w:w="(\d+)"\/>/g)
+    ).map((m) => Number(m[1]));
+    expect(explicitGridCols).toEqual(
+      resolveTableColumnWidthsDxa("40, 60", 2, totalDxa)
+    );
+    expect(explicitGridCols).not.toEqual(autoGridCols);
   });
 });
