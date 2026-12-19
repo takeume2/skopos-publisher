@@ -305,4 +305,95 @@ describe("useIndexedDbStorage", () => {
       toIsoSpy.mockRestore();
     }
   });
+
+  it("persists the final edit after 2 or 3 consecutive setMarkdown calls within 500ms and restores it on remount (#225)", async () => {
+    const { result, unmount } = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    const docId = result.current.activeDocId;
+    const md1 = '---\ntitle: "連続編集"\npage_size: "B5"\norientation: "portrait"\n---\n\n本文1';
+    const md2 = '---\ntitle: "連続編集"\npage_size: "B5"\norientation: "landscape"\n---\n\n本文1';
+    const md3 = '---\ntitle: "連続編集"\npage_size: "B5"\norientation: "landscape"\n---\n\n本文2';
+
+    // 2回連続呼び出し（同一バッチ内）後にタイマー発火で最後の変更が保存されること
+    act(() => {
+      result.current.setMarkdown(md1);
+      result.current.setMarkdown(md2);
+    });
+
+    await waitFor(
+      async () => {
+        const stored = await get<{ markdown: string }>(`mdpub:doc:${docId}`);
+        expect(stored?.markdown).toBe(md2);
+      },
+      { timeout: 1500 }
+    );
+    await waitFor(() => expect(result.current.saveStatus).toBe("saved"));
+
+    // 3回連続呼び出し（500ms以内の連続変更）後に最後の変更が保存されること
+    act(() => {
+      result.current.setMarkdown(md1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    act(() => {
+      result.current.setMarkdown(md2);
+      result.current.setMarkdown(md3);
+    });
+
+    await waitFor(
+      async () => {
+        const stored = await get<{ markdown: string }>(`mdpub:doc:${docId}`);
+        expect(stored?.markdown).toBe(md3);
+      },
+      { timeout: 1500 }
+    );
+    await waitFor(() => expect(result.current.saveStatus).toBe("saved"));
+
+    // リロード相当の再マウント後も最後の変更が復元されること
+    unmount();
+    const remounted = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(remounted.result.current.isLoaded).toBe(true));
+    expect(remounted.result.current.markdown).toBe(md3);
+  });
+
+  it("flushes the final edit from consecutive setMarkdown calls on flushPendingSave and switchDocument (#225)", async () => {
+    const { result } = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    const doc1Id = result.current.activeDocId;
+    let doc2Id = "";
+    await act(async () => {
+      doc2Id = await result.current.createDocument('---\ntitle: "文書2"\n---\n\n# 2');
+    });
+
+    const edit1 = '---\ntitle: "文書2"\npage_size: "B5"\n---\n\nStep 1';
+    const edit2 = '---\ntitle: "文書2"\npage_size: "B5"\norientation: "landscape"\n---\n\nStep 2';
+    const edit3 = '---\ntitle: "文書2"\npage_size: "B5"\norientation: "landscape"\n---\n\nStep 3';
+
+    // flushPendingSave() で3回連続変更の最終状態が即時保存されること
+    await act(async () => {
+      result.current.setMarkdown(edit1);
+      result.current.setMarkdown(edit2);
+      result.current.setMarkdown(edit3);
+      await result.current.flushPendingSave();
+    });
+
+    const flushedDoc = await get<{ markdown: string }>(`mdpub:doc:${doc2Id}`);
+    expect(flushedDoc?.markdown).toBe(edit3);
+    expect(result.current.saveStatus).toBe("saved");
+
+    // switchDocument() による内部フラッシュでも2回連続変更の最終状態が保存されること
+    const edit4 = '---\ntitle: "文書2"\npage_size: "A5"\n---\n\nBefore Switch 1';
+    const edit5 = '---\ntitle: "文書2"\npage_size: "A5"\norientation: "landscape"\n---\n\nBefore Switch 2';
+
+    await act(async () => {
+      result.current.setMarkdown(edit4);
+      result.current.setMarkdown(edit5);
+      await result.current.switchDocument(doc1Id);
+    });
+
+    const savedBeforeSwitch = await get<{ markdown: string }>(`mdpub:doc:${doc2Id}`);
+    expect(savedBeforeSwitch?.markdown).toBe(edit5);
+    expect(result.current.activeDocId).toBe(doc1Id);
+  });
 });
