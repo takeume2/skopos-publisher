@@ -204,6 +204,25 @@ describe("buildPagedMediaCss", () => {
     expect(css).toContain("overflow-wrap: break-word;");
   });
 
+  it("constrains auto-layout tables within page width and allows wrapping long unbroken tokens in cells (#241)", () => {
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const tableMatch = css.match(/\.doc-body table \{[\s\S]*?\n    \}/);
+    expect(tableMatch).not.toBeNull();
+    const tableRule = tableMatch![0];
+    expect(tableRule).toContain("width: 100%;");
+    expect(tableRule).toContain("max-width: 100%;");
+    expect(tableRule).not.toContain("table-layout: fixed;");
+
+    const cellMatch = css.match(
+      /\.doc-body th,\n    \.doc-body td \{[\s\S]*?\n    \}/
+    );
+    expect(cellMatch).not.toBeNull();
+    const cellRule = cellMatch![0];
+    expect(cellRule).toContain("overflow-wrap: anywhere;");
+    expect(cellRule).toContain("word-break: normal;");
+  });
+
   it("allows code blocks to split across pages while keeping the language header attached (#157)", () => {
     const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
 
@@ -952,9 +971,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 43991,
+        expectedLength: 44071,
         expectedSha256:
-          "ad3a42abba56fcee8323458ebd64fed0369ad0f7d1edac180274ee4e72bac0d3",
+          "d476c3ad4ce964aec203281dc21a5e35518757c515d6c8337550a9130d377744",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -969,9 +988,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 43999,
+        expectedLength: 44079,
         expectedSha256:
-          "93205126db720f97f71cedd3f135a106bac327d15003edb09c092a23de4920fb",
+          "0982f3ba3e06325f673fc6e8b3062df2fb4b9f40a12cfae847ba1c7da2372bff",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -988,9 +1007,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 44212,
+        expectedLength: 44292,
         expectedSha256:
-          "c1b18bc5e6af8f967e05c23825f5ec2982df04f0082eee0865436a9578e940db",
+          "fabaefeac571d2128c408adcd7b8b48729f1e2b387800cc4b0b18636349ff068",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1006,9 +1025,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 44019,
+        expectedLength: 44099,
         expectedSha256:
-          "43f951c051ab92e9cedc221e05fce311d997eb2792c8f02654ee3067c316f8ef",
+          "ba7d3a1d7a9324b6e12eb9b590915da80752a133128ed2820dbe2931baabc3d1",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1021,9 +1040,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 44010,
+        expectedLength: 44090,
         expectedSha256:
-          "1a8418e91c72bd46f811b5a0fee972e3991bdc6c5929f7be095f14602f8e5f92",
+          "d1a33deca85732b702a04b827cdc5f3710c8617c9c16f8bbd5bd2b326395acaf",
       },
     ];
 

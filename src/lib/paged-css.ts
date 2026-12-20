@@ -1372,6 +1372,7 @@ export function buildPagedMediaCss(
 
     .doc-body table {
       width: 100%;
+      max-width: 100%;
       border-collapse: collapse;
       margin: 4.5mm 0;
       font-size: 9pt;
@@ -1407,6 +1408,8 @@ export function buildPagedMediaCss(
       padding: 2.2mm 3mm;
       text-align: left;
       vertical-align: top;
+      overflow-wrap: anywhere;
+      word-break: normal;
     }
 
     .doc-body th[align="center"],
