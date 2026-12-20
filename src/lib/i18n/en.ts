@@ -551,6 +551,7 @@ export const EN_DICTIONARY: LocaleDictionary = {
     tocHeading: "Table of Contents",
     tocAria: "Table of Contents",
     tocEmpty: "No headings (H1–H{depth}) found.",
+    footnoteLabel: "Footnotes",
     chartTotal: "Total",
     colorbarTotal: "Total {total}",
     unresolvedPlaceholderHint: "Drop image to restore",

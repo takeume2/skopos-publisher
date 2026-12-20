@@ -509,6 +509,7 @@ export interface LocaleDictionary {
     tocHeading: string;
     tocAria: string;
     tocEmpty: string;
+    footnoteLabel: string;
     chartTotal: string;
     colorbarTotal: string;
     unresolvedPlaceholderHint: string;

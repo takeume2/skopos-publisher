@@ -1352,4 +1352,52 @@ back_cover: false
     expect(compiled.html).toContain('<section class="doc-chapter-cover">');
     expect(compiled.html).not.toContain('<div class="page-break"></div>');
   });
+
+  it("localizes the footnote section heading based on resolved document language (#245)", async () => {
+    const buildMd = (langLine?: string) => `---
+title: "Footnote Heading Test"
+${langLine ? `${langLine}\n` : ""}cover: false
+toc: true
+back_cover: false
+---
+
+# Section
+
+Body text[^1].
+
+[^1]: Note body.
+`;
+
+    const jaExplicit = await compileMarkdownToHtml(
+      buildMd('lang: "ja"'),
+      {},
+      { locale: "en" }
+    );
+    expect(jaExplicit.html).toMatch(
+      /<h2[^>]*id="user-content-footnote-label"[^>]*>脚注<\/h2>/
+    );
+    expect(jaExplicit.html).not.toContain(">Footnotes<");
+    expect(jaExplicit.tocEntries.map((e) => e.text)).toEqual(["Section"]);
+
+    const enExplicit = await compileMarkdownToHtml(
+      buildMd('lang: "en"'),
+      {},
+      { locale: "ja" }
+    );
+    expect(enExplicit.html).toMatch(
+      /<h2[^>]*id="user-content-footnote-label"[^>]*>Footnotes<\/h2>/
+    );
+    expect(enExplicit.html).not.toContain(">脚注<");
+    expect(enExplicit.tocEntries.map((e) => e.text)).toEqual(["Section"]);
+
+    const fallbackJa = await compileMarkdownToHtml(buildMd());
+    expect(fallbackJa.html).toMatch(
+      /<h2[^>]*id="user-content-footnote-label"[^>]*>脚注<\/h2>/
+    );
+
+    const fallbackEn = await compileMarkdownToHtml(buildMd(), {}, { locale: "en" });
+    expect(fallbackEn.html).toMatch(
+      /<h2[^>]*id="user-content-footnote-label"[^>]*>Footnotes<\/h2>/
+    );
+  });
 });

@@ -2997,7 +2997,10 @@ export async function compileMarkdownToHtml(
     .use(remarkChartMarkers)
     .use(remarkCardBlockMarkers)
     .use(remarkTableColWidthsMarkers)
-    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(remarkRehype, {
+      allowDangerousHtml: true,
+      footnoteLabel: getDictionary(docLang).markdown.footnoteLabel,
+    })
     .use(rehypeRaw)
     .use(rehypeSanitize, sanitizeSchema)
     .use(rehypeNormalizeClobberPrefix)
