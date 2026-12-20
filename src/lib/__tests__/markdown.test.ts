@@ -1263,4 +1263,93 @@ back_cover: false
     expect(compiled.html).toContain('id="user-content-fn-m1"');
     expect(compiled.html).toContain("前付けで定義された本文向け脚注");
   });
+
+  it("removes redundant page-break elements immediately before chapter covers while preserving normal pagebreaks and standalone chapters (#242)", async () => {
+    const md = `---
+title: "改ページ直後の章扉テスト"
+cover: false
+toc: false
+back_cover: false
+---
+
+導入本文です。
+
+<!-- pagebreak -->
+
+<!-- chapter -->
+# 第1章 はじめに
+第1章のリード文です。
+<!-- /chapter -->
+
+第1章の本文です。
+
+<!-- pagebreak -->
+
+## 通常の改ページ後のセクション
+
+通常本文が続きます。
+
+<!-- pagebreak -->
+\\newpage
+
+<!-- chapter -->
+# 第2章 応用
+<!-- /chapter -->
+
+<!-- pagebreak -->
+
+<!-- chapter -->
+見出しh1がない不正な章マーカー直後の本文
+
+<!-- chapter -->
+# 第3章 単独の章扉
+<!-- /chapter -->
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    // 章扉自体は3件すべて出力されること
+    const chapterCovers =
+      compiled.html.match(/<section class="doc-chapter-cover">/g) ?? [];
+    expect(chapterCovers).toHaveLength(3);
+
+    // 章扉の直前に .page-break が残らないこと
+    expect(compiled.html).not.toMatch(
+      /<div class="page-break"><\/div>\s*<section class="doc-chapter-cover">/
+    );
+
+    // 通常の <!-- pagebreak -->（h2直前）および不正な <!-- chapter --> 直前の <!-- pagebreak --> は維持されること
+    const pageBreaks =
+      compiled.html.match(/<div class="page-break"><\/div>/g) ?? [];
+    expect(pageBreaks).toHaveLength(2);
+    expect(compiled.html).toMatch(
+      /<div class="page-break"><\/div>\s*<h2[^>]*>通常の改ページ後のセクション<\/h2>/
+    );
+    expect(compiled.html).toMatch(
+      /<div class="page-break"><\/div>\s*<p>見出しh1がない不正な章マーカー直後の本文<\/p>/
+    );
+  });
+
+  it("also strips redundant page-break immediately before chapter cover inside document zones (#242)", async () => {
+    const md = `---
+title: "ゾーン内章扉テスト"
+cover: false
+toc: false
+back_cover: false
+---
+
+<!-- mainmatter -->
+
+<!-- pagebreak -->
+
+<!-- chapter -->
+# 第1章 ゾーン内章扉
+<!-- /chapter -->
+
+本文。
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    expect(compiled.html).toContain('<section class="doc-chapter-cover">');
+    expect(compiled.html).not.toContain('<div class="page-break"></div>');
+  });
 });

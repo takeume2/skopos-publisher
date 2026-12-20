@@ -528,6 +528,38 @@ describe("buildPagedMediaCss", () => {
       css.indexOf(customH3Match![0])
     );
   });
+
+  it("suppresses redundant .page-break immediately before .doc-chapter-cover while keeping standalone break rules (#242)", () => {
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const chapterCoverMatch = css.match(
+      /\.doc-chapter-cover \{[\s\S]*?\n    \}/
+    );
+    expect(chapterCoverMatch).not.toBeNull();
+    expect(chapterCoverMatch![0]).toContain("page: chapter;");
+    expect(chapterCoverMatch![0]).toContain("break-before: page;");
+    expect(chapterCoverMatch![0]).toContain("break-after: page;");
+
+    const pageBreakMatch = css.match(/\.page-break \{[\s\S]*?\n    \}/);
+    expect(pageBreakMatch).not.toBeNull();
+    expect(pageBreakMatch![0]).toContain("break-before: page;");
+    expect(pageBreakMatch![0]).toContain("page-break-before: always;");
+
+    const suppressedMatch = css.match(
+      /\.page-break:has\(\+ \.doc-chapter-cover\) \{[\s\S]*?\n    \}/
+    );
+    expect(suppressedMatch).not.toBeNull();
+    const suppressedRule = suppressedMatch![0];
+    expect(suppressedRule).toContain("display: none;");
+    expect(suppressedRule).toContain("break-before: auto;");
+    expect(suppressedRule).toContain("page-break-before: auto;");
+
+    // Paged.js の Breaks ハンドラが後勝ちで data-break-before="auto" を適用できるよう、
+    // .page-break 本体の直後に定義されていること
+    expect(css.indexOf(pageBreakMatch![0])).toBeLessThan(
+      css.indexOf(suppressedRule)
+    );
+  });
 });
 
 describe("buildZonePagedCss (#160, #191)", () => {
@@ -971,9 +1003,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 44071,
+        expectedLength: 44336,
         expectedSha256:
-          "d476c3ad4ce964aec203281dc21a5e35518757c515d6c8337550a9130d377744",
+          "04f3bcdae458058dbb2c74f91bf6575aef7a229ffca2bff4a1fff391efdd3078",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -988,9 +1020,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 44079,
+        expectedLength: 44344,
         expectedSha256:
-          "0982f3ba3e06325f673fc6e8b3062df2fb4b9f40a12cfae847ba1c7da2372bff",
+          "e277314b7f20c2441d7cf0fcb29072b58e6be42d6bc91fa7c3fe50c610d72e41",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -1007,9 +1039,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 44292,
+        expectedLength: 44557,
         expectedSha256:
-          "fabaefeac571d2128c408adcd7b8b48729f1e2b387800cc4b0b18636349ff068",
+          "517c4d54cdc248436d43b7105b6dad46c043e77105d1d2f7e81f6e0d98ca1781",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1025,9 +1057,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 44099,
+        expectedLength: 44364,
         expectedSha256:
-          "ba7d3a1d7a9324b6e12eb9b590915da80752a133128ed2820dbe2931baabc3d1",
+          "78275333652559057eeeff7893755af4a77b92105ddffa14e73754b613a3eb82",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1040,9 +1072,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 44090,
+        expectedLength: 44355,
         expectedSha256:
-          "d1a33deca85732b702a04b827cdc5f3710c8617c9c16f8bbd5bd2b326395acaf",
+          "602c41c153a18ab7b492fd0daae626004a59dd790018246ba32293717fe730ae",
       },
     ];
 

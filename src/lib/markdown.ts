@@ -803,6 +803,17 @@ function isWhitespaceText(node: RootContent | undefined): boolean {
   );
 }
 
+function isPageBreakElement(node: RootContent | undefined): boolean {
+  if (!node || node.type !== "element" || node.tagName !== "div") {
+    return false;
+  }
+  const className = node.properties?.className;
+  if (Array.isArray(className)) {
+    return className.includes("page-break");
+  }
+  return className === "page-break";
+}
+
 function transformChapterCoversChildren(children: RootContent[]) {
   for (let i = 0; i < children.length; i++) {
       if (!isChapterMarkerNode(children[i], "start")) continue;
@@ -898,7 +909,29 @@ function transformChapterCoversChildren(children: RootContent[]) {
         ],
       };
 
-      children.splice(i, replaceEndIdx - i + 1, chapterSection);
+      // .doc-chapter-cover は page: chapter; break-before: page; で単独改ページするため、
+      // 直前の冗長な .page-break を除去して完全白紙ページの挟まりを防ぐ (#242)
+      let spliceStartIdx = i;
+      let prevIdx = i - 1;
+      while (prevIdx >= 0) {
+        if (isWhitespaceText(children[prevIdx])) {
+          prevIdx--;
+          continue;
+        }
+        if (isPageBreakElement(children[prevIdx])) {
+          spliceStartIdx = prevIdx;
+          prevIdx--;
+          continue;
+        }
+        break;
+      }
+
+      children.splice(
+        spliceStartIdx,
+        replaceEndIdx - spliceStartIdx + 1,
+        chapterSection
+      );
+      i = spliceStartIdx;
     }
 }
 

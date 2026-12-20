@@ -1370,6 +1370,14 @@ export function buildPagedMediaCss(
       overflow: hidden;
     }
 
+    /* 章中扉 (.doc-chapter-cover) は page: chapter; break-before: page; で単独改ページするため、
+       直前の .page-break を無効化して完全白紙ページの挟まりを防ぐ (#242) */
+    .page-break:has(+ .doc-chapter-cover) {
+      display: none;
+      break-before: auto;
+      page-break-before: auto;
+    }
+
     .doc-body table {
       width: 100%;
       max-width: 100%;
