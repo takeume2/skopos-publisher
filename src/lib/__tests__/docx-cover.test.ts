@@ -1,11 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { inflateRawSync, inflateSync } from "node:zlib";
 import { exportMarkdownToDocxBuffer } from "@/lib/docx/export-docx";
 import {
+  compositeCoverBackgroundInBrowser,
   encodeRgbaRowPng,
+  preRenderCoverBackgrounds,
   resolveBackCoverPalette,
   resolveCoverFrameHeightTwips,
   resolveCoverPalette,
+  type CoverBackgroundCompositeInput,
 } from "@/lib/docx/cover";
 import { decodeDocxRasterDataUrl } from "@/lib/docx/assets";
 import { resolveDocxTheme } from "@/lib/docx/theme";
@@ -498,5 +501,308 @@ toc: false
 
     const largeFont = resolveDocxTheme({ ...DEFAULT_FRONTMATTER, font_size: 20, line_height: 2.5 }, "ja");
     expect(resolveCoverFrameHeightTwips(largeFont)).toBeLessThan(a4PortraitFrame);
+  });
+});
+
+describe("docx cover & back cover fade overlay pre-compositing (#254)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const COMPOSITED_COVER_PNG = encodeRgbaRowPng([
+    [245, 245, 245, 255],
+    [180, 190, 200, 255],
+    [40, 60, 80, 255],
+  ]);
+  const COMPOSITED_BACK_PNG = encodeRgbaRowPng([
+    [30, 41, 59, 255],
+    [51, 65, 85, 255],
+  ]);
+
+  it("embeds a single pre-composited floating background image for cover and back cover on light-fade and dark-fade", async () => {
+    for (const overlay of ["light-fade", "dark-fade"] as const) {
+      const md = `---
+title: "合成オーバーレイ検証"
+cover: true
+back_cover: true
+toc: false
+cover_image: "asset:hero.png"
+back_cover_image: "asset:back.png"
+cover_overlay: "${overlay}"
+back_cover_text: "裏表紙テスト"
+---
+
+本文です。
+`;
+      const compositor = vi.fn(async (input: CoverBackgroundCompositeInput) =>
+        input.kind === "cover" ? COMPOSITED_COVER_PNG : COMPOSITED_BACK_PNG
+      );
+
+      const buf = await exportMarkdownToDocxBuffer(
+        md,
+        {
+          "asset:hero.png": SAMPLE_PNG_DATA_URL,
+          "asset:back.png": SAMPLE_LOGO_PNG_DATA_URL,
+        },
+        { locale: "ja", compositeCoverBackground: compositor }
+      );
+      const entries = readZipEntries(buf);
+      const docXml = getZipText(entries, "word/document.xml");
+      const mediaKeys = Array.from(entries.keys()).filter((k) => k.startsWith("word/media/"));
+
+      expect(compositor).toHaveBeenCalledTimes(2);
+      expect(compositor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "cover",
+          dataUrl: SAMPLE_PNG_DATA_URL,
+          overlayMode: overlay,
+        })
+      );
+      expect(compositor).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "back-cover",
+          dataUrl: SAMPLE_LOGO_PNG_DATA_URL,
+          overlayMode: overlay,
+        })
+      );
+
+      // Exactly 2 media files total (1 composited cover + 1 composited back cover), no separate overlay layers
+      expect(mediaKeys).toHaveLength(2);
+      expect(docXml).toContain('name="Cover Background"');
+      expect(docXml).toContain('name="Back Cover Background"');
+      expect(docXml).not.toContain('name="Cover Overlay"');
+      expect(docXml).not.toContain('name="Back Cover Overlay"');
+      expect(docXml).toContain('relativeHeight="1"');
+      expect(docXml).not.toContain('relativeHeight="2"');
+
+      const mediaPayloads = mediaKeys.map((k) => new Uint8Array(entries.get(k)!));
+      expect(mediaPayloads.some((b) => Buffer.compare(b, COMPOSITED_COVER_PNG) === 0)).toBe(true);
+      expect(mediaPayloads.some((b) => Buffer.compare(b, COMPOSITED_BACK_PNG) === 0)).toBe(true);
+    }
+  });
+
+  it("does not invoke compositor and embeds original cover image untouched when cover_overlay is none", async () => {
+    const md = `---
+title: "オーバーレイなし検証"
+cover: true
+back_cover: false
+toc: false
+cover_image: "asset:hero.png"
+cover_overlay: "none"
+---
+
+本文です。
+`;
+    const compositor = vi.fn(async () => COMPOSITED_COVER_PNG);
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      { "asset:hero.png": SAMPLE_PNG_DATA_URL },
+      { locale: "ja", compositeCoverBackground: compositor }
+    );
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const mediaKeys = Array.from(entries.keys()).filter((k) => k.startsWith("word/media/"));
+
+    expect(compositor).not.toHaveBeenCalled();
+    expect(mediaKeys).toHaveLength(1);
+    expect(docXml).toContain('name="Cover Background"');
+    expect(docXml).not.toContain('name="Cover Overlay"');
+
+    const originalBytes = decodeDocxRasterDataUrl(SAMPLE_PNG_DATA_URL)!.data;
+    expect(Buffer.compare(entries.get(mediaKeys[0])!, originalBytes)).toBe(0);
+  });
+
+  it("falls back safely to the two-layer overlay when compositor returns null, invalid bytes, or throws", async () => {
+    const md = `---
+title: "フォールバック安全検証"
+cover: true
+back_cover: false
+toc: false
+cover_image: "asset:hero.png"
+cover_overlay: "light-fade"
+---
+
+本文です。
+`;
+    const failureModes = [
+      vi.fn(async () => null),
+      vi.fn(async () => new Uint8Array([1, 2, 3, 4])),
+      vi.fn(async () => {
+        throw new Error("canvas failed");
+      }),
+    ];
+
+    for (const compositor of failureModes) {
+      const buf = await exportMarkdownToDocxBuffer(
+        md,
+        { "asset:hero.png": SAMPLE_PNG_DATA_URL },
+        { locale: "ja", compositeCoverBackground: compositor }
+      );
+      const entries = readZipEntries(buf);
+      const docXml = getZipText(entries, "word/document.xml");
+      const mediaKeys = Array.from(entries.keys()).filter((k) => k.startsWith("word/media/"));
+
+      expect(compositor).toHaveBeenCalledTimes(1);
+      expect(mediaKeys).toHaveLength(2);
+      expect(docXml).toContain('name="Cover Background"');
+      expect(docXml).toContain('name="Cover Overlay"');
+    }
+  });
+
+  it("skips compositor for missing or corrupted cover assets", async () => {
+    const compositor = vi.fn(async () => COMPOSITED_COVER_PNG);
+    const theme = resolveDocxTheme(DEFAULT_FRONTMATTER, "ja");
+    const res = await preRenderCoverBackgrounds(
+      {
+        ...DEFAULT_FRONTMATTER,
+        cover: true,
+        back_cover: true,
+        cover_image: "asset:missing.png",
+        back_cover_image: "asset:corrupt.png",
+        cover_overlay: "dark-fade",
+      },
+      theme,
+      { "asset:corrupt.png": "data:image/png;base64,AAAA" },
+      compositor
+    );
+    expect(compositor).not.toHaveBeenCalled();
+    expect(res).toEqual({});
+  });
+
+  it("renders fade gradient and opaque base onto browser canvas in compositeCoverBackgroundInBrowser", async () => {
+    const gradientStops: Array<[number, string]> = [];
+    const fillStyles: unknown[] = [];
+    const drawImage = vi.fn();
+    const fillRect = vi.fn();
+    const fakeGradient = {
+      addColorStop: vi.fn((offset: number, color: string) => {
+        gradientStops.push([offset, color]);
+      }),
+    };
+    const fakeCtx = {
+      _fillStyle: "" as unknown,
+      get fillStyle() {
+        return this._fillStyle;
+      },
+      set fillStyle(val: unknown) {
+        this._fillStyle = val;
+        fillStyles.push(val);
+      },
+      fillRect,
+      drawImage,
+      createLinearGradient: vi.fn(() => fakeGradient),
+    };
+    const fakeCanvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => fakeCtx),
+      toBlob: vi.fn((cb: (b: Blob | null) => void) => {
+        cb({
+          arrayBuffer: async () => COMPOSITED_COVER_PNG.buffer.slice(
+            COMPOSITED_COVER_PNG.byteOffset,
+            COMPOSITED_COVER_PNG.byteOffset + COMPOSITED_COVER_PNG.byteLength
+          ),
+        } as unknown as Blob);
+      }),
+    };
+
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tagName: string) => {
+      if (tagName === "canvas") return fakeCanvas as unknown as HTMLCanvasElement;
+      return origCreateElement(tagName);
+    }) as typeof document.createElement);
+
+    class MockImage {
+      naturalWidth = 1600;
+      naturalHeight = 900;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal("Image", MockImage);
+
+    const coverResult = await compositeCoverBackgroundInBrowser({
+      kind: "cover",
+      dataUrl: SAMPLE_PNG_DATA_URL,
+      overlayMode: "light-fade",
+      widthPx: 794,
+      heightPx: 1123,
+    });
+    expect(coverResult).not.toBeNull();
+    expect(coverResult?.type).toBe("png");
+    expect(Buffer.compare(coverResult!.data, COMPOSITED_COVER_PNG)).toBe(0);
+    expect(fakeCtx.createLinearGradient).toHaveBeenCalledWith(0, 0, fakeCanvas.width, 0);
+    expect(gradientStops).toEqual([
+      [0, "rgba(255,255,255,0.94)"],
+      [0.46, "rgba(255,255,255,0.84)"],
+      [0.76, "rgba(255,255,255,0.22)"],
+      [1, "rgba(255,255,255,0)"],
+    ]);
+    expect(fillStyles[0]).toBe("#ffffff");
+    expect(drawImage).toHaveBeenCalledTimes(1);
+    expect(fillRect).toHaveBeenCalledTimes(2);
+
+    // Back cover uses uniform translucent overlay instead of linear gradient
+    const backResult = await compositeCoverBackgroundInBrowser({
+      kind: "back-cover",
+      dataUrl: SAMPLE_PNG_DATA_URL,
+      overlayMode: "dark-fade",
+      widthPx: 794,
+      heightPx: 1123,
+    });
+    expect(backResult).not.toBeNull();
+    expect(fillStyles).toContain("#0f172a");
+    expect(fillStyles).toContain("rgba(15,23,42,0.82)");
+
+    // Invalid dimensions return null safely
+    expect(
+      await compositeCoverBackgroundInBrowser({
+        kind: "cover",
+        dataUrl: SAMPLE_PNG_DATA_URL,
+        overlayMode: "light-fade",
+        widthPx: 0,
+        heightPx: 100,
+      })
+    ).toBeNull();
+  });
+
+  it("rejects non-raster, external, internal, and script URIs in compositeCoverBackgroundInBrowser without loading Image", async () => {
+    const srcSpy = vi.fn();
+    class GuardedImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(val: string) {
+        srcSpy(val);
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal("Image", GuardedImage);
+
+    const rejectedUris = [
+      "https://attacker.example/track",
+      "http://127.0.0.1/internal.png",
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "blob:https://example.com/1234",
+      "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+      "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
+      "data:image/png;base64,AAAA",
+      "",
+    ];
+
+    for (const dataUrl of rejectedUris) {
+      const res = await compositeCoverBackgroundInBrowser({
+        kind: "cover",
+        dataUrl,
+        overlayMode: "light-fade",
+        widthPx: 794,
+        heightPx: 1123,
+      });
+      expect(res).toBeNull();
+    }
+    expect(srcSpy).not.toHaveBeenCalled();
   });
 });

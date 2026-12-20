@@ -11,6 +11,25 @@ import { buildUnnumberedCoverSectionProperties, normalizeSingleLineTitle } from 
 import { normalizeHexColor, type ResolvedDocxTheme } from "./theme";
 
 export type RgbaPixel = readonly [number, number, number, number];
+export type CoverBackgroundKind = "cover" | "back-cover";
+export type CoverOverlayFadeMode = "light-fade" | "dark-fade";
+
+export interface CoverBackgroundCompositeInput {
+  kind: CoverBackgroundKind;
+  dataUrl: string;
+  overlayMode: CoverOverlayFadeMode;
+  widthPx: number;
+  heightPx: number;
+}
+
+export type CoverBackgroundCompositor = (
+  input: CoverBackgroundCompositeInput
+) => Promise<DecodedDocxImage | Uint8Array | null>;
+
+export interface PreRenderedCoverBackgrounds {
+  cover?: DecodedDocxImage;
+  backCover?: DecodedDocxImage;
+}
 
 export interface CoverPalette {
   bgColor: string | null;
@@ -39,6 +58,145 @@ const PNG_SIG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 const TITLE_BREAK_RE = /(?:\\n|\r?\n|<br\s*\/?>)/i;
 const LIGHT_FADE_PIXELS: readonly RgbaPixel[] = [240, 232, 214, 184, 130, 56, 15, 0].map((a) => [255, 255, 255, a] as const);
 const DARK_FADE_PIXELS: readonly RgbaPixel[] = [224, 212, 184, 154, 108, 51, 14, 0].map((a) => [15, 23, 42, a] as const);
+const MAX_COMPOSITE_CANVAS_DIM = 1600;
+const COVER_IMAGE_LOAD_TIMEOUT_MS = 5000;
+
+function detectCompositeRasterType(bytes: Uint8Array): "png" | "jpg" | null {
+  if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "png";
+  return bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 ? "jpg" : null;
+}
+
+function normalizeCompositedImage(
+  result: DecodedDocxImage | Uint8Array | null | undefined,
+  fallbackWidthPx: number,
+  fallbackHeightPx: number
+): DecodedDocxImage | undefined {
+  if (!result) return undefined;
+  if (result instanceof Uint8Array) {
+    const type = detectCompositeRasterType(result);
+    return type ? { type, data: result, widthPx: fallbackWidthPx, heightPx: fallbackHeightPx } : undefined;
+  }
+  const validDims = Number.isFinite(result.widthPx) && result.widthPx > 0 && Number.isFinite(result.heightPx) && result.heightPx > 0;
+  return result.data instanceof Uint8Array && (result.type === "png" || result.type === "jpg") && detectCompositeRasterType(result.data) === result.type && validDims
+    ? result
+    : undefined;
+}
+
+/** Composites a cover/back-cover image with its fade overlay onto an opaque PNG via browser `<canvas>`. */
+export async function compositeCoverBackgroundInBrowser(
+  input: CoverBackgroundCompositeInput
+): Promise<DecodedDocxImage | null> {
+  if (!input || typeof input !== "object") return null;
+  const { kind, dataUrl, overlayMode, widthPx, heightPx } = input;
+  if (
+    (kind !== "cover" && kind !== "back-cover") ||
+    (overlayMode !== "light-fade" && overlayMode !== "dark-fade") ||
+    typeof dataUrl !== "string" ||
+    !Number.isFinite(widthPx) || widthPx <= 0 ||
+    !Number.isFinite(heightPx) || heightPx <= 0 ||
+    typeof document === "undefined" ||
+    typeof Image === "undefined"
+  ) {
+    return null;
+  }
+  const safeDataUrl = dataUrl.trim();
+  if (!decodeDocxRasterDataUrl(safeDataUrl)) {
+    return null;
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    if (
+      typeof canvas.getContext !== "function" ||
+      (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent) && typeof HTMLCanvasElement !== "undefined" && canvas.getContext === HTMLCanvasElement.prototype.getContext)
+    ) return null;
+    const scale = Math.min(2, MAX_COMPOSITE_CANVAS_DIM / Math.max(widthPx, heightPx));
+    const canvasW = Math.max(1, Math.round(widthPx * scale));
+    const canvasH = Math.max(1, Math.round(heightPx * scale));
+    canvas.width = canvasW;
+    canvas.height = canvasH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      const timer = setTimeout(() => reject(new Error("Cover image load timeout")), COVER_IMAGE_LOAD_TIMEOUT_MS);
+      el.onload = () => { clearTimeout(timer); resolve(el); };
+      el.onerror = () => { clearTimeout(timer); reject(new Error("Cover image load error")); };
+      el.src = safeDataUrl;
+    });
+
+    ctx.fillStyle = overlayMode === "dark-fade" ? "#0f172a" : "#ffffff";
+    ctx.fillRect(0, 0, canvasW, canvasH);
+
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (srcW > 0 && srcH > 0) {
+      const srcRatio = srcW / srcH, dstRatio = canvasW / canvasH;
+      const sw = srcRatio > dstRatio ? srcH * dstRatio : srcW;
+      const sh = srcRatio > dstRatio ? srcH : srcW / dstRatio;
+      ctx.drawImage(img, (srcW - sw) / 2, (srcH - sh) / 2, sw, sh, 0, 0, canvasW, canvasH);
+    } else {
+      ctx.drawImage(img, 0, 0, canvasW, canvasH);
+    }
+
+    if (kind === "cover") {
+      const grad = ctx.createLinearGradient(0, 0, canvasW, 0);
+      const stops: readonly [number, string][] = overlayMode === "light-fade"
+        ? [[0, "rgba(255,255,255,0.94)"], [0.46, "rgba(255,255,255,0.84)"], [0.76, "rgba(255,255,255,0.22)"], [1, "rgba(255,255,255,0)"]]
+        : [[0, "rgba(15,23,42,0.88)"], [0.48, "rgba(15,23,42,0.72)"], [0.78, "rgba(15,23,42,0.20)"], [1, "rgba(15,23,42,0)"]];
+      for (const [offset, color] of stops) grad.addColorStop(offset, color);
+      ctx.fillStyle = grad;
+    } else {
+      ctx.fillStyle = overlayMode === "light-fade" ? "rgba(255,255,255,0.82)" : "rgba(15,23,42,0.82)";
+    }
+    ctx.fillRect(0, 0, canvasW, canvasH);
+
+    if (typeof canvas.toBlob === "function") {
+      const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (pngBlob && typeof pngBlob.arrayBuffer === "function") {
+        const bytes = new Uint8Array(await pngBlob.arrayBuffer());
+        if (detectCompositeRasterType(bytes) === "png") return { type: "png", data: bytes, widthPx: canvasW, heightPx: canvasH };
+      }
+    }
+    if (typeof canvas.toDataURL === "function") {
+      const decoded = decodeDocxRasterDataUrl(canvas.toDataURL("image/png"));
+      if (decoded?.type === "png") return decoded;
+    }
+    return null;
+  } catch { return null; }
+}
+
+/** Pre-composites cover and back-cover fade overlays into single opaque raster images when supported. */
+export async function preRenderCoverBackgrounds(
+  fm: DocumentFrontmatter,
+  theme: ResolvedDocxTheme,
+  assets: Record<string, string> = {},
+  compositor: CoverBackgroundCompositor = compositeCoverBackgroundInBrowser
+): Promise<PreRenderedCoverBackgrounds> {
+  const overlayMode = resolveOverlay(fm.cover_overlay);
+  if (overlayMode === "none") return {};
+
+  const { widthPx, heightPx } = resolvePagePx(theme);
+  const result: PreRenderedCoverBackgrounds = {};
+  const resolveTarget = (enabled: boolean, src: string): string | null => {
+    if (!enabled || !src.trim()) return null;
+    const { dataUrl } = resolveDocxAssetDataUrl(src, assets);
+    return dataUrl && decodeDocxRasterDataUrl(dataUrl) ? dataUrl : null;
+  };
+  const targets: Array<[CoverBackgroundKind, string]> = [];
+  const coverUrl = resolveTarget(fm.cover, fm.cover_image);
+  const backUrl = resolveTarget(fm.back_cover, fm.back_cover_image);
+  if (coverUrl) targets.push(["cover", coverUrl]);
+  if (backUrl) targets.push(["back-cover", backUrl]);
+
+  await Promise.all(targets.map(async ([kind, dataUrl]) => {
+    try {
+      const composited = normalizeCompositedImage(await compositor({ kind, dataUrl, overlayMode, widthPx, heightPx }), widthPx, heightPx);
+      if (composited) result[kind === "cover" ? "cover" : "backCover"] = composited;
+    } catch { /* Fall back to two-layer floating overlay in buildBackgroundParagraph */ }
+  }));
+  return result;
+}
 
 function u32BE(buf: Uint8Array, off: number, val: number): void {
   buf.set([(val >>> 24) & 0xff, (val >>> 16) & 0xff, (val >>> 8) & 0xff, val & 0xff], off);
@@ -164,14 +322,17 @@ function floatingBgRun(type: DecodedDocxImage["type"], data: Uint8Array, width: 
 function buildBackgroundParagraph(
   theme: ResolvedDocxTheme, bgImg: DecodedDocxImage | null, overlayMode: CoverOverlayMode,
   overlayPixels: { light: readonly RgbaPixel[]; dark: readonly RgbaPixel[] },
-  solidBgHex: string | null, leftStripeHex: string | null, label: string
+  solidBgHex: string | null, leftStripeHex: string | null, label: string,
+  isPreComposited = false
 ): Paragraph | null {
   const { widthPx, heightPx } = resolvePagePx(theme);
   const runs: ParagraphChild[] = [];
   if (bgImg) {
     runs.push(floatingBgRun(bgImg.type, bgImg.data, widthPx, heightPx, 1, `${label} Background`));
-    if (overlayMode === "light-fade") runs.push(floatingBgRun("png", encodeRgbaRowPng(overlayPixels.light), widthPx, heightPx, 2, `${label} Overlay`));
-    else if (overlayMode === "dark-fade") runs.push(floatingBgRun("png", encodeRgbaRowPng(overlayPixels.dark), widthPx, heightPx, 2, `${label} Overlay`));
+    if (!isPreComposited) {
+      if (overlayMode === "light-fade") runs.push(floatingBgRun("png", encodeRgbaRowPng(overlayPixels.light), widthPx, heightPx, 2, `${label} Overlay`));
+      else if (overlayMode === "dark-fade") runs.push(floatingBgRun("png", encodeRgbaRowPng(overlayPixels.dark), widthPx, heightPx, 2, `${label} Overlay`));
+    }
   } else if (solidBgHex) {
     runs.push(floatingBgRun("png", encodeRgbaRowPng([hexPixel(solidBgHex)]), widthPx, heightPx, 1, `${label} Theme Background`));
   } else if (leftStripeHex) {
@@ -210,12 +371,21 @@ export function resolveBackCoverPalette(fm: DocumentFrontmatter, theme: Resolved
   return { bgColor: hasBackCoverImage ? null : theme.colors.bgSubtle, titleColor: theme.colors.primary, dividerColor: theme.colors.accent, textColor: theme.colors.muted, metaColor: theme.colors.muted, borderColor: theme.colors.border, overlayMode };
 }
 
-export function buildDocxCoverSection(fm: DocumentFrontmatter, theme: ResolvedDocxTheme, assets: Record<string, string> = {}): ISectionOptions {
-  const coverImg = resolveRaster(fm.cover_image, assets);
-  const hasImg = coverImg !== null;
+export function buildDocxCoverSection(
+  fm: DocumentFrontmatter,
+  theme: ResolvedDocxTheme,
+  assets: Record<string, string> = {},
+  preCompositedBackground?: DecodedDocxImage
+): ISectionOptions {
+  const rawCoverImg = resolveRaster(fm.cover_image, assets);
+  const hasImg = rawCoverImg !== null;
   const palette = resolveCoverPalette(fm, theme, hasImg);
+  const { widthPx, heightPx } = resolvePagePx(theme);
+  const validComposited = normalizeCompositedImage(preCompositedBackground, widthPx, heightPx);
+  const useComposited = hasImg && palette.overlayMode !== "none" && validComposited !== undefined;
+  const coverImg = useComposited ? validComposited : rawCoverImg;
   const children: Paragraph[] = [];
-  const bgPara = buildBackgroundParagraph(theme, coverImg, palette.overlayMode, { light: LIGHT_FADE_PIXELS, dark: DARK_FADE_PIXELS }, palette.bgColor, palette.leftStripeColor, "Cover");
+  const bgPara = buildBackgroundParagraph(theme, coverImg, palette.overlayMode, { light: LIGHT_FADE_PIXELS, dark: DARK_FADE_PIXELS }, palette.bgColor, palette.leftStripeColor, "Cover", useComposited);
 
   const logoImg = fm.logo_position === "cover-only" || fm.logo_position === "cover-and-header" ? resolveRaster(fm.logo, assets) : null;
   if (logoImg) {
@@ -243,11 +413,21 @@ export function buildDocxCoverSection(fm: DocumentFrontmatter, theme: ResolvedDo
   return { ...buildUnnumberedCoverSectionProperties(theme), children: bgPara ? [bgPara, frameTable] : [frameTable] };
 }
 
-export function buildDocxBackCoverSection(fm: DocumentFrontmatter, theme: ResolvedDocxTheme, assets: Record<string, string> = {}): ISectionOptions {
-  const bgImg = resolveRaster(fm.back_cover_image, assets);
-  const palette = resolveBackCoverPalette(fm, theme, bgImg !== null);
+export function buildDocxBackCoverSection(
+  fm: DocumentFrontmatter,
+  theme: ResolvedDocxTheme,
+  assets: Record<string, string> = {},
+  preCompositedBackground?: DecodedDocxImage
+): ISectionOptions {
+  const rawBgImg = resolveRaster(fm.back_cover_image, assets);
+  const hasImg = rawBgImg !== null;
+  const palette = resolveBackCoverPalette(fm, theme, hasImg);
+  const { widthPx, heightPx } = resolvePagePx(theme);
+  const validComposited = normalizeCompositedImage(preCompositedBackground, widthPx, heightPx);
+  const useComposited = hasImg && palette.overlayMode !== "none" && validComposited !== undefined;
+  const bgImg = useComposited ? validComposited : rawBgImg;
   const children: Paragraph[] = [];
-  const bgPara = buildBackgroundParagraph(theme, bgImg, palette.overlayMode, { light: [[255, 255, 255, 209]], dark: [[15, 23, 42, 209]] }, palette.bgColor, null, "Back Cover");
+  const bgPara = buildBackgroundParagraph(theme, bgImg, palette.overlayMode, { light: [[255, 255, 255, 209]], dark: [[15, 23, 42, 209]] }, palette.bgColor, null, "Back Cover", useComposited);
 
   const topBorder = { style: BorderStyle.SINGLE, size: 8, color: palette.borderColor, space: 12 };
   let topUsed = false;

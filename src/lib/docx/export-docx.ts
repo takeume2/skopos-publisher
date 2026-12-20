@@ -26,7 +26,13 @@ import {
   buildDocxHeader,
   buildSectionPageNumbersProperty,
 } from "./header-footer";
-import { buildDocxBackCoverSection, buildDocxCoverSection } from "./cover";
+import {
+  buildDocxBackCoverSection,
+  buildDocxCoverSection,
+  preRenderCoverBackgrounds,
+  type CoverBackgroundCompositor,
+  type PreRenderedCoverBackgrounds,
+} from "./cover";
 import { preRenderChartFallbacks, type SvgPngRasterizer } from "./convert-charts";
 import { resolveDocxTheme } from "./theme";
 import { buildDocxTocBlocks, buildDocxTocSection } from "./toc";
@@ -35,6 +41,8 @@ export interface ExportDocxOptions {
   locale?: Locale;
   chartPngFallbacks?: ReadonlyMap<string, Uint8Array>;
   svgToPng?: SvgPngRasterizer;
+  coverBackgrounds?: PreRenderedCoverBackgrounds;
+  compositeCoverBackground?: CoverBackgroundCompositor;
 }
 
 const HAS_CHART_COMMENT_REGEX = /<!--\s*(?:colorbar|pie|donut)\b/i;
@@ -133,7 +141,7 @@ export function buildDocxDocument(
   const tocBlocks = buildDocxTocBlocks(fm, theme);
 
   if (fm.cover) {
-    sections.push(buildDocxCoverSection(fm, theme, assets));
+    sections.push(buildDocxCoverSection(fm, theme, assets, options.coverBackgrounds?.cover));
   }
 
   if (useExplicitZones) {
@@ -223,7 +231,7 @@ export function buildDocxDocument(
   }
 
   if (fm.back_cover) {
-    sections.push(buildDocxBackCoverSection(fm, theme, assets));
+    sections.push(buildDocxBackCoverSection(fm, theme, assets, options.coverBackgrounds?.backCover));
   }
 
   return new Document({
@@ -260,17 +268,39 @@ export function buildDocxDocument(
 
 async function prepareExportOptions(
   markdown: string,
+  assets: Record<string, string>,
   options: ExportDocxOptions
 ): Promise<ExportDocxOptions> {
-  if (options.chartPngFallbacks || !HAS_CHART_COMMENT_REGEX.test(markdown)) {
+  const needsCharts = !options.chartPngFallbacks && HAS_CHART_COMMENT_REGEX.test(markdown);
+  const needsCoverBg = !options.coverBackgrounds;
+  if (!needsCharts && !needsCoverBg) {
     return options;
   }
+
   const locale = options.locale ?? "ja";
   const parsed = parseMarkdownDocument(markdown);
-  const theme = resolveDocxTheme(parsed.frontmatter, locale);
-  const mdast = parseMarkdownToMdast(parsed.body);
-  const chartPngFallbacks = await preRenderChartFallbacks(mdast, theme, options.svgToPng);
-  return { ...options, chartPngFallbacks };
+  const fm = parsed.frontmatter;
+  const hasCoverImageToComposite =
+    needsCoverBg &&
+    fm.cover_overlay !== "none" &&
+    ((fm.cover && fm.cover_image.trim().length > 0) ||
+      (fm.back_cover && fm.back_cover_image.trim().length > 0));
+
+  if (!needsCharts && !hasCoverImageToComposite) {
+    return options;
+  }
+
+  const theme = resolveDocxTheme(fm, locale);
+  const [chartPngFallbacks, coverBackgrounds] = await Promise.all([
+    needsCharts
+      ? preRenderChartFallbacks(parseMarkdownToMdast(parsed.body), theme, options.svgToPng)
+      : Promise.resolve(options.chartPngFallbacks),
+    hasCoverImageToComposite
+      ? preRenderCoverBackgrounds(fm, theme, assets, options.compositeCoverBackground)
+      : Promise.resolve(options.coverBackgrounds),
+  ]);
+
+  return { ...options, chartPngFallbacks, coverBackgrounds };
 }
 
 export async function exportMarkdownToDocxBlob(
@@ -278,7 +308,7 @@ export async function exportMarkdownToDocxBlob(
   assets: Record<string, string> = {},
   options: ExportDocxOptions = {}
 ): Promise<Blob> {
-  const prepared = await prepareExportOptions(markdown, options);
+  const prepared = await prepareExportOptions(markdown, assets, options);
   const doc = buildDocxDocument(markdown, assets, prepared);
   return Packer.toBlob(doc);
 }
@@ -288,7 +318,7 @@ export async function exportMarkdownToDocxBuffer(
   assets: Record<string, string> = {},
   options: ExportDocxOptions = {}
 ): Promise<Buffer> {
-  const prepared = await prepareExportOptions(markdown, options);
+  const prepared = await prepareExportOptions(markdown, assets, options);
   const doc = buildDocxDocument(markdown, assets, prepared);
   return Packer.toBuffer(doc);
 }
