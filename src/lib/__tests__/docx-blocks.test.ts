@@ -340,11 +340,25 @@ describe("docx Phase 2 block conversions (#100)", () => {
 
       const xml = extractDocumentXml(await exportMarkdownToDocxBuffer(md));
       const paragraphs = extractParagraphs(xml);
-      const chapterHeadingP = paragraphs.find((p) => p.includes("Part 1: Architecture")) ?? "";
+      const chapterHeadingIdx = paragraphs.findIndex((p) => p.includes("Part 1: Architecture"));
+      expect(chapterHeadingIdx).toBeGreaterThan(0);
+      const spacerP = paragraphs[chapterHeadingIdx - 1] ?? "";
+      const chapterHeadingP = paragraphs[chapterHeadingIdx] ?? "";
 
-      expect(chapterHeadingP).toContain("<w:pageBreakBefore/>");
+      expect(spacerP).toContain("<w:pageBreakBefore/>");
+      expect(spacerP).toContain("<w:keepNext/>");
+      expect(spacerP).toContain('w:after="2400"');
+      expect(spacerP).toContain('w:line="20"');
+      expect(spacerP).toContain('w:lineRule="exact"');
+      expect(spacerP).not.toContain("<w:pBdr>");
+      expect(spacerP).not.toContain('w:val="Heading1"');
+
+      expect(chapterHeadingP).not.toContain("<w:pageBreakBefore/>");
       expect(chapterHeadingP).toContain('w:val="Heading1"');
       expect(chapterHeadingP).toContain('w:val="48"');
+      expect(chapterHeadingP).toContain("<w:pBdr>");
+      expect(chapterHeadingP).toContain("<w:left ");
+      expect(chapterHeadingP).toContain('w:before="0"');
       expect(xml).toContain("Overview of the core system.");
       expect(xml).toContain("Second lead paragraph.");
       expect(xml).toContain('<w:br w:type="page"/>');
@@ -360,9 +374,19 @@ describe("docx Phase 2 block conversions (#100)", () => {
 
       const xml = extractDocumentXml(await exportMarkdownToDocxBuffer(md));
       const paragraphs = extractParagraphs(xml);
-      const chapterHeadingP = paragraphs.find((p) => p.includes("Final Chapter")) ?? "";
+      const chapterHeadingIdx = paragraphs.findIndex((p) => p.includes("Final Chapter"));
+      expect(chapterHeadingIdx).toBeGreaterThan(0);
+      const spacerP = paragraphs[chapterHeadingIdx - 1] ?? "";
+      const chapterHeadingP = paragraphs[chapterHeadingIdx] ?? "";
 
-      expect(chapterHeadingP).toContain("<w:pageBreakBefore/>");
+      expect(spacerP).toContain("<w:pageBreakBefore/>");
+      expect(spacerP).toContain("<w:keepNext/>");
+      expect(spacerP).toContain('w:after="2400"');
+      expect(spacerP).not.toContain("<w:pBdr>");
+      expect(chapterHeadingP).not.toContain("<w:pageBreakBefore/>");
+      expect(chapterHeadingP).toContain('w:val="Heading1"');
+      expect(chapterHeadingP).toContain("<w:left ");
+      expect(chapterHeadingP).toContain('w:before="0"');
       expect(xml).toContain("Closing summary paragraph.");
       expect(xml).not.toContain('<w:br w:type="page"/>');
     });

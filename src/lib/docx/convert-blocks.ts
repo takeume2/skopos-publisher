@@ -187,7 +187,8 @@ export function convertChapterCoverBlock(
   const titleStyle: InlineRunStyle = { font: ctx.theme.fonts.heading, size: Math.max(48, Math.round(ctx.theme.bodySizeHalfPt * 2.4)), color: ctx.theme.colors.primary, bold: true };
   const leadStyle: InlineRunStyle = { font: ctx.theme.fonts.body, size: Math.max(20, ctx.theme.bodySizeHalfPt + 3), color: ctx.theme.colors.muted };
   const blocks: FileChild[] = [
-    new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: true, keepNext: leadNodes.length > 0 ? true : undefined, spacing: { before: 2400, after: 280, line: Math.round(ctx.theme.lineSpacing * 0.85), lineRule: ctx.theme.lineRule }, border: { left: { ...solidBorder(36, ctx.theme.colors.accent), space: 14 } }, children: callbacks.renderInlineNodes(headingNode.children ?? [], titleStyle) }),
+    new Paragraph({ pageBreakBefore: true, keepNext: true, spacing: { before: 0, after: 2400, line: 20, lineRule: LineRuleType.EXACT }, children: [] }),
+    new Paragraph({ heading: HeadingLevel.HEADING_1, keepNext: leadNodes.length > 0 ? true : undefined, spacing: { before: 0, after: 280, line: Math.round(ctx.theme.lineSpacing * 0.85), lineRule: ctx.theme.lineRule }, border: { left: { ...solidBorder(36, ctx.theme.colors.accent), space: 14 } }, children: callbacks.renderInlineNodes(headingNode.children ?? [], titleStyle) }),
     ...leadNodes.flatMap((lead) => lead.type === "paragraph"
       ? [new Paragraph({ indent: { left: 240 }, spacing: { after: 140, line: ctx.theme.lineSpacing, lineRule: ctx.theme.lineRule }, children: callbacks.renderInlineNodes(lead.children ?? [], leadStyle) })]
       : callbacks.renderBlocks([lead])),
