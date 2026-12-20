@@ -756,6 +756,143 @@ function isChapterCoverPage(pageEl: HTMLElement): boolean {
   );
 }
 
+const KATEX_OVERFLOW_TOLERANCE_PX = 0.5;
+const KATEX_SCALE_SAFETY_MARGIN = 0.985;
+const MIN_KATEX_FONT_SCALE = 0.35;
+const MIN_KATEX_TRANSFORM_SCALE = 0.1;
+const KATEX_DEFAULT_FONT_SIZE_EM = 1.21;
+
+export function computeKatexDisplayScale(
+  availableWidth: number,
+  contentWidth: number
+): number {
+  if (
+    !Number.isFinite(availableWidth) ||
+    !Number.isFinite(contentWidth) ||
+    availableWidth <= 0 ||
+    contentWidth <= 0
+  ) {
+    return 1;
+  }
+  if (contentWidth <= availableWidth + KATEX_OVERFLOW_TOLERANCE_PX) {
+    return 1;
+  }
+  const rawScale = (availableWidth / contentWidth) * KATEX_SCALE_SAFETY_MARGIN;
+  return Math.min(1, Math.max(MIN_KATEX_FONT_SCALE, rawScale));
+}
+
+function measureKatexContentWidth(
+  displayEl: HTMLElement,
+  katexEl: HTMLElement,
+  katexHtml: HTMLElement | null
+): number {
+  const target = katexHtml ?? katexEl;
+  let contentWidth = target.scrollWidth;
+
+  if (katexHtml && katexHtml.children.length > 0) {
+    const containerRect = displayEl.getBoundingClientRect();
+    if (containerRect.width > 0) {
+      let minLeft = Infinity;
+      let maxRight = -Infinity;
+      for (const child of Array.from(katexHtml.children)) {
+        if (!(child instanceof HTMLElement)) continue;
+        const rect = child.getBoundingClientRect();
+        if (rect.width <= 0) continue;
+        if (rect.left < minLeft) minLeft = rect.left;
+        if (rect.right > maxRight) maxRight = rect.right;
+      }
+      if (Number.isFinite(minLeft) && Number.isFinite(maxRight)) {
+        contentWidth = Math.max(
+          contentWidth,
+          maxRight - minLeft,
+          maxRight - containerRect.left
+        );
+      }
+    }
+  }
+
+  return contentWidth;
+}
+
+export function fitWideKatexDisplays(rootContainer: ParentNode): void {
+  const displayEls = rootContainer.querySelectorAll<HTMLElement>(".katex-display");
+  if (!displayEls.length) return;
+
+  displayEls.forEach((displayEl) => {
+    const katexEl =
+      Array.from(displayEl.children).find(
+        (child): child is HTMLElement =>
+          child instanceof HTMLElement && child.classList.contains("katex")
+      ) ?? displayEl.querySelector<HTMLElement>(".katex");
+    if (!katexEl) return;
+
+    const katexHtml =
+      Array.from(katexEl.children).find(
+        (child): child is HTMLElement =>
+          child instanceof HTMLElement && child.classList.contains("katex-html")
+      ) ?? null;
+
+    if (displayEl.hasAttribute("data-katex-fitted")) {
+      katexEl.style.fontSize = "";
+      katexEl.style.display = "";
+      katexEl.style.transformOrigin = "";
+      katexEl.style.transform = "";
+      displayEl.style.textAlign = "";
+      displayEl.removeAttribute("data-katex-fitted");
+    }
+
+    const availableWidth =
+      displayEl.clientWidth || displayEl.getBoundingClientRect().width;
+    if (!Number.isFinite(availableWidth) || availableWidth <= 0) return;
+
+    const contentWidth = measureKatexContentWidth(displayEl, katexEl, katexHtml);
+    const scale = computeKatexDisplayScale(availableWidth, contentWidth);
+    if (scale >= 1) return;
+
+    const parsedFontSize = Number.parseFloat(
+      window.getComputedStyle(katexEl).fontSize
+    );
+    const hasPixelBaseFont =
+      Number.isFinite(parsedFontSize) && parsedFontSize > 0;
+    const applyFontScale = (nextScale: number) => {
+      katexEl.style.fontSize = hasPixelBaseFont
+        ? `${(parsedFontSize * nextScale).toFixed(2)}px`
+        : `${(KATEX_DEFAULT_FONT_SIZE_EM * nextScale).toFixed(4)}em`;
+    };
+
+    applyFontScale(scale);
+    displayEl.setAttribute("data-katex-fitted", "true");
+
+    let afterWidth = measureKatexContentWidth(displayEl, katexEl, katexHtml);
+    if (
+      afterWidth > availableWidth + KATEX_OVERFLOW_TOLERANCE_PX &&
+      afterWidth < contentWidth - 1 &&
+      scale > MIN_KATEX_FONT_SCALE
+    ) {
+      const refinedScale = Math.max(
+        MIN_KATEX_FONT_SCALE,
+        scale * (availableWidth / afterWidth) * KATEX_SCALE_SAFETY_MARGIN
+      );
+      applyFontScale(refinedScale);
+      afterWidth = measureKatexContentWidth(displayEl, katexEl, katexHtml);
+    }
+
+    if (afterWidth > availableWidth + KATEX_OVERFLOW_TOLERANCE_PX) {
+      const transformScale = Math.min(
+        1,
+        Math.max(
+          MIN_KATEX_TRANSFORM_SCALE,
+          (availableWidth / afterWidth) * KATEX_SCALE_SAFETY_MARGIN
+        )
+      );
+      displayEl.style.textAlign = "left";
+      katexEl.style.display = "inline-block";
+      katexEl.style.transformOrigin = "left center";
+      katexEl.style.transform = `scale(${transformScale.toFixed(4)})`;
+    }
+  });
+}
+
 export function applyBodyPageNumbers(
   rootContainer: HTMLElement,
   renderId: number,
@@ -1162,6 +1299,7 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
             return { ok: false, cancelled: true };
           }
 
+          fitWideKatexDisplays(stagingEl);
           nextOverrideStyle = applyBodyPageNumbers(stagingEl, currentRenderId, fm);
 
           const scrollContainer = scrollContainerRef.current;

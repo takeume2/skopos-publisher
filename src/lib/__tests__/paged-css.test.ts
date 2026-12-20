@@ -1003,9 +1003,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 44336,
+        expectedLength: 44664,
         expectedSha256:
-          "04f3bcdae458058dbb2c74f91bf6575aef7a229ffca2bff4a1fff391efdd3078",
+          "b941c10d7a218703564e8ab74fee75b2800d7016b5cf5978459a039766698eb9",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -1020,9 +1020,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 44344,
+        expectedLength: 44672,
         expectedSha256:
-          "e277314b7f20c2441d7cf0fcb29072b58e6be42d6bc91fa7c3fe50c610d72e41",
+          "dfec35b636bc9a293d32bed5022c53aa1e409da49eb05eba974068c3aff9df42",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -1039,9 +1039,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 44557,
+        expectedLength: 44885,
         expectedSha256:
-          "517c4d54cdc248436d43b7105b6dad46c043e77105d1d2f7e81f6e0d98ca1781",
+          "7985d8d5db97aaa0f7f3162b76487bef2fbc3b71bc2684b39efaaad131faf565",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1057,9 +1057,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 44364,
+        expectedLength: 44692,
         expectedSha256:
-          "78275333652559057eeeff7893755af4a77b92105ddffa14e73754b613a3eb82",
+          "57acc186041ab63a3458e8400361298198a413e52227e4e49216c7a5adcd22b7",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1072,9 +1072,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 44355,
+        expectedLength: 44683,
         expectedSha256:
-          "602c41c153a18ab7b492fd0daae626004a59dd790018246ba32293717fe730ae",
+          "b2c77689bc6426f0c01588e5ce38b16d7d196916cec0e366bf1ff45a1f43d34b",
       },
     ];
 
@@ -1187,5 +1187,29 @@ describe("buildChartCss (#205)", () => {
     expect(cardIdx).toBeGreaterThan(-1);
     expect(chartIdx).toBeGreaterThan(cardIdx);
     expect(fullCss).toContain(`    ${cardCss}\n\n    ${chartCss}`);
+  });
+});
+
+describe("KaTeX display containment CSS (#243)", () => {
+  it("constrains .katex-display horizontally while keeping vertical overflow visible and inline math untouched", () => {
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const displayMatch = css.match(/\.katex-display \{[\s\S]*?\n    \}/);
+    expect(displayMatch).not.toBeNull();
+    const displayRule = displayMatch![0];
+
+    expect(displayRule).toContain("max-width: 100%;");
+    expect(displayRule).toContain("overflow-x: hidden;");
+    expect(displayRule).toContain("overflow-x: clip;");
+    expect(displayRule).toContain("overflow-y: visible;");
+    expect(displayRule).toContain("break-inside: avoid;");
+    expect(displayRule).toContain("page-break-inside: avoid;");
+
+    const innerMatch = css.match(/\.katex-display > \.katex \{[\s\S]*?\n    \}/);
+    expect(innerMatch).not.toBeNull();
+    expect(innerMatch![0]).toContain("max-width: 100%;");
+
+    // インライン数式（単独 .katex）には上書きスタイルを当てないこと
+    expect(css).not.toMatch(/(?<!\.katex-display > )\.katex \{/);
   });
 });
