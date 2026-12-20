@@ -3,6 +3,9 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 import { clear, get, keys, set } from "idb-keyval";
 import {
   formatLocalIsoDate,
+  parsePendingDocumentBackup,
+  PENDING_DOC_BACKUP_STORAGE_KEY,
+  shouldApplyPendingDocumentBackup,
   useIndexedDbStorage,
 } from "@/hooks/useIndexedDbStorage";
 
@@ -14,6 +17,7 @@ describe("useIndexedDbStorage", () => {
 
   beforeEach(async () => {
     await clear();
+    window.localStorage.clear();
     Object.defineProperty(window.navigator, "language", {
       configurable: true,
       value: "ja-JP",
@@ -395,5 +399,240 @@ describe("useIndexedDbStorage", () => {
     const savedBeforeSwitch = await get<{ markdown: string }>(`mdpub:doc:${doc2Id}`);
     expect(savedBeforeSwitch?.markdown).toBe(edit5);
     expect(result.current.activeDocId).toBe(doc1Id);
+  });
+
+  it("validates pending document backup payloads and decides recovery safely (#244)", () => {
+    const validDoc = {
+      id: "doc_1",
+      title: "テスト",
+      markdown: "# Hello",
+      updatedAt: 2000,
+      assetSizes: { "asset:a": 128 },
+    };
+
+    expect(
+      parsePendingDocumentBackup(
+        JSON.stringify({ docId: "doc_1", doc: validDoc })
+      )
+    ).toEqual({ docId: "doc_1", doc: validDoc });
+
+    // assetSizes が不正な場合は空オブジェクトへ安全にフォールバック
+    expect(
+      parsePendingDocumentBackup(
+        JSON.stringify({
+          docId: "doc_1",
+          doc: { ...validDoc, assetSizes: { bad: -1 } },
+        })
+      )
+    ).toEqual({ docId: "doc_1", doc: { ...validDoc, assetSizes: {} } });
+
+    // 不正入力は null を返す
+    expect(parsePendingDocumentBackup(null)).toBeNull();
+    expect(parsePendingDocumentBackup("{invalid json")).toBeNull();
+    expect(
+      parsePendingDocumentBackup(
+        JSON.stringify({ docId: "doc_1", doc: { ...validDoc, id: "other" } })
+      )
+    ).toBeNull();
+    expect(
+      parsePendingDocumentBackup(
+        JSON.stringify({ docId: "doc_1", doc: { ...validDoc, updatedAt: null } })
+      )
+    ).toBeNull();
+
+    // 復元可否の判定
+    const backup = { docId: "doc_1", doc: validDoc };
+    expect(shouldApplyPendingDocumentBackup(backup, undefined)).toBe(false);
+    expect(
+      shouldApplyPendingDocumentBackup(backup, {
+        ...validDoc,
+        updatedAt: 2500,
+      })
+    ).toBe(false);
+    expect(shouldApplyPendingDocumentBackup(backup, { ...validDoc })).toBe(
+      false
+    );
+    expect(
+      shouldApplyPendingDocumentBackup(backup, {
+        ...validDoc,
+        markdown: "# Old",
+        updatedAt: 1500,
+      })
+    ).toBe(true);
+    expect(
+      shouldApplyPendingDocumentBackup(backup, {
+        ...validDoc,
+        markdown: "# SameTimestampOld",
+        updatedAt: 2000,
+      })
+    ).toBe(true);
+  });
+
+  it("flushes debounced edits immediately on pagehide and visibilitychange(hidden) before 500ms (#244)", async () => {
+    const { result, unmount } = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    const docId = result.current.activeDocId;
+    const editedOnPageHide =
+      '---\ntitle: "リロード前"\npage_size: "B5"\norientation: "landscape"\n---\n\n直前編集';
+
+    act(() => {
+      result.current.setMarkdown(editedOnPageHide);
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    await waitFor(async () => {
+      const stored = await get<{ markdown: string }>(`mdpub:doc:${docId}`);
+      expect(stored?.markdown).toBe(editedOnPageHide);
+    });
+    await waitFor(() =>
+      expect(
+        window.localStorage.getItem(PENDING_DOC_BACKUP_STORAGE_KEY)
+      ).toBeNull()
+    );
+
+    const editedOnHidden =
+      '---\ntitle: "タブ切替前"\npage_size: "A5"\n---\n\nバックグラウンド保存';
+    const originalVisibility = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState"
+    );
+    try {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "hidden",
+      });
+      act(() => {
+        result.current.setMarkdown(editedOnHidden);
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, "visibilityState", originalVisibility);
+      } else {
+        delete (document as unknown as Record<string, unknown>).visibilityState;
+      }
+    }
+
+    await waitFor(async () => {
+      const stored = await get<{ markdown: string }>(`mdpub:doc:${docId}`);
+      expect(stored?.markdown).toBe(editedOnHidden);
+    });
+
+    unmount();
+    const remounted = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(remounted.result.current.isLoaded).toBe(true));
+    expect(remounted.result.current.markdown).toBe(editedOnHidden);
+  });
+
+  it("recovers pending edits from synchronous localStorage backup when IndexedDB write did not complete before reload (#244)", async () => {
+    const { result, unmount } = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    const docId = result.current.activeDocId;
+    const savedDoc = await get<{
+      id: string;
+      title: string;
+      markdown: string;
+      updatedAt: number;
+      assetSizes: Record<string, number>;
+    }>(`mdpub:doc:${docId}`);
+    expect(savedDoc).toBeDefined();
+    unmount();
+
+    // ブラウザ離脱で非同期 IndexedDB 書込みが中断され、同期 localStorage バックアップのみ残った状態を再現
+    const recoveredMarkdown =
+      '---\ntitle: "同期退避リカバリ"\npage_size: "B5"\n---\n\n500ms未満リロードでも保持';
+    const backupPayload = {
+      docId,
+      doc: {
+        ...savedDoc!,
+        title: "同期退避リカバリ",
+        markdown: recoveredMarkdown,
+        updatedAt: savedDoc!.updatedAt + 100,
+      },
+    };
+    window.localStorage.setItem(
+      PENDING_DOC_BACKUP_STORAGE_KEY,
+      JSON.stringify(backupPayload)
+    );
+
+    const remounted = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(remounted.result.current.isLoaded).toBe(true));
+
+    expect(remounted.result.current.markdown).toBe(recoveredMarkdown);
+    const persisted = await get<{ markdown: string }>(`mdpub:doc:${docId}`);
+    expect(persisted?.markdown).toBe(recoveredMarkdown);
+    expect(
+      window.localStorage.getItem(PENDING_DOC_BACKUP_STORAGE_KEY)
+    ).toBeNull();
+  });
+
+  it("triggers beforeunload confirmation only when synchronous backup fails while unsaved changes exist (#244)", async () => {
+    const { result } = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    // 通常時（同期バックアップ成功）: beforeunload ダイアログでブロックしない
+    act(() => {
+      result.current.setMarkdown('---\ntitle: "通常離脱"\n---\n\n内容A');
+    });
+    const normalEvent = new Event("beforeunload", { cancelable: true });
+    act(() => {
+      window.dispatchEvent(normalEvent);
+    });
+    expect(normalEvent.defaultPrevented).toBe(false);
+
+    // 同期バックアップが例外で失敗する場合のみ beforeunload で確認ダイアログを要求する
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("QuotaExceededError");
+      });
+    try {
+      act(() => {
+        result.current.setMarkdown('---\ntitle: "退避失敗"\n---\n\n内容B');
+      });
+      const failedBackupEvent = new Event("beforeunload", { cancelable: true });
+      act(() => {
+        window.dispatchEvent(failedBackupEvent);
+      });
+      expect(failedBackupEvent.defaultPrevented).toBe(true);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("clears pending backup when deleting a document so deleted content does not resurrect (#244)", async () => {
+    const { result, unmount } = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    const firstDocId = result.current.activeDocId;
+    window.localStorage.setItem(
+      PENDING_DOC_BACKUP_STORAGE_KEY,
+      JSON.stringify({
+        docId: firstDocId,
+        doc: {
+          id: firstDocId,
+          title: "削除予定",
+          markdown: "# Should not resurrect",
+          updatedAt: Date.now() + 1000,
+          assetSizes: {},
+        },
+      })
+    );
+
+    await act(async () => {
+      await result.current.deleteDocument(firstDocId);
+    });
+    expect(
+      window.localStorage.getItem(PENDING_DOC_BACKUP_STORAGE_KEY)
+    ).toBeNull();
+
+    unmount();
+    const remounted = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(remounted.result.current.isLoaded).toBe(true));
+    expect(remounted.result.current.markdown).not.toContain(
+      "Should not resurrect"
+    );
   });
 });

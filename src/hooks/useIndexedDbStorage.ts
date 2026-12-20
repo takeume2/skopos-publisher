@@ -21,6 +21,7 @@ const KEY_ACTIVE_DOC_ID = "mdpub:active_doc_id:v1";
 const KEY_MIGRATED_V2 = "mdpub:migrated_v2:v1";
 const KEY_PREFS = "mdpub:prefs:v1";
 const KEY_SHARED_META = "mdpub:shared_meta:v1";
+export const PENDING_DOC_BACKUP_STORAGE_KEY = "mdpub:pending_doc_backup:v1";
 
 const LEGACY_KEY_MARKDOWN = "mdpub:markdown:v1";
 const LEGACY_KEY_ASSETS = "mdpub:assets:v1";
@@ -57,6 +58,138 @@ export interface StoredDocument {
   markdown: string;
   updatedAt: number;
   assetSizes: Record<string, number>;
+}
+
+export interface PendingDocumentSave {
+  docId: string;
+  doc: StoredDocument;
+}
+
+function isValidAssetSizes(value: unknown): value is Record<string, number> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  return Object.values(value).every(
+    (size) => typeof size === "number" && Number.isFinite(size) && size >= 0
+  );
+}
+
+export function parsePendingDocumentBackup(
+  raw: string | null
+): PendingDocumentSave | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const candidate = parsed as Record<string, unknown>;
+    if (typeof candidate.docId !== "string" || candidate.docId.length === 0) {
+      return null;
+    }
+    const doc = candidate.doc;
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+      return null;
+    }
+    const docRecord = doc as Record<string, unknown>;
+    if (
+      docRecord.id !== candidate.docId ||
+      typeof docRecord.title !== "string" ||
+      typeof docRecord.markdown !== "string" ||
+      typeof docRecord.updatedAt !== "number" ||
+      !Number.isFinite(docRecord.updatedAt)
+    ) {
+      return null;
+    }
+    const assetSizes = isValidAssetSizes(docRecord.assetSizes)
+      ? { ...docRecord.assetSizes }
+      : {};
+    return {
+      docId: candidate.docId,
+      doc: {
+        id: docRecord.id,
+        title: docRecord.title,
+        markdown: docRecord.markdown,
+        updatedAt: docRecord.updatedAt,
+        assetSizes,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function shouldApplyPendingDocumentBackup(
+  backup: PendingDocumentSave,
+  existingDoc: StoredDocument | undefined
+): boolean {
+  if (!existingDoc) return false;
+  if (backup.doc.updatedAt < existingDoc.updatedAt) return false;
+  if (
+    backup.doc.updatedAt === existingDoc.updatedAt &&
+    backup.doc.markdown === existingDoc.markdown &&
+    backup.doc.title === existingDoc.title
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function readPendingDocumentBackup(): PendingDocumentSave | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return parsePendingDocumentBackup(
+      window.localStorage.getItem(PENDING_DOC_BACKUP_STORAGE_KEY)
+    );
+  } catch {
+    return null;
+  }
+}
+
+function writePendingDocumentBackup(pending: PendingDocumentSave): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    window.localStorage.setItem(
+      PENDING_DOC_BACKUP_STORAGE_KEY,
+      JSON.stringify(pending)
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearPendingDocumentBackup(filter?: {
+  docId: string;
+  doc?: StoredDocument;
+}): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (!filter) {
+      window.localStorage.removeItem(PENDING_DOC_BACKUP_STORAGE_KEY);
+      return;
+    }
+    const existing = readPendingDocumentBackup();
+    if (!existing) {
+      window.localStorage.removeItem(PENDING_DOC_BACKUP_STORAGE_KEY);
+      return;
+    }
+    if (existing.docId !== filter.docId) return;
+    if (!filter.doc) {
+      window.localStorage.removeItem(PENDING_DOC_BACKUP_STORAGE_KEY);
+      return;
+    }
+    const isSuperseded =
+      existing.doc.updatedAt < filter.doc.updatedAt ||
+      (existing.doc.updatedAt === filter.doc.updatedAt &&
+        existing.doc.markdown === filter.doc.markdown &&
+        existing.doc.title === filter.doc.title);
+    if (isSuperseded) {
+      window.localStorage.removeItem(PENDING_DOC_BACKUP_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors (e.g. restricted storage policy)
+  }
 }
 
 export interface DocumentSummary {
@@ -295,10 +428,9 @@ export function useIndexedDbStorage() {
   const [storageError, setStorageError] = useState<string | null>(null);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSaveRef = useRef<{
-    docId: string;
-    doc: StoredDocument;
-  } | null>(null);
+  const pendingSaveRef = useRef<PendingDocumentSave | null>(null);
+  const inFlightSaveRef = useRef<PendingDocumentSave | null>(null);
+  const isMountedRef = useRef<boolean>(true);
   const titleCacheRef = useRef<{
     docId: string;
     locale: Locale;
@@ -483,6 +615,25 @@ export function useIndexedDbStorage() {
 
         if (!active) return;
 
+        const pendingBackup = readPendingDocumentBackup();
+        if (pendingBackup) {
+          const existingDoc = loadedDocs[pendingBackup.docId];
+          if (shouldApplyPendingDocumentBackup(pendingBackup, existingDoc)) {
+            const restoredDoc: StoredDocument = {
+              ...pendingBackup.doc,
+              assetSizes: pendingBackup.doc.assetSizes,
+            };
+            loadedDocs[pendingBackup.docId] = restoredDoc;
+            await set(`${KEY_PREFIX_DOC}${pendingBackup.docId}`, restoredDoc);
+          }
+          clearPendingDocumentBackup({
+            docId: pendingBackup.docId,
+            doc: pendingBackup.doc,
+          });
+        }
+
+        if (!active) return;
+
         const sortedIds = Object.values(loadedDocs)
           .sort((a, b) => b.updatedAt - a.updatedAt)
           .map((d) => d.id);
@@ -520,6 +671,32 @@ export function useIndexedDbStorage() {
     };
   }, [commitDocuments, handleStorageError, loadDocAssetsFromDb]);
 
+  const persistDocument = useCallback(
+    async (pending: PendingDocumentSave, errorContext: string) => {
+      inFlightSaveRef.current = pending;
+      try {
+        await set(`${KEY_PREFIX_DOC}${pending.docId}`, pending.doc);
+        clearPendingDocumentBackup({ docId: pending.docId, doc: pending.doc });
+        if (
+          isMountedRef.current &&
+          !pendingSaveRef.current &&
+          inFlightSaveRef.current === pending
+        ) {
+          setSaveStatus("saved");
+        }
+      } catch (err) {
+        if (isMountedRef.current) {
+          handleStorageError(err, errorContext);
+        }
+      } finally {
+        if (inFlightSaveRef.current === pending) {
+          inFlightSaveRef.current = null;
+        }
+      }
+    },
+    [handleStorageError]
+  );
+
   const flushPendingSave = useCallback(async () => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -529,15 +706,55 @@ export function useIndexedDbStorage() {
     pendingSaveRef.current = null;
     if (!pending) return;
 
-    try {
-      await set(`${KEY_PREFIX_DOC}${pending.docId}`, pending.doc);
-      if (!pendingSaveRef.current) {
-        setSaveStatus("saved");
-      }
-    } catch (err) {
-      handleStorageError(err, "Failed to flush pending document save");
+    await persistDocument(pending, "Failed to flush pending document save");
+  }, [persistDocument]);
+
+  const flushPendingSaveForLifecycle = useCallback((): boolean => {
+    const unsaved = pendingSaveRef.current ?? inFlightSaveRef.current;
+    if (!unsaved) return true;
+
+    const backedUp = writePendingDocumentBackup(unsaved);
+    if (pendingSaveRef.current) {
+      void flushPendingSave();
     }
-  }, [handleStorageError]);
+    return backedUp;
+  }, [flushPendingSave]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushPendingSaveForLifecycle();
+      }
+    };
+    const handlePageHide = () => {
+      flushPendingSaveForLifecycle();
+    };
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      const hasUnsaved = Boolean(
+        pendingSaveRef.current ?? inFlightSaveRef.current
+      );
+      if (!hasUnsaved) return;
+
+      const backedUp = flushPendingSaveForLifecycle();
+      if (!backedUp) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("beforeunload", handleBeforeUnload);
+
+    return () => {
+      isMountedRef.current = false;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      flushPendingSaveForLifecycle();
+    };
+  }, [flushPendingSaveForLifecycle]);
 
   const activeDocument = documents[activeDocId];
   const markdown = activeDocument?.markdown ?? getSampleMarkdown(prefs.locale);
@@ -629,22 +846,15 @@ export function useIndexedDbStorage() {
 
       pendingSaveRef.current = { docId: activeDocId, doc: updatedDoc };
 
-      saveTimerRef.current = setTimeout(async () => {
+      saveTimerRef.current = setTimeout(() => {
         const pending = pendingSaveRef.current;
         pendingSaveRef.current = null;
         saveTimerRef.current = null;
         if (!pending) return;
-        try {
-          await set(`${KEY_PREFIX_DOC}${pending.docId}`, pending.doc);
-          if (!pendingSaveRef.current) {
-            setSaveStatus("saved");
-          }
-        } catch (err) {
-          handleStorageError(err, "Failed to save document to IndexedDB");
-        }
+        void persistDocument(pending, "Failed to save document to IndexedDB");
       }, 500);
     },
-    [activeDocId, commitDocuments, handleStorageError]
+    [activeDocId, commitDocuments, persistDocument]
   );
 
   const switchDocument = useCallback(
@@ -861,6 +1071,7 @@ export function useIndexedDbStorage() {
       } else {
         await flushPendingSave();
       }
+      clearPendingDocumentBackup({ docId: targetDocId });
 
       try {
         const allKeys = await keys();
@@ -926,6 +1137,7 @@ export function useIndexedDbStorage() {
       saveTimerRef.current = null;
     }
     pendingSaveRef.current = null;
+    clearPendingDocumentBackup();
 
     try {
       const allKeys = await keys();

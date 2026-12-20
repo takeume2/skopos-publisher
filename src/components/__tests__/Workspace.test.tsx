@@ -6,6 +6,7 @@ import type { EditorTransformRequest } from "../EditorPane";
 
 let initialMarkdown = "";
 let initialLocale: "ja" | "en" = "ja";
+const mockFlushPendingSave = vi.fn(async () => {});
 
 vi.mock("@/hooks/useIndexedDbStorage", () => ({
   useIndexedDbStorage: () => {
@@ -26,6 +27,7 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
       activeDocId: "doc-1",
       markdown,
       setMarkdown,
+      flushPendingSave: mockFlushPendingSave,
       assets: {},
       saveStatus: "saved" as const,
       prefs,
@@ -667,6 +669,21 @@ describe("Workspace badge autoconvert preview UI and apply/undo", () => {
       // resolveBadgeReplacementChanges が null を返し、オフセットずれで本文を壊さない
       expect(editor.value).toBe(mutated);
       expect(dispatchedEditRequests).toHaveLength(0);
+    });
+  });
+
+  describe("page lifecycle save flush (#244)", () => {
+    it("flushes pending saves on pagehide and beforeunload", () => {
+      mockFlushPendingSave.mockClear();
+      initialMarkdown = "# Flush test";
+
+      render(<Workspace />);
+
+      window.dispatchEvent(new Event("pagehide"));
+      expect(mockFlushPendingSave).toHaveBeenCalledTimes(1);
+
+      window.dispatchEvent(new Event("beforeunload"));
+      expect(mockFlushPendingSave).toHaveBeenCalledTimes(2);
     });
   });
 });
