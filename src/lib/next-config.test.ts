@@ -63,3 +63,17 @@ describe("GitHub Pages static export assets", () => {
     expect(fs.existsSync(nojekyllPath)).toBe(true);
   });
 });
+
+describe("App Router favicon metadata asset", () => {
+  it("provides a valid SVG icon at src/app/icon.svg so browsers do not 404 on /favicon.ico", () => {
+    const iconPath = path.resolve(process.cwd(), "src/app/icon.svg");
+    expect(fs.existsSync(iconPath)).toBe(true);
+
+    const svg = fs.readFileSync(iconPath, "utf8");
+    expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+    expect(svg).toMatch(/viewBox="0 0 \d+ \d+"/);
+    expect(svg).toMatch(/width="\d+"/);
+    expect(svg).toMatch(/height="\d+"/);
+    expect(svg).toContain("</svg>");
+  });
+});
