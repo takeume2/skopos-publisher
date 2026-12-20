@@ -1697,10 +1697,21 @@ export function buildPagedMediaCss(
       min-height: 1.55em;
     }
 
+    /* 幅の広い KaTeX ディスプレイ数式（行列・長い分数など）がページ右端を突き抜けたり
+       Paged.js の水平 overflow 判定を誤発火させたりしないよう水平方向を安全に収容する。
+       overflow-y は visible を維持し、背の高い積分記号や添字の上下クリップを避ける */
     .katex-display {
       margin: 4mm 0;
+      max-width: 100%;
+      overflow-x: hidden;
+      overflow-x: clip;
+      overflow-y: visible;
       break-inside: avoid;
       page-break-inside: avoid;
+    }
+
+    .katex-display > .katex {
+      max-width: 100%;
     }
 
     .footnotes {
