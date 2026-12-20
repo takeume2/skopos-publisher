@@ -334,6 +334,7 @@ export function Workspace() {
   const {
     markdown,
     setMarkdown,
+    flushPendingSave,
     activeDocId,
     documentList,
     sharedAssetList,
@@ -387,6 +388,8 @@ export function Workspace() {
   const isPreparingPrintRef = useRef<boolean>(false);
   const isExportingDocxRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
+  const flushPendingSaveRef = useRef(flushPendingSave);
+  flushPendingSaveRef.current = flushPendingSave;
   const jumpRequestSeqRef = useRef<number>(0);
   const editRequestSeqRef = useRef<number>(0);
   const restoreNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -732,12 +735,16 @@ export function Workspace() {
     const notifyParentDisconnected = () => {
       postPreviewMessage({ type: "parent-disconnected", sessionId });
     };
-    window.addEventListener("pagehide", notifyParentDisconnected);
-    window.addEventListener("beforeunload", notifyParentDisconnected);
+    const handlePageLeave = () => {
+      void flushPendingSaveRef.current?.();
+      notifyParentDisconnected();
+    };
+    window.addEventListener("pagehide", handlePageLeave);
+    window.addEventListener("beforeunload", handlePageLeave);
 
     return () => {
-      window.removeEventListener("pagehide", notifyParentDisconnected);
-      window.removeEventListener("beforeunload", notifyParentDisconnected);
+      window.removeEventListener("pagehide", handlePageLeave);
+      window.removeEventListener("beforeunload", handlePageLeave);
       notifyParentDisconnected();
       channel?.removeEventListener("message", handleChannelMessage);
       channel?.close();
