@@ -547,6 +547,7 @@ export const JA_DICTIONARY: LocaleDictionary = {
     tocHeading: "目次",
     tocAria: "目次",
     tocEmpty: "見出し（H1〜H{depth}）が見つかりません。",
+    footnoteLabel: "脚注",
     chartTotal: "合計",
     colorbarTotal: "計 {total}",
     unresolvedPlaceholderHint: "画像をドロップして復元",
