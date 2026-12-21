@@ -181,12 +181,6 @@ export interface LocaleDictionary {
     enableBackCover: string;
     backCoverText: string;
     backCoverBgImage: string;
-    sectionHeaderFooter: string;
-    insertChipHint: string;
-    headerLeft: string;
-    headerRight: string;
-    footerLeft: string;
-    footerRight: string;
     logoImageLabel: string;
     logoPosition: string;
     logoPosCoverAndHeader: string;

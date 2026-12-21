@@ -75,7 +75,6 @@ interface DocumentSettingsDrawerProps {
 type SettingsSectionId =
   | "basic"
   | "pageStructure"
-  | "headerFooter"
   | "theme"
   | "confidential"
   | "filename";
@@ -83,20 +82,10 @@ type SettingsSectionId =
 const SETTINGS_SECTION_ORDER: readonly SettingsSectionId[] = [
   "basic",
   "pageStructure",
-  "headerFooter",
   "theme",
   "confidential",
   "filename",
 ];
-
-const VARIABLE_CHIPS = [
-  "{title}",
-  "{date}",
-  "{author}",
-  "{recipient}",
-  "{page}",
-  "{pages}",
-] as const;
 
 const CONFIDENTIAL_LABEL_PRESETS_JA = [
   "CONFIDENTIAL",
@@ -318,9 +307,6 @@ export const DocumentSettingsDrawer = React.memo(
   const { locale, dict, format } = useI18n();
   const st = dict.settings;
 
-  const [focusedField, setFocusedField] = useState<
-    "header_left" | "header_right" | "footer_left" | "footer_right"
-  >("header_left");
   const [copiedTarget, setCopiedTarget] = useState<"pdf" | "md" | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -419,11 +405,6 @@ export const DocumentSettingsDrawer = React.memo(
       font_size: 10,
       line_height: getDefaultLineHeight(resolvedDocLang),
     });
-  };
-
-  const handleInsertChip = (chip: string) => {
-    const current = frontmatter[focusedField] || "";
-    updateField(focusedField, current ? `${current} ${chip}` : chip);
   };
 
   const resolvedLogoSrc = frontmatter.logo
@@ -601,7 +582,7 @@ export const DocumentSettingsDrawer = React.memo(
         </details>
             ),
 
-            // 5. 機密表示・透かし設定
+            // 4. 機密表示・透かし設定
             confidential: (
         <details className="mdpub-settings-details">
           <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
@@ -701,7 +682,7 @@ export const DocumentSettingsDrawer = React.memo(
         </details>
             ),
 
-            // 6. 出力ファイル名規則・ガイド
+            // 5. 出力ファイル名規則・ガイド
             filename: (
         <details className="mdpub-settings-details">
           <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
@@ -922,7 +903,7 @@ export const DocumentSettingsDrawer = React.memo(
         </details>
             ),
 
-            // 4. デザインテーマ & カスタマイズ
+            // 3. デザインテーマ & カスタマイズ
             theme: (
         <details className="mdpub-settings-details">
           <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
@@ -1299,95 +1280,8 @@ export const DocumentSettingsDrawer = React.memo(
                 </div>
               )}
             </div>
-          </div>
-        </details>
-            ),
 
-            // 3. ヘッダー・フッター・ロゴ
-            headerFooter: (
-        <details className="mdpub-settings-details">
-          <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
-            <span className="flex items-center gap-2">
-              <ImagePlus className="h-3.5 w-3.5 text-sky-400" />
-              {st.sectionHeaderFooter}
-            </span>
-            <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
-          </summary>
-
-          <div className="space-y-3 px-4 pb-6 pt-1">
-            <div>
-              <div className="mb-1 text-[11px] text-slate-400">
-                {st.insertChipHint}
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {VARIABLE_CHIPS.map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => handleInsertChip(chip)}
-                    className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 hover:bg-slate-700"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  {st.headerLeft}
-                </label>
-                <input
-                  type="text"
-                  value={frontmatter.header_left}
-                  onFocus={() => setFocusedField("header_left")}
-                  onChange={(e) => updateField("header_left", e.target.value)}
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  {st.headerRight}
-                </label>
-                <input
-                  type="text"
-                  value={frontmatter.header_right}
-                  onFocus={() => setFocusedField("header_right")}
-                  onChange={(e) => updateField("header_right", e.target.value)}
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  {st.footerLeft}
-                </label>
-                <input
-                  type="text"
-                  value={frontmatter.footer_left}
-                  onFocus={() => setFocusedField("footer_left")}
-                  onChange={(e) => updateField("footer_left", e.target.value)}
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  {st.footerRight}
-                </label>
-                <input
-                  type="text"
-                  value={frontmatter.footer_right}
-                  onFocus={() => setFocusedField("footer_right")}
-                  onChange={(e) => updateField("footer_right", e.target.value)}
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2 pt-1">
+            <div className="space-y-2 border-t border-slate-800/80 pt-2.5">
               <ImageDropField
                 label={st.logoImageLabel}
                 value={frontmatter.logo}
@@ -1401,15 +1295,19 @@ export const DocumentSettingsDrawer = React.memo(
               />
 
               <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
+                <label
+                  htmlFor="logo-position-select"
+                  className="mb-1 block text-[11px] text-slate-400"
+                >
                   {st.logoPosition}
                 </label>
                 <select
+                  id="logo-position-select"
                   value={frontmatter.logo_position}
                   onChange={(e) =>
                     updateField("logo_position", e.target.value as LogoPosition)
                   }
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white"
+                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 >
                   <option value="cover-and-header">
                     {st.logoPosCoverAndHeader}
