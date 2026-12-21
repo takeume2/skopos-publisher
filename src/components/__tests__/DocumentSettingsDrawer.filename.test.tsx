@@ -2,7 +2,10 @@ import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import { DocumentSettingsDrawer } from "@/components/DocumentSettingsDrawer";
-import { DEFAULT_FILENAME_TEMPLATE } from "@/lib/export-filename";
+import {
+  buildExportFilename,
+  DEFAULT_FILENAME_TEMPLATE,
+} from "@/lib/export-filename";
 import { DEFAULT_FRONTMATTER } from "@/types/document";
 
 afterEach(() => {
@@ -10,109 +13,115 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("DocumentSettingsDrawer export filename section (#10)", () => {
-  it("renders PDF/MD filename previews, switches presets, inserts variable chips, and resets to default", () => {
-    const onChangeFilenameTemplate = vi.fn();
+describe("DocumentSettingsDrawer export section (#10, #263)", () => {
+  it("omits filename template controls while keeping print notice and preflight settings intact (#263)", () => {
+    const onChangeSkipPrintHeaderFooterNotice = vi.fn();
+    const onChangeEnablePreflightCheck = vi.fn();
+    const onChangePreflightNgWords = vi.fn();
 
-    const { rerender } = render(
+    const { container } = render(
       <DocumentSettingsDrawer
         isOpen={true}
         onClose={vi.fn()}
         frontmatter={DEFAULT_FRONTMATTER}
         assets={{}}
-        filenameTemplate={DEFAULT_FILENAME_TEMPLATE}
-        onChangeFilenameTemplate={onChangeFilenameTemplate}
-        exportFilenamePreview={{
-          pdf: "20261126_文書タイトル_CONFIDENTIAL.pdf",
-          md: "20261126_文書タイトル_CONFIDENTIAL.md",
-        }}
+        skipPrintHeaderFooterNotice={false}
+        onChangeSkipPrintHeaderFooterNotice={
+          onChangeSkipPrintHeaderFooterNotice
+        }
+        enablePreflightCheck={true}
+        onChangeEnablePreflightCheck={onChangeEnablePreflightCheck}
+        preflightNgWords="ProjectX"
+        onChangePreflightNgWords={onChangePreflightNgWords}
         onChangeFrontmatter={vi.fn()}
         onSaveAsset={vi.fn().mockResolvedValue(undefined)}
         onRemoveAsset={vi.fn().mockResolvedValue(undefined)}
       />
     );
 
+    const exportSection = screen.getByText("出力ファイル名").closest("details")!;
+
+    // 廃止されたファイル名テンプレート設定 UI 一式が表示されないこと
+    expect(container.querySelector("#export-filename-template-input")).toBeNull();
     expect(
-      screen.getByTestId("export-filename-preview-pdf").textContent
-    ).toBe("20261126_文書タイトル_CONFIDENTIAL.pdf");
+      within(exportSection).queryByRole("button", { name: /タイトルのみ/ })
+    ).toBeNull();
     expect(
-      screen.getByTestId("export-filename-preview-md").textContent
-    ).toBe("20261126_文書タイトル_CONFIDENTIAL.md");
+      within(exportSection).queryByRole("button", { name: /日付＋タイトル/ })
+    ).toBeNull();
+    expect(
+      within(exportSection).queryByRole("button", { name: "{recipient}" })
+    ).toBeNull();
+    expect(screen.queryByTestId("export-filename-preview-pdf")).toBeNull();
+    expect(screen.queryByTestId("export-filename-preview-md")).toBeNull();
+    expect(screen.queryByLabelText("PDFファイル名をコピー")).toBeNull();
+    expect(screen.queryByLabelText("MDファイル名をコピー")).toBeNull();
 
-    // プリセット切替
-    fireEvent.click(screen.getByRole("button", { name: /タイトルのみ/ }));
-    expect(onChangeFilenameTemplate).toHaveBeenCalledWith("{title}");
+    // 同セクション内の印刷案内・プリフライト設定が正常に動作すること
+    const printNoticeToggle = within(exportSection).getByLabelText(
+      "印刷前にヘッダー／フッター無効化の注意喚起を表示する"
+    ) as HTMLInputElement;
+    expect(printNoticeToggle.checked).toBe(true);
+    fireEvent.click(printNoticeToggle);
+    expect(onChangeSkipPrintHeaderFooterNotice).toHaveBeenCalledWith(true);
 
-    const filenameSection = screen.getByText("出力ファイル名").closest("details")!;
+    const preflightToggle = within(exportSection).getByLabelText(
+      "印刷前にプリフライトチェック（TBD・仮値・NGワード）を実行する"
+    ) as HTMLInputElement;
+    expect(preflightToggle.checked).toBe(true);
+    fireEvent.click(preflightToggle);
+    expect(onChangeEnablePreflightCheck).toHaveBeenCalledWith(false);
 
-    // 変数チップ挿入
-    onChangeFilenameTemplate.mockClear();
-    fireEvent.click(
-      within(filenameSection).getByRole("button", { name: "{recipient}" })
-    );
-    expect(onChangeFilenameTemplate).toHaveBeenCalledWith(
-      "{date}_{title}_{confidential}_{recipient}"
-    );
-
-    // カスタムテンプレート表示と標準に戻す
-    rerender(
-      <DocumentSettingsDrawer
-        isOpen={true}
-        onClose={vi.fn()}
-        frontmatter={DEFAULT_FRONTMATTER}
-        assets={{}}
-        filenameTemplate="{date}-{recipient}-{title}"
-        onChangeFilenameTemplate={onChangeFilenameTemplate}
-        exportFilenamePreview={{
-          pdf: "20261126-文書タイトル.pdf",
-          md: "20261126-文書タイトル.md",
-        }}
-        onChangeFrontmatter={vi.fn()}
-        onSaveAsset={vi.fn().mockResolvedValue(undefined)}
-        onRemoveAsset={vi.fn().mockResolvedValue(undefined)}
-      />
-    );
-
-    expect(screen.getByText("カスタム")).toBeTruthy();
-    onChangeFilenameTemplate.mockClear();
-    fireEvent.click(
-      within(filenameSection).getByRole("button", { name: "標準に戻す" })
-    );
-    expect(onChangeFilenameTemplate).toHaveBeenCalledWith(
-      DEFAULT_FILENAME_TEMPLATE
-    );
+    const ngWordsInput = within(exportSection).getByLabelText(
+      "カスタム NG ワード（改行・カンマ区切り）"
+    ) as HTMLTextAreaElement;
+    expect(ngWordsInput.value).toBe("ProjectX");
+    fireEvent.change(ngWordsInput, { target: { value: "InternalOnly" } });
+    expect(onChangePreflightNgWords).toHaveBeenCalledWith("InternalOnly");
   });
 
-  it("copies PDF and MD filenames to clipboard when copy buttons are clicked", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText },
-      configurable: true,
-    });
+  it("generates PDF, Markdown, and Word filenames using DEFAULT_FILENAME_TEMPLATE (#263)", () => {
+    const confidentialMd = [
+      "---",
+      'title: "報告書"',
+      'date: "2026-11-26"',
+      'confidential_mode: "strict"',
+      'confidential_label: "CONFIDENTIAL"',
+      "---",
+      "",
+      "# 概要",
+    ].join("\n");
 
-    render(
-      <DocumentSettingsDrawer
-        isOpen={true}
-        onClose={vi.fn()}
-        frontmatter={DEFAULT_FRONTMATTER}
-        assets={{}}
-        filenameTemplate={DEFAULT_FILENAME_TEMPLATE}
-        onChangeFilenameTemplate={vi.fn()}
-        exportFilenamePreview={{
-          pdf: "20261126_報告書_CONFIDENTIAL.pdf",
-          md: "20261126_報告書_CONFIDENTIAL.md",
-        }}
-        onChangeFrontmatter={vi.fn()}
-        onSaveAsset={vi.fn().mockResolvedValue(undefined)}
-        onRemoveAsset={vi.fn().mockResolvedValue(undefined)}
-      />
-    );
+    expect(
+      buildExportFilename(confidentialMd, "pdf", {
+        template: DEFAULT_FILENAME_TEMPLATE,
+      })
+    ).toBe("20261126_報告書_CONFIDENTIAL.pdf");
+    expect(
+      buildExportFilename(confidentialMd, "md", {
+        template: DEFAULT_FILENAME_TEMPLATE,
+      })
+    ).toBe("20261126_報告書_CONFIDENTIAL.md");
+    expect(
+      buildExportFilename(confidentialMd, "docx", {
+        template: DEFAULT_FILENAME_TEMPLATE,
+      })
+    ).toBe("20261126_報告書_CONFIDENTIAL.docx");
 
-    fireEvent.click(screen.getByLabelText("PDFファイル名をコピー"));
-    expect(writeText).toHaveBeenCalledWith("20261126_報告書_CONFIDENTIAL.pdf");
-
-    fireEvent.click(screen.getByLabelText("MDファイル名をコピー"));
-    expect(writeText).toHaveBeenCalledWith("20261126_報告書_CONFIDENTIAL.md");
+    const publicMd = [
+      "---",
+      'title: "公開ガイド"',
+      'date: "2026-11-26"',
+      'confidential_mode: "none"',
+      "---",
+      "",
+      "# 概要",
+    ].join("\n");
+    expect(
+      buildExportFilename(publicMd, "pdf", {
+        template: DEFAULT_FILENAME_TEMPLATE,
+      })
+    ).toBe("20261126_公開ガイド.pdf");
   });
 
   it("renders 5 settings sections in frequency-optimized order with top 2 open and bottom 3 collapsed, and applies auto-sizing class to textareas", () => {
@@ -122,8 +131,6 @@ describe("DocumentSettingsDrawer export filename section (#10)", () => {
         onClose={vi.fn()}
         frontmatter={{ ...DEFAULT_FRONTMATTER, back_cover: true }}
         assets={{}}
-        filenameTemplate={DEFAULT_FILENAME_TEMPLATE}
-        onChangeFilenameTemplate={vi.fn()}
         onChangeFrontmatter={vi.fn()}
         onSaveAsset={vi.fn().mockResolvedValue(undefined)}
         onRemoveAsset={vi.fn().mockResolvedValue(undefined)}

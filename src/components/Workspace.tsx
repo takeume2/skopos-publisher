@@ -20,6 +20,7 @@ import {
 import {
   buildExportFilename,
   buildExportFilenameBasename,
+  DEFAULT_FILENAME_TEMPLATE,
 } from "@/lib/export-filename";
 import {
   formatImageLimitMb,
@@ -327,7 +328,14 @@ function downloadBlobFile(filename: string, blob: Blob) {
   a.href = url;
   a.download = filename;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => {
+    if (
+      typeof URL !== "undefined" &&
+      typeof URL.revokeObjectURL === "function"
+    ) {
+      URL.revokeObjectURL(url);
+    }
+  }, 1000);
 }
 
 export function Workspace() {
@@ -548,29 +556,20 @@ export function Workspace() {
   const exportBasename = useMemo(
     () =>
       buildExportFilenameBasename(deferredMarkdown, {
-        template: prefs.filenameTemplate,
+        template: DEFAULT_FILENAME_TEMPLATE,
         fallbackFilename: importedFilename,
       }),
-    [deferredMarkdown, prefs.filenameTemplate, importedFilename]
-  );
-  const exportFilenamePreview = useMemo(
-    () => ({
-      pdf: `${exportBasename}.pdf`,
-      md: `${exportBasename}.md`,
-    }),
-    [exportBasename]
+    [deferredMarkdown, importedFilename]
   );
 
   const exportBasenameSourceRef = useRef({
     deferredMarkdown,
     exportBasename,
-    filenameTemplate: prefs.filenameTemplate,
     importedFilename,
   });
   exportBasenameSourceRef.current = {
     deferredMarkdown,
     exportBasename,
-    filenameTemplate: prefs.filenameTemplate,
     importedFilename,
   };
 
@@ -580,7 +579,7 @@ export function Workspace() {
       return src.exportBasename;
     }
     return buildExportFilenameBasename(markdownRef.current, {
-      template: src.filenameTemplate,
+      template: DEFAULT_FILENAME_TEMPLATE,
       fallbackFilename: src.importedFilename,
     });
   }, []);
@@ -1349,13 +1348,13 @@ export function Workspace() {
       const exported = await getExpandedMarkdownForDocRef.current(docId);
       if (exported) {
         const filename = buildExportFilename(exported.content, "md", {
-          template: prefs.filenameTemplate,
+          template: DEFAULT_FILENAME_TEMPLATE,
           fallbackFilename: docId === activeDocId ? importedFilename : null,
         });
         downloadMarkdownFile(filename, exported.content);
       }
     },
-    [activeDocId, importedFilename, prefs.filenameTemplate]
+    [activeDocId, importedFilename]
   );
 
   const handleExportMarkdown = useCallback(() => {
@@ -1513,7 +1512,6 @@ export function Workspace() {
     enablePreflightCheck: prefs.enablePreflightCheck,
     preflightNgWords: prefs.preflightNgWords,
     skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
-    filenameTemplate: prefs.filenameTemplate,
     importedFilename,
     locale: activeLocale,
   });
@@ -1523,7 +1521,6 @@ export function Workspace() {
     enablePreflightCheck: prefs.enablePreflightCheck,
     preflightNgWords: prefs.preflightNgWords,
     skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
-    filenameTemplate: prefs.filenameTemplate,
     importedFilename,
     locale: activeLocale,
   };
@@ -1545,7 +1542,7 @@ export function Workspace() {
         locale: input.locale,
       });
       const filename = buildExportFilename(input.markdown, "docx", {
-        template: input.filenameTemplate,
+        template: DEFAULT_FILENAME_TEMPLATE,
         fallbackFilename: input.importedFilename,
       });
       downloadBlobFile(filename, blob);
@@ -1659,10 +1656,6 @@ export function Workspace() {
 
   const handleCloseSettings = useCallback(() => {
     setIsSettingsOpen(false);
-  }, []);
-
-  const handleChangeFilenameTemplate = useCallback((nextTemplate: string) => {
-    void updatePrefsRef.current({ filenameTemplate: nextTemplate });
   }, []);
 
   const handleChangeSkipPrintHeaderFooterNotice = useCallback(
@@ -1926,9 +1919,6 @@ export function Workspace() {
             frontmatter={stableFrontmatter}
             assets={assets}
             sharedAssets={sharedAssetList}
-            filenameTemplate={prefs.filenameTemplate}
-            onChangeFilenameTemplate={handleChangeFilenameTemplate}
-            exportFilenamePreview={exportFilenamePreview}
             skipPrintHeaderFooterNotice={prefs.skipPrintHeaderFooterNotice}
             onChangeSkipPrintHeaderFooterNotice={
               handleChangeSkipPrintHeaderFooterNotice

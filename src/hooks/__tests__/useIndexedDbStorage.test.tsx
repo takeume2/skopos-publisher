@@ -692,4 +692,36 @@ describe("useIndexedDbStorage", () => {
     expect(flushed?.title).toBe("確定タイトル");
     expect(flushed?.markdown).toBe(sameTitleCompactMd);
   });
+
+  it("ignores legacy filenameTemplate key in persisted prefs and does not re-persist it (#263)", async () => {
+    await set("mdpub:prefs:v1", {
+      locale: "ja",
+      autoUpdate: false,
+      showMarginGuides: false,
+      layoutMode: "spread",
+      isSidebarOpen: false,
+      filenameTemplate: "{title}",
+      skipPrintHeaderFooterNotice: true,
+      enablePreflightCheck: false,
+      preflightNgWords: "SecretWord",
+    });
+
+    const { result } = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    expect(result.current.storageError).toBeNull();
+    expect(result.current.prefs.layoutMode).toBe("spread");
+    expect(result.current.prefs.skipPrintHeaderFooterNotice).toBe(true);
+    expect(result.current.prefs.preflightNgWords).toBe("SecretWord");
+    expect("filenameTemplate" in result.current.prefs).toBe(false);
+
+    await act(async () => {
+      await result.current.updatePrefs({ showMarginGuides: true });
+    });
+
+    const persistedPrefs = await get<Record<string, unknown>>("mdpub:prefs:v1");
+    expect(persistedPrefs?.showMarginGuides).toBe(true);
+    expect(persistedPrefs?.skipPrintHeaderFooterNotice).toBe(true);
+    expect(persistedPrefs && "filenameTemplate" in persistedPrefs).toBe(false);
+  });
 });

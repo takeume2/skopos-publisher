@@ -2,7 +2,6 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, act, waitFor } from "@testing-library/react";
 import { Workspace } from "@/components/Workspace";
-import { DEFAULT_FILENAME_TEMPLATE } from "@/lib/export-filename";
 import {
   PREVIEW_SESSION_STORAGE_KEY,
   PREVIEW_SYNC_CHANNEL_NAME,
@@ -25,7 +24,6 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
       showMarginGuides: false,
       layoutMode: "single" as "single" | "spread",
       isSidebarOpen: false,
-      filenameTemplate: DEFAULT_FILENAME_TEMPLATE,
       skipPrintHeaderFooterNotice: true,
       enablePreflightCheck: false,
       preflightNgWords: "",

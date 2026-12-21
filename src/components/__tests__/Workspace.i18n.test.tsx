@@ -1,7 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
-import { DEFAULT_FILENAME_TEMPLATE } from "@/lib/export-filename";
 import type { Locale } from "@/lib/i18n";
 
 let initialLocale: Locale = "ja";
@@ -17,7 +16,6 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
       showMarginGuides: false,
       layoutMode: "single" as "single" | "spread",
       isSidebarOpen: true,
-      filenameTemplate: DEFAULT_FILENAME_TEMPLATE,
       skipPrintHeaderFooterNotice: false,
       enablePreflightCheck: true,
       preflightNgWords: "",

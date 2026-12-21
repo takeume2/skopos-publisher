@@ -2,15 +2,11 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { Workspace } from "@/components/Workspace";
-import {
-  DEFAULT_FILENAME_TEMPLATE,
-  formatDateYYYYMMDD,
-} from "@/lib/export-filename";
+import { formatDateYYYYMMDD } from "@/lib/export-filename";
 
 const ORIGINAL_APP_TITLE = "Skopos Publisher — Markdown DTP & PDF Publishing";
 
 let mockMarkdown = "";
-let mockFilenameTemplate = DEFAULT_FILENAME_TEMPLATE;
 let mockSkipPrintHeaderFooterNotice = true;
 let mockEnablePreflightCheck = false;
 let mockPreflightNgWords = "";
@@ -53,9 +49,6 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
     const [assets, setAssetsState] = React.useState<Record<string, string>>(
       mockAssets
     );
-    const [filenameTemplate, setFilenameTemplate] = React.useState(
-      mockFilenameTemplate
-    );
     const [skipPrintHeaderFooterNotice, setSkipPrintHeaderFooterNotice] =
       React.useState(mockSkipPrintHeaderFooterNotice);
     const [enablePreflightCheck, setEnablePreflightCheck] = React.useState(
@@ -84,14 +77,10 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
     }, [markdown]);
     const updatePrefs = React.useCallback(
       async (patch: {
-        filenameTemplate?: string;
         skipPrintHeaderFooterNotice?: boolean;
         enablePreflightCheck?: boolean;
         preflightNgWords?: string;
       }) => {
-        if (typeof patch.filenameTemplate === "string") {
-          setFilenameTemplate(patch.filenameTemplate);
-        }
         if (typeof patch.skipPrintHeaderFooterNotice === "boolean") {
           setSkipPrintHeaderFooterNotice(patch.skipPrintHeaderFooterNotice);
         }
@@ -135,7 +124,6 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
         showMarginGuides: false,
         layoutMode: "single" as const,
         isSidebarOpen: false,
-        filenameTemplate,
         skipPrintHeaderFooterNotice,
         enablePreflightCheck,
         preflightNgWords,
@@ -187,7 +175,6 @@ vi.mock("@/components/PagedPreviewPane", () => ({
 describe("Workspace PDF print document.title & export filename handling (#19, #10)", () => {
   beforeEach(() => {
     document.title = ORIGINAL_APP_TITLE;
-    mockFilenameTemplate = DEFAULT_FILENAME_TEMPLATE;
     mockSkipPrintHeaderFooterNotice = true;
     mockEnablePreflightCheck = false;
     mockPreflightNgWords = "";
@@ -309,10 +296,10 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
     expect(document.title).toBe(ORIGINAL_APP_TITLE);
   });
 
-  it("applies the generated filename rule to .md export downloads and reflects template preset changes (#10)", async () => {
+  it("applies DEFAULT_FILENAME_TEMPLATE to .md and .docx export downloads and hides filename template UI (#10, #263)", async () => {
     const originalCreateObjectURL = URL.createObjectURL;
     const originalRevokeObjectURL = URL.revokeObjectURL;
-    const createObjectURLMock = vi.fn(() => "blob:mock-md");
+    const createObjectURLMock = vi.fn(() => "blob:mock-export");
     const revokeObjectURLMock = vi.fn();
 
     Object.defineProperty(URL, "createObjectURL", {
@@ -334,9 +321,9 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
     });
 
     try {
-      render(<Workspace />);
+      const { container } = render(<Workspace />);
 
-      // 標準プリセットでの .md 保存
+      // デフォルト形式での .md 保存
       fireEvent.click(screen.getByRole("button", { name: ".md保存" }));
       await waitFor(() => {
         expect(capturedDownload).toBe(
@@ -344,15 +331,25 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
         );
       });
 
-      // 設定ドロワーで「タイトルのみ」プリセットへ切り替えて再保存
-      fireEvent.click(screen.getByRole("button", { name: /タイトルのみ/ }));
-      fireEvent.click(screen.getByRole("button", { name: ".md保存" }));
+      // ファイル名テンプレート設定 UI が非表示であること
+      expect(container.querySelector("#export-filename-template-input")).toBeNull();
+      expect(screen.queryByRole("button", { name: /タイトルのみ/ })).toBeNull();
+
+      // デフォルト形式での Word (.docx) 出力
+      fireEvent.click(screen.getByRole("button", { name: "Word出力" }));
       await waitFor(() => {
-        expect(capturedDownload).toBe("セキュリティ監査報告書2026年度版.md");
+        expect(capturedDownload).toBe(
+          "20261114_セキュリティ監査報告書2026年度版_CONFIDENTIAL.docx"
+        );
       });
 
       expect(createObjectURLMock).toHaveBeenCalledTimes(2);
-      expect(revokeObjectURLMock).toHaveBeenCalledTimes(2);
+      await waitFor(
+        () => {
+          expect(revokeObjectURLMock).toHaveBeenCalledTimes(2);
+        },
+        { timeout: 2500 }
+      );
     } finally {
       Object.defineProperty(URL, "createObjectURL", {
         value: originalCreateObjectURL,
