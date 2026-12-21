@@ -9,11 +9,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { DEFAULT_FRONTMATTER } from "@/types/document";
+import { OFFSCREEN_PAGE_VISIBILITY_THRESHOLD } from "@/lib/paged-css";
 import {
   BASE_PREVIEW_DEBOUNCE_MS,
   MAX_PREVIEW_DEBOUNCE_MS,
   PagedPreviewPane,
   computePreviewDebounceMs,
+  needsNamedPageGridFlush,
   type PagedPreviewPaneHandle,
 } from "@/components/PagedPreviewPane";
 
@@ -1682,5 +1684,273 @@ describe("PagedPreviewPane dynamic debounce scheduling", () => {
     await waitFor(() =>
       expect(container.querySelector("#imm-p2")).not.toBeNull()
     );
+  });
+});
+
+describe("PagedPreviewPane preview visibility & named-page reflow optimization (#258)", () => {
+  beforeEach(() => {
+    previewQueue.length = 0;
+    activeScrollContainer = null;
+    document
+      .querySelectorAll(
+        "style[data-pagedjs-inserted-styles], style[data-paged-preview-visibility]"
+      )
+      .forEach((el) => el.remove());
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("needsNamedPageGridFlush targets only named pages requiring grid recalculation and excludes regular/zone body pages", () => {
+    const makeEl = (classes: string) => {
+      const el = document.createElement("div");
+      el.className = classes;
+      return el;
+    };
+
+    expect(needsNamedPageGridFlush(null)).toBe(false);
+    expect(needsNamedPageGridFlush(undefined)).toBe(false);
+    expect(needsNamedPageGridFlush(makeEl("pagedjs_page"))).toBe(false);
+    expect(
+      needsNamedPageGridFlush(
+        makeEl("pagedjs_page pagedjs_named_page pagedjs_zone-main_page")
+      )
+    ).toBe(false);
+    expect(
+      needsNamedPageGridFlush(
+        makeEl("pagedjs_page pagedjs_named_page pagedjs_zone-front_page")
+      )
+    ).toBe(false);
+    expect(
+      needsNamedPageGridFlush(
+        makeEl("pagedjs_page pagedjs_named_page pagedjs_zone-back_page")
+      )
+    ).toBe(false);
+
+    expect(
+      needsNamedPageGridFlush(
+        makeEl("pagedjs_page pagedjs_named_page pagedjs_cover_page")
+      )
+    ).toBe(true);
+    expect(
+      needsNamedPageGridFlush(
+        makeEl("pagedjs_page pagedjs_named_page pagedjs_chapter_page")
+      )
+    ).toBe(true);
+    expect(
+      needsNamedPageGridFlush(
+        makeEl("pagedjs_page pagedjs_named_page pagedjs_backcover_page")
+      )
+    ).toBe(true);
+    expect(
+      needsNamedPageGridFlush(
+        makeEl("pagedjs_page pagedjs_named_page pagedjs_toc_page")
+      )
+    ).toBe(true);
+    expect(
+      needsNamedPageGridFlush(
+        makeEl("pagedjs_page pagedjs_named_page pagedjs_frontmatter_page")
+      )
+    ).toBe(true);
+  });
+
+  it("skips forced reflow (offsetHeight / getBoundingClientRect) on regular and zone-main pages while flushing cover/toc pages", async () => {
+    render(
+      <PagedPreviewPane
+        documentId="doc-reflow-opt"
+        markdown="# 本文"
+        frontmatter={DEFAULT_FRONTMATTER}
+        assets={{}}
+        autoUpdate={true}
+        onToggleAutoUpdate={vi.fn()}
+        showMarginGuides={false}
+        onToggleMarginGuides={vi.fn()}
+        layoutMode="single"
+        onLayoutModeChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    const { chunker } = previewQueue[0];
+
+    const buildMockPage = (className: string) => {
+      const pageEl = document.createElement("div");
+      pageEl.className = className;
+      const pagebox = document.createElement("div");
+      pagebox.className = "pagedjs_pagebox";
+      const offsetHeightSpy = vi.fn(() => 1123);
+      Object.defineProperty(pagebox, "offsetHeight", {
+        get: offsetHeightSpy,
+        configurable: true,
+      });
+      const area = document.createElement("div");
+      area.className = "pagedjs_page_content";
+      const rectSpy = vi.fn(() => makeRect(0, 1122.5, 793.7));
+      area.getBoundingClientRect = rectSpy;
+      pagebox.appendChild(area);
+      pageEl.appendChild(pagebox);
+      return { pageEl, pagebox, area, offsetHeightSpy, rectSpy };
+    };
+
+    // 通常本文ページと zone-main ページでは同期リフローが発生しないこと
+    for (const cls of [
+      "pagedjs_page",
+      "pagedjs_page pagedjs_named_page pagedjs_zone-main_page",
+    ]) {
+      const { pageEl, pagebox, area, offsetHeightSpy, rectSpy } =
+        buildMockPage(cls);
+      const mockPage = { element: pageEl, pagebox, area, width: 658, height: 956 };
+      const mockLayout = { element: area };
+
+      chunker.listeners.page.forEach((fn) => fn(mockPage));
+      chunker.hooks.onPageLayout.fns.forEach((fn) =>
+        fn(document.createElement("div"), null, mockLayout)
+      );
+
+      expect(offsetHeightSpy).not.toHaveBeenCalled();
+      expect(rectSpy).not.toHaveBeenCalled();
+      expect(area.style.columnWidth).toBe("");
+    }
+
+    // 表紙・目次ページでは従来どおり強制フラッシュとメトリクス同期が実行されること
+    for (const cls of [
+      "pagedjs_page pagedjs_named_page pagedjs_cover_page",
+      "pagedjs_page pagedjs_named_page pagedjs_toc_page",
+    ]) {
+      const { pageEl, pagebox, area, offsetHeightSpy, rectSpy } =
+        buildMockPage(cls);
+      const mockPage = { element: pageEl, pagebox, area, width: 658, height: 956 };
+      const mockLayout = { element: area };
+
+      chunker.listeners.page.forEach((fn) => fn(mockPage));
+      chunker.hooks.onPageLayout.fns.forEach((fn) =>
+        fn(document.createElement("div"), null, mockLayout)
+      );
+
+      expect(offsetHeightSpy).toHaveBeenCalled();
+      expect(rectSpy).toHaveBeenCalled();
+      expect(area.style.columnWidth).toBe("794px");
+    }
+  });
+
+  it("injects screen/print content-visibility style element synchronized with page size and cleans it up on unmount", () => {
+    const baseProps: React.ComponentProps<typeof PagedPreviewPane> = {
+      documentId: "doc-visibility-style",
+      markdown: "# Visibility",
+      frontmatter: {
+        ...DEFAULT_FRONTMATTER,
+        page_size: "A4",
+        orientation: "portrait",
+      },
+      assets: {},
+      autoUpdate: true,
+      onToggleAutoUpdate: vi.fn(),
+      showMarginGuides: false,
+      onToggleMarginGuides: vi.fn(),
+      layoutMode: "single",
+      onLayoutModeChange: vi.fn(),
+    };
+
+    const { rerender, unmount } = render(<PagedPreviewPane {...baseProps} />);
+
+    const styleEl = document.head.querySelector(
+      'style[data-paged-preview-visibility="true"]'
+    );
+    expect(styleEl).not.toBeNull();
+    expect(styleEl!.textContent).toContain("@media screen");
+    expect(styleEl!.textContent).toContain("content-visibility: auto;");
+    expect(styleEl!.textContent).toContain("contain-intrinsic-size: 210mm 297mm;");
+    expect(styleEl!.textContent).toContain("@media print");
+    expect(styleEl!.textContent).toContain(
+      "content-visibility: visible !important;"
+    );
+    expect(styleEl!.textContent).toContain(
+      "contain-intrinsic-size: none !important;"
+    );
+
+    rerender(
+      <PagedPreviewPane
+        {...baseProps}
+        frontmatter={{
+          ...DEFAULT_FRONTMATTER,
+          page_size: "B5",
+          orientation: "landscape",
+        }}
+      />
+    );
+
+    const updatedStyleEl = document.head.querySelector(
+      'style[data-paged-preview-visibility="true"]'
+    );
+    expect(updatedStyleEl).not.toBeNull();
+    expect(updatedStyleEl!.textContent).toContain(
+      "contain-intrinsic-size: 257mm 182mm;"
+    );
+
+    unmount();
+    expect(
+      document.head.querySelector('style[data-paged-preview-visibility="true"]')
+    ).toBeNull();
+  });
+
+  it("toggles is-page-visibility-auto class on preview canvas only when rendered pages reach the long-document threshold", async () => {
+    const baseProps: React.ComponentProps<typeof PagedPreviewPane> = {
+      documentId: "doc-short",
+      markdown: "# Short",
+      frontmatter: DEFAULT_FRONTMATTER,
+      assets: {},
+      autoUpdate: true,
+      onToggleAutoUpdate: vi.fn(),
+      showMarginGuides: false,
+      onToggleMarginGuides: vi.fn(),
+      layoutMode: "single",
+      onLayoutModeChange: vi.fn(),
+    };
+
+    const { container, rerender } = render(<PagedPreviewPane {...baseProps} />);
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+
+    const shortPages: MockPageDef[] = Array.from({ length: 4 }, (_, i) => ({
+      id: `page-${i + 1}`,
+      bodyText: `Short page ${i + 1}`,
+    }));
+    await act(async () => {
+      previewQueue[0].resolve(shortPages);
+    });
+
+    const canvas = container.querySelector(".paged-preview-canvas");
+    expect(canvas).not.toBeNull();
+    await waitFor(() =>
+      expect(canvas!.querySelectorAll(".pagedjs_page").length).toBe(4)
+    );
+    expect(canvas!.classList.contains("is-page-visibility-auto")).toBe(false);
+
+    rerender(
+      <PagedPreviewPane
+        {...baseProps}
+        documentId="doc-long"
+        markdown="# Long"
+      />
+    );
+    await waitFor(() => expect(previewQueue.length).toBe(2));
+
+    const longPages: MockPageDef[] = Array.from(
+      { length: OFFSCREEN_PAGE_VISIBILITY_THRESHOLD },
+      (_, i) => ({
+        id: `page-${i + 1}`,
+        bodyText: `Long page ${i + 1}`,
+      })
+    );
+    await act(async () => {
+      previewQueue[1].resolve(longPages);
+    });
+
+    await waitFor(() =>
+      expect(canvas!.querySelectorAll(".pagedjs_page").length).toBe(
+        OFFSCREEN_PAGE_VISIBILITY_THRESHOLD
+      )
+    );
+    expect(canvas!.classList.contains("is-page-visibility-auto")).toBe(true);
   });
 });

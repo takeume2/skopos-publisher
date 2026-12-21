@@ -1,17 +1,20 @@
 import { createHash } from "node:crypto";
 import { describe, it, expect } from "vitest";
 import {
+  OFFSCREEN_PAGE_VISIBILITY_THRESHOLD,
   buildBadgeCss,
   buildCardCss,
   buildChartCss,
   buildColorBarCss,
   buildCoverCss,
   buildPagedMediaCss,
+  buildPreviewPageVisibilityCss,
   buildTocCss,
   buildZonePagedCss,
+  shouldEnablePageVisibilityCulling,
 } from "@/lib/paged-css";
 import { parseDocumentZones } from "@/lib/document-zones";
-import { DEFAULT_FRONTMATTER } from "@/types/document";
+import { DEFAULT_FRONTMATTER, type PageSize } from "@/types/document";
 
 describe("buildPagedMediaCss", () => {
   it("applies strict watermark only to main @page and @page toc, excluding cover/backcover", () => {
@@ -1211,5 +1214,65 @@ describe("KaTeX display containment CSS (#243)", () => {
 
     // インライン数式（単独 .katex）には上書きスタイルを当てないこと
     expect(css).not.toMatch(/(?<!\.katex-display > )\.katex \{/);
+  });
+});
+
+describe("buildPreviewPageVisibilityCss (#258)", () => {
+  it("applies content-visibility: auto with page-dimension contain-intrinsic-size on screen and resets to visible/none on print", () => {
+    const css = buildPreviewPageVisibilityCss("A4", "portrait");
+
+    const screenMatch = css.match(/@media screen \{[\s\S]*?\n\}/);
+    expect(screenMatch).not.toBeNull();
+    const screenBlock = screenMatch![0];
+    expect(screenBlock).toContain(
+      ".paged-preview-canvas.is-page-visibility-auto .pagedjs_page {"
+    );
+    expect(screenBlock).toContain("content-visibility: auto;");
+    expect(screenBlock).toContain("contain-intrinsic-size: 210mm 297mm;");
+
+    const printMatch = css.match(/@media print \{[\s\S]*?\n\}/);
+    expect(printMatch).not.toBeNull();
+    const printBlock = printMatch![0];
+    expect(printBlock).toContain(
+      ".paged-preview-canvas.is-page-visibility-auto .pagedjs_page,"
+    );
+    expect(printBlock).toContain(".paged-preview-canvas .pagedjs_page {");
+    expect(printBlock).toContain("content-visibility: visible !important;");
+    expect(printBlock).toContain("contain-intrinsic-size: none !important;");
+  });
+
+  it("adapts contain-intrinsic-size to page size and landscape orientation and falls back safely on unknown sizes", () => {
+    expect(buildPreviewPageVisibilityCss("A4", "landscape")).toContain(
+      "contain-intrinsic-size: 297mm 210mm;"
+    );
+    expect(buildPreviewPageVisibilityCss("A5", "portrait")).toContain(
+      "contain-intrinsic-size: 148mm 210mm;"
+    );
+    expect(buildPreviewPageVisibilityCss("B5", "landscape")).toContain(
+      "contain-intrinsic-size: 257mm 182mm;"
+    );
+    expect(buildPreviewPageVisibilityCss("Letter", "portrait")).toContain(
+      "contain-intrinsic-size: 8.5in 11in;"
+    );
+    expect(
+      buildPreviewPageVisibilityCss("Unknown" as PageSize, "portrait")
+    ).toContain("contain-intrinsic-size: 210mm 297mm;");
+  });
+
+  it("shouldEnablePageVisibilityCulling enables off-screen culling only at or above the long-document threshold", () => {
+    expect(shouldEnablePageVisibilityCulling(0)).toBe(false);
+    expect(shouldEnablePageVisibilityCulling(1)).toBe(false);
+    expect(
+      shouldEnablePageVisibilityCulling(OFFSCREEN_PAGE_VISIBILITY_THRESHOLD - 1)
+    ).toBe(false);
+    expect(
+      shouldEnablePageVisibilityCulling(OFFSCREEN_PAGE_VISIBILITY_THRESHOLD)
+    ).toBe(true);
+    expect(shouldEnablePageVisibilityCulling(100)).toBe(true);
+    expect(shouldEnablePageVisibilityCulling(-5)).toBe(false);
+    expect(shouldEnablePageVisibilityCulling(Number.NaN)).toBe(false);
+    expect(shouldEnablePageVisibilityCulling(Number.POSITIVE_INFINITY)).toBe(
+      false
+    );
   });
 });

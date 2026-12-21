@@ -41,13 +41,57 @@ const FONT_STACK_TECH_EN =
 function getPageDimensions(
   pageSize: PageSize,
   orientation: PageOrientation
-): { cssSize: string; pageHeight: string } {
-  const base = PAGE_SIZE_METRICS[pageSize];
-  const pageHeight = orientation === "landscape" ? base.width : base.height;
+): { cssSize: string; pageWidth: string; pageHeight: string } {
+  const base = PAGE_SIZE_METRICS[pageSize] ?? PAGE_SIZE_METRICS.A4;
+  const isLandscape = orientation === "landscape";
+  const pageWidth = isLandscape ? base.height : base.width;
+  const pageHeight = isLandscape ? base.width : base.height;
   return {
     cssSize: `${base.width} ${base.height} ${orientation}`,
+    pageWidth,
     pageHeight,
   };
+}
+
+/**
+ * 画面外ページ描画抑制（content-visibility: auto）を有効化するページ数しきい値。
+ * 短文文書では全ページを即時描画状態に保ち（innerText 取得や短距離スクロールの整合性維持）、
+ * 長文文書でのみ可視領域外ページの Style Recalculation / Layout コストを削減する。
+ */
+export const OFFSCREEN_PAGE_VISIBILITY_THRESHOLD = 16;
+
+export function shouldEnablePageVisibilityCulling(pageCount: number): boolean {
+  return (
+    Number.isFinite(pageCount) &&
+    pageCount >= OFFSCREEN_PAGE_VISIBILITY_THRESHOLD
+  );
+}
+
+/**
+ * 画面プレビュー時の画面外ページ描画抑制（content-visibility: auto）と
+ * 印刷時の強制可視化（content-visibility: visible）を生成する。
+ * Paged.js の PrintMedia ハンドラは @media screen を削除し @media print を展開するため、
+ * buildPagedMediaCss とは分離して <style> 要素で直接適用する。
+ */
+export function buildPreviewPageVisibilityCss(
+  pageSize: PageSize,
+  orientation: PageOrientation
+): string {
+  const { pageWidth, pageHeight } = getPageDimensions(pageSize, orientation);
+  return `@media screen {
+  .paged-preview-canvas.is-page-visibility-auto .pagedjs_page {
+    content-visibility: auto;
+    contain-intrinsic-size: ${pageWidth} ${pageHeight};
+  }
+}
+
+@media print {
+  .paged-preview-canvas.is-page-visibility-auto .pagedjs_page,
+  .paged-preview-canvas .pagedjs_page {
+    content-visibility: visible !important;
+    contain-intrinsic-size: none !important;
+  }
+}`;
 }
 
 function escapeCssString(value: string): string {
