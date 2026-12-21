@@ -1,10 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import {
-  Check,
   ChevronRight,
-  Copy,
   FileDown,
   ImagePlus,
   LayoutTemplate,
@@ -16,12 +14,6 @@ import {
   Type,
   X,
 } from "lucide-react";
-import {
-  DEFAULT_FILENAME_TEMPLATE,
-  FILENAME_TEMPLATE_PRESETS,
-  FILENAME_VARIABLE_CHIPS,
-  resolveFilenamePresetId,
-} from "@/lib/export-filename";
 import {
   processUploadedImageFile,
   type ImageUploadPurpose,
@@ -54,12 +46,6 @@ interface DocumentSettingsDrawerProps {
   frontmatter: DocumentFrontmatter;
   assets: Record<string, string>;
   sharedAssets?: SharedAssetSummary[];
-  filenameTemplate?: string;
-  onChangeFilenameTemplate?: (nextTemplate: string) => void;
-  exportFilenamePreview?: {
-    pdf: string;
-    md: string;
-  };
   skipPrintHeaderFooterNotice?: boolean;
   onChangeSkipPrintHeaderFooterNotice?: (skip: boolean) => void;
   enablePreflightCheck?: boolean;
@@ -291,9 +277,6 @@ export const DocumentSettingsDrawer = React.memo(
   frontmatter,
   assets,
   sharedAssets = [],
-  filenameTemplate = DEFAULT_FILENAME_TEMPLATE,
-  onChangeFilenameTemplate,
-  exportFilenamePreview,
   skipPrintHeaderFooterNotice = false,
   onChangeSkipPrintHeaderFooterNotice,
   enablePreflightCheck = true,
@@ -304,68 +287,16 @@ export const DocumentSettingsDrawer = React.memo(
   onSaveAsset,
   onNotice,
 }: DocumentSettingsDrawerProps) {
-  const { locale, dict, format } = useI18n();
+  const { locale, dict } = useI18n();
   const st = dict.settings;
-
-  const [copiedTarget, setCopiedTarget] = useState<"pdf" | "md" | null>(null);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
-  }, []);
 
   if (!isOpen) return null;
 
-  const activeFilenamePreset = resolveFilenamePresetId(filenameTemplate);
   const resolvedDocLang = resolveDocumentLang(frontmatter.lang, locale);
   const confidentialPresets =
     resolvedDocLang === "en"
       ? CONFIDENTIAL_LABEL_PRESETS_EN
       : CONFIDENTIAL_LABEL_PRESETS_JA;
-
-  const filenamePresetLabels: Record<
-    (typeof FILENAME_TEMPLATE_PRESETS)[number]["id"],
-    string
-  > = {
-    standard: st.filenamePresetStandard,
-    "date-title": st.filenamePresetDateTitle,
-    "title-only": st.filenamePresetTitleOnly,
-  };
-
-  const handleInsertFilenameChip = (chip: string) => {
-    if (!onChangeFilenameTemplate) return;
-    const current = filenameTemplate;
-    if (!current.trim()) {
-      onChangeFilenameTemplate(chip);
-      return;
-    }
-    const separator = /[_\-.\s]$/.test(current) ? "" : "_";
-    onChangeFilenameTemplate(`${current}${separator}${chip}`);
-  };
-
-  const handleCopyFilename = async (kind: "pdf" | "md", value: string) => {
-    if (!value) return;
-    try {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(value);
-      }
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-      }
-      setCopiedTarget(kind);
-      copyTimerRef.current = setTimeout(() => {
-        setCopiedTarget(null);
-        copyTimerRef.current = null;
-      }, 1800);
-    } catch {
-      // Clipboard API unavailable or denied
-    }
-  };
 
   const updateField = <K extends keyof DocumentFrontmatter>(
     key: K,
@@ -694,159 +625,10 @@ export const DocumentSettingsDrawer = React.memo(
           </summary>
 
           <div className="space-y-3 px-4 pb-4 pt-1">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-slate-400">
-                  {st.filenamePresetsLabel}
-                </span>
-                {filenameTemplate !== DEFAULT_FILENAME_TEMPLATE &&
-                  onChangeFilenameTemplate && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onChangeFilenameTemplate(DEFAULT_FILENAME_TEMPLATE)
-                      }
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-white"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>{dict.common.resetToDefault}</span>
-                    </button>
-                  )}
-              </div>
-              <div className="space-y-1">
-                {FILENAME_TEMPLATE_PRESETS.map((preset) => {
-                  const active = activeFilenamePreset === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() =>
-                        onChangeFilenameTemplate?.(preset.template)
-                      }
-                      className={`flex w-full flex-col items-start gap-0.5 rounded border px-2.5 py-1.5 text-left text-[11px] transition ${
-                        active
-                          ? "border-sky-500/70 bg-sky-500/15 font-medium text-sky-200"
-                          : "border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white"
-                      }`}
-                    >
-                      <span className="leading-snug">
-                        {filenamePresetLabels[preset.id]}
-                      </span>
-                      <span className="max-w-full break-all font-mono text-[9px] text-slate-400">
-                        {preset.template}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="export-filename-template-input"
-                className="mb-1 flex items-center justify-between text-[11px] text-slate-400"
-              >
-                <span>{st.filenameTemplateLabel}</span>
-                {activeFilenamePreset === "custom" && (
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-sky-300">
-                    {dict.common.custom}
-                  </span>
-                )}
-              </label>
-              <input
-                id="export-filename-template-input"
-                type="text"
-                value={filenameTemplate}
-                placeholder={DEFAULT_FILENAME_TEMPLATE}
-                onChange={(e) => onChangeFilenameTemplate?.(e.target.value)}
-                className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-              />
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {FILENAME_VARIABLE_CHIPS.map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => handleInsertFilenameChip(chip)}
-                    className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 hover:bg-slate-700"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {exportFilenamePreview && (
-              <div className="space-y-1.5 rounded-md border border-slate-800 bg-slate-950/70 p-2.5">
-                <div className="text-[10px] font-semibold text-slate-300">
-                  {st.filenamePreviewTitle}
-                </div>
-                {(
-                  [
-                    {
-                      kind: "pdf" as const,
-                      label: "PDF",
-                      value: exportFilenamePreview.pdf,
-                    },
-                    {
-                      kind: "md" as const,
-                      label: "MD",
-                      value: exportFilenamePreview.md,
-                    },
-                  ] as const
-                ).map((item) => {
-                  const isCopied = copiedTarget === item.kind;
-                  return (
-                    <div
-                      key={item.kind}
-                      className="flex items-center gap-1.5 rounded border border-slate-800/90 bg-slate-900/70 px-2 py-1"
-                    >
-                      <span className="shrink-0 rounded bg-slate-800 px-1 py-0.5 font-mono text-[9px] font-semibold text-slate-300">
-                        {item.label}
-                      </span>
-                      <span
-                        title={item.value}
-                        data-testid={`export-filename-preview-${item.kind}`}
-                        className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-200"
-                      >
-                        {item.value}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleCopyFilename(item.kind, item.value)
-                        }
-                        aria-label={format(st.copyFilenameAria, {
-                          label: item.label,
-                        })}
-                        title={format(st.copyFilenameAria, {
-                          label: item.label,
-                        })}
-                        className="shrink-0 rounded p-1 text-slate-400 transition hover:bg-slate-800 hover:text-white"
-                      >
-                        {isCopied ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3 w-3" />
-                        )}
-                      </button>
-                    </div>
-                  );
-                })}
-                <p className="pt-0.5 text-[10px] leading-relaxed text-slate-400">
-                  {st.filenameHelpPrefix}
-                  <code className="font-mono text-slate-300">
-                    {"{confidential}"}
-                  </code>
-                  {st.filenameHelpSuffix}
-                </p>
-              </div>
-            )}
-
             {(onChangeSkipPrintHeaderFooterNotice ||
               onChangeEnablePreflightCheck ||
               onChangePreflightNgWords) && (
-              <div className="space-y-2.5 border-t border-slate-800/80 pt-2.5">
+              <div className="space-y-2.5 pt-1">
                 {onChangeSkipPrintHeaderFooterNotice && (
                   <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-300">
                     <input

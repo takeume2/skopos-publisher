@@ -15,7 +15,6 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
       autoUpdate: true,
       showMarginGuides: false,
       isSidebarOpen: false,
-      filenameTemplate: "{title}",
       skipPrintHeaderFooterNotice: false,
       enablePreflightCheck: false,
       preflightNgWords: "",

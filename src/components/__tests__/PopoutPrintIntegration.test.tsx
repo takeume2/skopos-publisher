@@ -9,7 +9,6 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { DEFAULT_FILENAME_TEMPLATE } from "@/lib/export-filename";
 import { PREVIEW_SESSION_STORAGE_KEY } from "@/lib/preview-sync";
 
 const mockLoadMergedAssetsForDoc = vi.fn<
@@ -38,7 +37,6 @@ vi.mock("@/hooks/useIndexedDbStorage", async () => {
         showMarginGuides: false,
         layoutMode: "single" as "single" | "spread",
         isSidebarOpen: false,
-        filenameTemplate: DEFAULT_FILENAME_TEMPLATE,
         skipPrintHeaderFooterNotice: false,
         enablePreflightCheck: true,
         preflightNgWords: "",

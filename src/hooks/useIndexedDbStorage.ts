@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { delMany, get, getMany, keys, set, setMany } from "idb-keyval";
-import { DEFAULT_FILENAME_TEMPLATE } from "@/lib/export-filename";
 import { parseMarkdownDocument } from "@/lib/frontmatter";
 import {
   detectBrowserLocale,
@@ -46,7 +45,6 @@ export interface UiPreferences {
   showMarginGuides: boolean;
   layoutMode: LayoutMode;
   isSidebarOpen: boolean;
-  filenameTemplate: string;
   skipPrintHeaderFooterNotice: boolean;
   enablePreflightCheck: boolean;
   preflightNgWords: string;
@@ -217,7 +215,6 @@ const DEFAULT_PREFS: UiPreferences = {
   showMarginGuides: false,
   layoutMode: "single",
   isSidebarOpen: true,
-  filenameTemplate: DEFAULT_FILENAME_TEMPLATE,
   skipPrintHeaderFooterNotice: false,
   enablePreflightCheck: true,
   preflightNgWords: "",
@@ -500,11 +497,16 @@ export function useIndexedDbStorage() {
         localeRef.current = resolvedLocale;
 
         if (savedPrefs && typeof savedPrefs === "object") {
-          setPrefsState({
-            ...DEFAULT_PREFS,
-            ...savedPrefs,
-            locale: resolvedLocale,
-          });
+          const savedRecord = savedPrefs as Record<string, unknown>;
+          const nextPrefs: UiPreferences = { ...DEFAULT_PREFS, locale: resolvedLocale };
+          if (typeof savedRecord.autoUpdate === "boolean") nextPrefs.autoUpdate = savedRecord.autoUpdate;
+          if (typeof savedRecord.showMarginGuides === "boolean") nextPrefs.showMarginGuides = savedRecord.showMarginGuides;
+          if (savedRecord.layoutMode === "single" || savedRecord.layoutMode === "spread") nextPrefs.layoutMode = savedRecord.layoutMode;
+          if (typeof savedRecord.isSidebarOpen === "boolean") nextPrefs.isSidebarOpen = savedRecord.isSidebarOpen;
+          if (typeof savedRecord.skipPrintHeaderFooterNotice === "boolean") nextPrefs.skipPrintHeaderFooterNotice = savedRecord.skipPrintHeaderFooterNotice;
+          if (typeof savedRecord.enablePreflightCheck === "boolean") nextPrefs.enablePreflightCheck = savedRecord.enablePreflightCheck;
+          if (typeof savedRecord.preflightNgWords === "string") nextPrefs.preflightNgWords = savedRecord.preflightNgWords;
+          setPrefsState(nextPrefs);
         } else {
           setPrefsState({
             ...DEFAULT_PREFS,
