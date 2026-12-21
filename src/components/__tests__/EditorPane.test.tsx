@@ -9,6 +9,16 @@ type DomHandlers = {
 };
 
 let capturedHandlers: DomHandlers = {};
+let capturedUpdateListener:
+  | ((update: {
+      selectionSet: boolean;
+      docChanged: boolean;
+      state: {
+        selection: { main: { head: number } };
+        doc: { lineAt: (pos: number) => { number: number; from: number } };
+      };
+    }) => void)
+  | null = null;
 let mockSelection = { from: 0, to: 0, head: 0 };
 let mockDocLength = 100;
 const mockDispatch = vi.fn();
@@ -33,7 +43,10 @@ vi.mock("@codemirror/view", () => ({
       return { __mock: "domEventHandlers", handlers };
     },
     updateListener: {
-      of: () => ({ __mock: "updateListener" }),
+      of: (listener: typeof capturedUpdateListener) => {
+        capturedUpdateListener = listener;
+        return { __mock: "updateListener" };
+      },
     },
   },
 }));
@@ -79,11 +92,16 @@ vi.mock("@uiw/react-codemirror", () => {
   return { default: MockCodeMirror };
 });
 
-import { EditorPane } from "@/components/EditorPane";
+import {
+  countLines,
+  EDITOR_SCAN_DEBOUNCE_MS,
+  EditorPane,
+} from "@/components/EditorPane";
 
 describe("EditorPane file drop restriction (#30) & drop position (#40)", () => {
   beforeEach(() => {
     capturedHandlers = {};
+    capturedUpdateListener = null;
     mockSelection = { from: 0, to: 0, head: 0 };
     mockDocLength = 100;
     mockDocLines = ["# 見出し1", "本文", "## 見出し2", "詳細"];
@@ -593,5 +611,124 @@ describe("EditorPane file drop restriction (#30) & drop position (#40)", () => {
     fireEvent.click(screen.getByRole("button", { name: "完了" }));
     expect(screen.queryByRole("dialog", { name: "テーブル列幅の調整" })).toBeNull();
     expect(mockFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts lines accurately without regex split allocations (#257)", () => {
+    expect(countLines("")).toBe(0);
+    expect(countLines("single line")).toBe(1);
+    expect(countLines("a\nb\nc")).toBe(3);
+    expect(countLines("a\r\nb\r\nc")).toBe(3);
+    expect(countLines("a\n")).toBe(2);
+    expect(countLines("\n")).toBe(2);
+    expect(countLines("a\rb")).toBe(1);
+  });
+
+  it("debounces base64 image scanning on typing and cleans up timers on unmount (#257)", () => {
+    vi.useFakeTimers();
+    const base64Img =
+      "![pic](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==)";
+
+    const { rerender, unmount } = render(
+      <EditorPane
+        value="# 本文"
+        onChange={vi.fn()}
+        onExtractBase64Images={vi.fn()}
+      />
+    );
+
+    // 初期描画時は0件（ボタン無効）
+    const extractBtn = screen.getByRole("button", {
+      name: /アセット化/,
+    }) as HTMLButtonElement;
+    expect(extractBtn.disabled).toBe(true);
+
+    // 編集直後はデバウンス中なのでまだ反映されない
+    rerender(
+      <EditorPane
+        value={`# 本文\n\n${base64Img}`}
+        onChange={vi.fn()}
+        onExtractBase64Images={vi.fn()}
+      />
+    );
+    expect(extractBtn.disabled).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(EDITOR_SCAN_DEBOUNCE_MS - 1);
+    });
+    expect(extractBtn.disabled).toBe(true);
+
+    // デバウンス満了で1件検出される
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(extractBtn.disabled).toBe(false);
+    expect(extractBtn.textContent).toContain("(1)");
+
+    // 再度編集してからデバウンス前にアンマウントしてもタイマーが残らない
+    rerender(
+      <EditorPane
+        value="# 画像削除後"
+        onChange={vi.fn()}
+        onExtractBase64Images={vi.fn()}
+      />
+    );
+    unmount();
+    expect(() => {
+      vi.advanceTimersByTime(EDITOR_SCAN_DEBOUNCE_MS * 2);
+    }).not.toThrow();
+  });
+
+  it("debounces table context detection on text edits while syncing immediately on cursor move (#257)", () => {
+    vi.useFakeTimers();
+    const tableMd = [
+      "| A | B |",
+      "| --- | --- |",
+      "| 1 | 2 |",
+    ].join("\n");
+
+    const { rerender, unmount } = render(
+      <EditorPane value="# 通常テキスト" onChange={vi.fn()} />
+    );
+
+    const toolbarColBtn = screen.getByRole("button", {
+      name: "列幅",
+    }) as HTMLButtonElement;
+    expect(toolbarColBtn.disabled).toBe(true);
+
+    // 1行目でテキストをテーブルへ書き換えた直後はデバウンス待ち
+    rerender(<EditorPane value={tableMd} onChange={vi.fn()} />);
+    expect(toolbarColBtn.disabled).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(EDITOR_SCAN_DEBOUNCE_MS);
+    });
+    expect(toolbarColBtn.disabled).toBe(false);
+
+    // カーソル移動（docChanged: false）ではデバウンスを待たず即座にテーブルコンテキストが同期される
+    const mixedMd = ["# 見出し", "", ...tableMd.split("\n")].join("\n");
+    rerender(<EditorPane value={mixedMd} onChange={vi.fn()} />);
+    act(() => {
+      vi.advanceTimersByTime(EDITOR_SCAN_DEBOUNCE_MS);
+    });
+    expect(toolbarColBtn.disabled).toBe(true);
+
+    act(() => {
+      capturedUpdateListener?.({
+        selectionSet: true,
+        docChanged: false,
+        state: {
+          selection: { main: { head: 15 } },
+          doc: { lineAt: () => ({ number: 4, from: 10 }) },
+        },
+      });
+    });
+    expect(toolbarColBtn.disabled).toBe(false);
+
+    // 未完了タイマーが残ったままアンマウントしても安全にクリーンアップされる
+    rerender(<EditorPane value="# クリア" onChange={vi.fn()} />);
+    unmount();
+    expect(() => {
+      vi.advanceTimersByTime(EDITOR_SCAN_DEBOUNCE_MS * 2);
+    }).not.toThrow();
   });
 });

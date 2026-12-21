@@ -635,4 +635,61 @@ describe("useIndexedDbStorage", () => {
       "Should not resurrect"
     );
   });
+
+  it("defers title extraction and exact byte size calculation until 500ms save debounce or flushPendingSave (#257)", async () => {
+    const { result } = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    const docId = result.current.activeDocId;
+    const initialTitle = result.current.documentList[0].title;
+    const initialBytes = result.current.documentList[0].markdownBytes;
+    const largeBody = "あ".repeat(8000);
+
+    // 連続打鍵中は毎回フロントマター再パース・Blobバイト再計算を行わずキャッシュ値を維持する
+    act(() => {
+      result.current.setMarkdown('---\ntitle: "編集中タイトル1"\n---\n\nA');
+      result.current.setMarkdown(
+        `---\ntitle: "確定タイトル"\n---\n\n${largeBody}`
+      );
+    });
+
+    expect(result.current.documentList[0].title).toBe(initialTitle);
+    expect(result.current.documentList[0].markdownBytes).toBe(initialBytes);
+
+    // 未フラッシュ状態でもエクスポート時は最新タイトルを解決できる
+    const midExport = await result.current.getExpandedMarkdownForDoc(docId);
+    expect(midExport?.title).toBe("確定タイトル");
+
+    // 500ms デバウンス保存後はタイトルと正確なバイトサイズが反映・永続化される
+    await waitFor(
+      () => {
+        expect(result.current.documentList[0].title).toBe("確定タイトル");
+        expect(result.current.documentList[0].markdownBytes).toBeGreaterThan(
+          initialBytes + 10000
+        );
+      },
+      { timeout: 1500 }
+    );
+    await waitFor(() => expect(result.current.saveStatus).toBe("saved"));
+
+    const persisted = await get<{ title: string; markdown: string }>(
+      `mdpub:doc:${docId}`
+    );
+    expect(persisted?.title).toBe("確定タイトル");
+
+    // タイトル不変で本文サイズのみ変化した場合も flushPendingSave でバイトサイズが更新される
+    const sameTitleCompactMd = '---\ntitle: "確定タイトル"\n---\n\n短文';
+    await act(async () => {
+      result.current.setMarkdown(sameTitleCompactMd);
+      await result.current.flushPendingSave();
+    });
+
+    expect(result.current.documentList[0].title).toBe("確定タイトル");
+    expect(result.current.documentList[0].markdownBytes).toBeLessThan(2000);
+    const flushed = await get<{ title: string; markdown: string }>(
+      `mdpub:doc:${docId}`
+    );
+    expect(flushed?.title).toBe("確定タイトル");
+    expect(flushed?.markdown).toBe(sameTitleCompactMd);
+  });
 });
