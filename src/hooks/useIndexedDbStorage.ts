@@ -232,6 +232,10 @@ function getByteSize(value: unknown): number {
   return new Blob([str]).size;
 }
 
+function estimateDocByteSize(doc: StoredDocument): number {
+  return doc.markdown.length + doc.title.length + doc.id.length + 64;
+}
+
 function extractFrontmatterHeader(markdown: string): string | null {
   if (!markdown.startsWith("---")) return null;
   let pos = 3;
@@ -431,6 +435,12 @@ export function useIndexedDbStorage() {
   const pendingSaveRef = useRef<PendingDocumentSave | null>(null);
   const inFlightSaveRef = useRef<PendingDocumentSave | null>(null);
   const isMountedRef = useRef<boolean>(true);
+  const docByteSizeCacheRef = useRef<
+    Map<string, { doc: StoredDocument; bytes: number }>
+  >(new Map());
+  const [persistedByteSizes, setPersistedByteSizes] = useState<
+    Record<string, number>
+  >({});
   const titleCacheRef = useRef<{
     docId: string;
     locale: Locale;
@@ -697,6 +707,68 @@ export function useIndexedDbStorage() {
     [handleStorageError]
   );
 
+  const resolvePendingDocument = useCallback(
+    (pending: PendingDocumentSave): PendingDocumentSave => {
+      const currentLocale = localeRef.current;
+      const nextHeader = extractFrontmatterHeader(pending.doc.markdown);
+      const cachedTitle = titleCacheRef.current;
+      const resolvedTitle =
+        cachedTitle &&
+        cachedTitle.docId === pending.docId &&
+        cachedTitle.locale === currentLocale &&
+        cachedTitle.header === nextHeader
+          ? cachedTitle.title
+          : extractTitle(pending.doc.markdown, currentLocale);
+      titleCacheRef.current = {
+        docId: pending.docId,
+        locale: currentLocale,
+        header: nextHeader,
+        title: resolvedTitle,
+      };
+
+      const finalDoc =
+        resolvedTitle === pending.doc.title
+          ? pending.doc
+          : { ...pending.doc, title: resolvedTitle };
+
+      const prevCached = docByteSizeCacheRef.current.get(pending.docId);
+      const exactBytes =
+        prevCached && prevCached.doc === finalDoc
+          ? prevCached.bytes
+          : getByteSize(finalDoc);
+      const bytesChanged = !prevCached || prevCached.bytes !== exactBytes;
+      docByteSizeCacheRef.current.set(pending.docId, {
+        doc: finalDoc,
+        bytes: exactBytes,
+      });
+
+      const currentInState = documentsRef.current[pending.docId];
+      if (currentInState === pending.doc) {
+        if (finalDoc !== pending.doc) {
+          const nextDocs = {
+            ...documentsRef.current,
+            [pending.docId]: finalDoc,
+          };
+          if (isMountedRef.current) {
+            commitDocuments(nextDocs);
+          } else {
+            documentsRef.current = nextDocs;
+          }
+        }
+        if (bytesChanged && isMountedRef.current) {
+          setPersistedByteSizes((prev) =>
+            prev[pending.docId] === exactBytes
+              ? prev
+              : { ...prev, [pending.docId]: exactBytes }
+          );
+        }
+      }
+
+      return { docId: pending.docId, doc: finalDoc };
+    },
+    [commitDocuments]
+  );
+
   const flushPendingSave = useCallback(async () => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -706,19 +778,22 @@ export function useIndexedDbStorage() {
     pendingSaveRef.current = null;
     if (!pending) return;
 
-    await persistDocument(pending, "Failed to flush pending document save");
-  }, [persistDocument]);
+    const finalized = resolvePendingDocument(pending);
+    await persistDocument(finalized, "Failed to flush pending document save");
+  }, [persistDocument, resolvePendingDocument]);
 
   const flushPendingSaveForLifecycle = useCallback((): boolean => {
-    const unsaved = pendingSaveRef.current ?? inFlightSaveRef.current;
-    if (!unsaved) return true;
-
-    const backedUp = writePendingDocumentBackup(unsaved);
     if (pendingSaveRef.current) {
+      const finalized = resolvePendingDocument(pendingSaveRef.current);
+      pendingSaveRef.current = finalized;
+      const backedUp = writePendingDocumentBackup(finalized);
       void flushPendingSave();
+      return backedUp;
     }
-    return backedUp;
-  }, [flushPendingSave]);
+    const inFlight = inFlightSaveRef.current;
+    if (!inFlight) return true;
+    return writePendingDocumentBackup(inFlight);
+  }, [flushPendingSave, resolvePendingDocument]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -766,9 +841,23 @@ export function useIndexedDbStorage() {
 
   const documentList: DocumentSummary[] = useMemo(() => {
     const fallbackTitle = getDictionary(prefs.locale).common.untitledDocument;
+    const byteCache = docByteSizeCacheRef.current;
+    const pendingDoc = pendingSaveRef.current?.doc;
     return Object.values(documents)
       .map((doc) => {
-        const markdownBytes = getByteSize(doc);
+        const cached = byteCache.get(doc.id);
+        let markdownBytes: number;
+        if (cached && cached.doc === doc) {
+          markdownBytes = cached.bytes;
+        } else if (pendingDoc === doc) {
+          markdownBytes =
+            persistedByteSizes[doc.id] ??
+            cached?.bytes ??
+            estimateDocByteSize(doc);
+        } else {
+          markdownBytes = getByteSize(doc);
+          byteCache.set(doc.id, { doc, bytes: markdownBytes });
+        }
         const sizeEntries = Object.values(doc.assetSizes || {});
         const assetsBytes = sizeEntries.reduce((sum, n) => sum + n, 0);
         return {
@@ -782,7 +871,7 @@ export function useIndexedDbStorage() {
         };
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [documents, prefs.locale]);
+  }, [documents, persistedByteSizes, prefs.locale]);
 
   const sharedAssetList: SharedAssetSummary[] = useMemo(() => {
     return Object.entries(sharedAssets).map(([assetId, dataUrl]) => ({
@@ -814,29 +903,12 @@ export function useIndexedDbStorage() {
       if (!current) return;
 
       const now = Date.now();
-      const currentLocale = localeRef.current;
-      const nextHeader = extractFrontmatterHeader(nextValue);
-      const cached = titleCacheRef.current;
-      const nextTitle =
-        cached &&
-        cached.docId === activeDocId &&
-        cached.locale === currentLocale &&
-        cached.header === nextHeader
-          ? cached.title
-          : extractTitle(nextValue, currentLocale);
-      titleCacheRef.current = {
-        docId: activeDocId,
-        locale: currentLocale,
-        header: nextHeader,
-        title: nextTitle,
-      };
-
       const updatedDoc: StoredDocument = {
         ...current,
-        title: nextTitle,
         markdown: nextValue,
         updatedAt: now,
       };
+      pendingSaveRef.current = { docId: activeDocId, doc: updatedDoc };
       commitDocuments({ ...documentsRef.current, [activeDocId]: updatedDoc });
 
       setSaveStatus("saving");
@@ -844,17 +916,16 @@ export function useIndexedDbStorage() {
         clearTimeout(saveTimerRef.current);
       }
 
-      pendingSaveRef.current = { docId: activeDocId, doc: updatedDoc };
-
       saveTimerRef.current = setTimeout(() => {
         const pending = pendingSaveRef.current;
         pendingSaveRef.current = null;
         saveTimerRef.current = null;
         if (!pending) return;
-        void persistDocument(pending, "Failed to save document to IndexedDB");
+        const finalized = resolvePendingDocument(pending);
+        void persistDocument(finalized, "Failed to save document to IndexedDB");
       }, 500);
     },
-    [activeDocId, commitDocuments, persistDocument]
+    [activeDocId, commitDocuments, persistDocument, resolvePendingDocument]
   );
 
   const switchDocument = useCallback(
@@ -996,10 +1067,10 @@ export function useIndexedDbStorage() {
             updatedAt: Date.now(),
             assetSizes: nextSizes,
           };
-          commitDocuments({ ...documentsRef.current, [activeDocId]: updated });
           if (pendingSaveRef.current?.docId === activeDocId) {
             pendingSaveRef.current = { docId: activeDocId, doc: updated };
           }
+          commitDocuments({ ...documentsRef.current, [activeDocId]: updated });
           void set(`${KEY_PREFIX_DOC}${activeDocId}`, updated).catch((err) =>
             handleStorageError(err, "Failed to update assetSizes")
           );
@@ -1045,10 +1116,10 @@ export function useIndexedDbStorage() {
             updatedAt: Date.now(),
             assetSizes: nextSizes,
           };
-          commitDocuments({ ...documentsRef.current, [activeDocId]: updated });
           if (pendingSaveRef.current?.docId === activeDocId) {
             pendingSaveRef.current = { docId: activeDocId, doc: updated };
           }
+          commitDocuments({ ...documentsRef.current, [activeDocId]: updated });
           void set(`${KEY_PREFIX_DOC}${activeDocId}`, updated).catch((err) =>
             handleStorageError(err, "Failed to update assetSizes")
           );
@@ -1087,6 +1158,13 @@ export function useIndexedDbStorage() {
 
         const remaining = { ...documentsRef.current };
         delete remaining[targetDocId];
+        docByteSizeCacheRef.current.delete(targetDocId);
+        setPersistedByteSizes((prev) => {
+          if (!(targetDocId in prev)) return prev;
+          const next = { ...prev };
+          delete next[targetDocId];
+          return next;
+        });
         const remainingSorted = Object.values(remaining).sort(
           (a, b) => b.updatedAt - a.updatedAt
         );
@@ -1104,7 +1182,9 @@ export function useIndexedDbStorage() {
           };
           await set(`${KEY_PREFIX_DOC}${freshId}`, freshDoc);
           await set(KEY_ACTIVE_DOC_ID, freshId);
-          commitDocuments({ [freshId]: freshDoc });
+          docByteSizeCacheRef.current.clear();
+      setPersistedByteSizes({});
+      commitDocuments({ [freshId]: freshDoc });
           setActiveDocId(freshId);
           setActiveDocAssets({});
         } else if (targetDocId === activeDocId) {
@@ -1163,6 +1243,8 @@ export function useIndexedDbStorage() {
       await set(`${KEY_PREFIX_DOC}${freshId}`, freshDoc);
       await set(KEY_ACTIVE_DOC_ID, freshId);
 
+      docByteSizeCacheRef.current.clear();
+      setPersistedByteSizes({});
       commitDocuments({ [freshId]: freshDoc });
       setActiveDocId(freshId);
       setActiveDocAssets({});
@@ -1200,7 +1282,11 @@ export function useIndexedDbStorage() {
         }
       );
 
-      return { title: target.title || "document", content: expanded };
+      const resolvedTitle =
+        pendingSaveRef.current?.docId === docId
+          ? extractTitle(target.markdown, localeRef.current)
+          : target.title;
+      return { title: resolvedTitle || "document", content: expanded };
     },
     [activeDocAssets, activeDocId, documents, loadDocAssetsFromDb, sharedAssets]
   );

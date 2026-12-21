@@ -66,6 +66,19 @@ function isTableContextEqual(a: MarkdownTableContext | null, b: MarkdownTableCon
   return a.headers.every((h, i) => h === b.headers[i]) && (aw === bw || (aw !== null && bw !== null && aw.length === bw.length && aw.every((w, i) => w === bw[i])));
 }
 
+export const EDITOR_SCAN_DEBOUNCE_MS = 350;
+
+export function countLines(text: string): number {
+  if (!text) return 0;
+  let count = 1;
+  let pos = text.indexOf("\n");
+  while (pos !== -1) {
+    count += 1;
+    pos = text.indexOf("\n", pos + 1);
+  }
+  return count;
+}
+
 export const EditorPane = React.memo(function EditorPane({
   value,
   onChange,
@@ -94,10 +107,33 @@ export const EditorPane = React.memo(function EditorPane({
   const [isExtractingBase64, setIsExtractingBase64] = useState<boolean>(false);
   const valueRef = useRef<string>(value);
   valueRef.current = value;
-  const embeddedBase64Count = useMemo(() => findEmbeddedBase64Images(value).length, [value]);
+  const lastBase64ScanValueRef = useRef<string>(value);
+  const [embeddedBase64Count, setEmbeddedBase64Count] = useState<number>(
+    () => findEmbeddedBase64Images(value).length
+  );
 
+  useEffect(() => {
+    if (lastBase64ScanValueRef.current === value) return;
+    const timer = setTimeout(() => {
+      lastBase64ScanValueRef.current = value;
+      const nextCount = findEmbeddedBase64Images(value).length;
+      setEmbeddedBase64Count((prev) => (prev === nextCount ? prev : nextCount));
+    }, EDITOR_SCAN_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [value]);
+
+  const tableContextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTableSyncRef = useRef<{ value: string; line: number }>({
+    value,
+    line: 1,
+  });
   const [activeTableContext, setActiveTableContext] = useState<MarkdownTableContext | null>(() => detectTableAtCursorLine(value, 1));
   const syncActiveTableContext = useCallback((docText: string, line: number) => {
+    if (tableContextTimerRef.current) {
+      clearTimeout(tableContextTimerRef.current);
+      tableContextTimerRef.current = null;
+    }
+    lastTableSyncRef.current = { value: docText, line };
     const next = detectTableAtCursorLine(docText, line);
     setActiveTableContext((prev) => (isTableContextEqual(prev, next) ? prev : next));
   }, []);
@@ -193,7 +229,32 @@ export const EditorPane = React.memo(function EditorPane({
     }
   }, [executeJumpToLine, jumpRequest]);
 
-  useEffect(() => { syncActiveTableContext(value, cursorLineRef.current); }, [syncActiveTableContext, value]);
+  useEffect(() => {
+    const currentLine = cursorLineRef.current;
+    if (
+      lastTableSyncRef.current.value === value &&
+      lastTableSyncRef.current.line === currentLine
+    ) {
+      return;
+    }
+    if (isColWidthsOpen) {
+      syncActiveTableContext(value, currentLine);
+      return;
+    }
+    if (tableContextTimerRef.current) {
+      clearTimeout(tableContextTimerRef.current);
+    }
+    tableContextTimerRef.current = setTimeout(() => {
+      tableContextTimerRef.current = null;
+      syncActiveTableContext(valueRef.current, cursorLineRef.current);
+    }, EDITOR_SCAN_DEBOUNCE_MS);
+    return () => {
+      if (tableContextTimerRef.current) {
+        clearTimeout(tableContextTimerRef.current);
+        tableContextTimerRef.current = null;
+      }
+    };
+  }, [isColWidthsOpen, syncActiveTableContext, value]);
 
   const applyEditorChanges = useCallback(
     (view: EditorView, request: EditorTransformRequest) => {
@@ -444,7 +505,9 @@ export const EditorPane = React.memo(function EditorPane({
           cursorDisplayRef.current?.update(line.number, head - line.from + 1);
           if (cursorLineRef.current !== line.number) {
             cursorLineRef.current = line.number;
-            syncActiveTableContext(valueRef.current, line.number);
+            if (!update.docChanged) {
+              syncActiveTableContext(valueRef.current, line.number);
+            }
           }
           if (lastReportedLineRef.current !== line.number) {
             lastReportedLineRef.current = line.number;
@@ -456,10 +519,7 @@ export const EditorPane = React.memo(function EditorPane({
     [handleFileDropEvent, insertImageFile, onUploadImage, syncActiveTableContext]
   );
 
-  const lineCount = useMemo(() => {
-    if (!value) return 0;
-    return value.split(/\r?\n/).length;
-  }, [value]);
+  const lineCount = useMemo(() => countLines(value), [value]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-slate-950">
