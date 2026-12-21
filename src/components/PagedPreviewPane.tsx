@@ -26,7 +26,11 @@ import {
 } from "lucide-react";
 import { isFileDragEvent } from "@/lib/editor-drop";
 import { compileMarkdownToHtml, resolveAssetSrc } from "@/lib/markdown";
-import { buildPagedMediaCss } from "@/lib/paged-css";
+import {
+  buildPagedMediaCss,
+  buildPreviewPageVisibilityCss,
+  shouldEnablePageVisibilityCulling,
+} from "@/lib/paged-css";
 import {
   computeUnifiedPageNumbers,
   type PageNumberingConfig,
@@ -148,6 +152,12 @@ const SINGLE_PAGE_NAMED_CLASSES = [
   "pagedjs_backcover_page",
 ] as const;
 
+const GRID_FLUSH_NAMED_PAGE_CLASSES = [
+  ...SINGLE_PAGE_NAMED_CLASSES,
+  "pagedjs_toc_page",
+  "pagedjs_frontmatter_page",
+] as const;
+
 const PROGRAMMATIC_SCROLL_IDLE_MS = 150;
 
 export const BASE_PREVIEW_DEBOUNCE_MS = 800;
@@ -227,10 +237,22 @@ function isSinglePageNamedPage(pageEl: Element | null | undefined): boolean {
   return SINGLE_PAGE_NAMED_CLASSES.some((cls) => pageEl.classList.contains(cls));
 }
 
-function flushNamedPageGridLayout(pageEl: Element | null | undefined, pagebox?: HTMLElement | null) {
-  if (!pageEl || !pageEl.classList.contains("pagedjs_named_page")) return;
+export function needsNamedPageGridFlush(
+  pageEl: Element | null | undefined
+): boolean {
+  if (!pageEl) return false;
+  return GRID_FLUSH_NAMED_PAGE_CLASSES.some((cls) =>
+    pageEl.classList.contains(cls)
+  );
+}
+
+function flushNamedPageGridLayout(
+  pageEl: Element | null | undefined,
+  pagebox?: HTMLElement | null
+) {
+  if (!needsNamedPageGridFlush(pageEl)) return;
   const targetPagebox =
-    pagebox ?? pageEl.querySelector<HTMLElement>(".pagedjs_pagebox");
+    pagebox ?? pageEl?.querySelector<HTMLElement>(".pagedjs_pagebox");
   if (!targetPagebox) return;
 
   // Blink (Chrome 158 等) で親要素の --pagedjs-margin-* 変更後に .pagedjs_pagebox の
@@ -275,7 +297,7 @@ function applyInitialNamedPageClass(
 function syncNamedPageAreaBeforeLayout(page?: PagedPageInstance) {
   const pageEl = page?.element;
   const area = page?.area;
-  if (!pageEl || !area) return;
+  if (!pageEl || !area || !needsNamedPageGridFlush(pageEl)) return;
 
   flushNamedPageGridLayout(pageEl, page.pagebox);
 
@@ -294,6 +316,8 @@ function syncNamedPageLayoutMetrics(layout?: PagedLayoutInstance) {
   if (!area) return;
 
   const pageEl = area.closest(".pagedjs_page");
+  if (!needsNamedPageGridFlush(pageEl)) return;
+
   flushNamedPageGridLayout(pageEl);
 
   const size = area.getBoundingClientRect();
@@ -1098,6 +1122,19 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
   const dragDepthRef = useRef<number>(0);
   const activeDropTargetRef = useRef<HTMLElement | null>(null);
   const renderIdRef = useRef(0);
+
+  useEffect(() => {
+    const styleEl = document.createElement("style");
+    styleEl.setAttribute("data-paged-preview-visibility", "true");
+    styleEl.textContent = buildPreviewPageVisibilityCss(
+      frontmatter.page_size,
+      frontmatter.orientation
+    );
+    document.head.appendChild(styleEl);
+    return () => {
+      styleEl.remove();
+    };
+  }, [frontmatter.page_size, frontmatter.orientation]);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastRenderDurationMsRef = useRef<number>(0);
   const programmaticScrollTargetRef = useRef<number | null>(null);
@@ -1171,6 +1208,7 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
       measureHostRef.current.innerHTML = "";
     }
     if (previewHostRef.current) {
+      previewHostRef.current.classList.remove("is-page-visibility-auto");
       previewHostRef.current.innerHTML = "";
     }
   }, []);
@@ -1325,6 +1363,13 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
           activeOverrideStyleRef.current = nextOverrideStyle;
           lastCommittedDocIdRef.current = targetDocumentId;
 
+          const pageCount =
+            flow?.total ?? stagingEl.querySelectorAll(".pagedjs_page").length;
+          host.classList.toggle(
+            "is-page-visibility-auto",
+            shouldEnablePageVisibilityCulling(pageCount)
+          );
+
           host.replaceChildren(...Array.from(stagingEl.childNodes));
           stagingEl.remove();
           stagingEl = null;
@@ -1335,8 +1380,6 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
             performance.now() - renderStartMs
           );
 
-          const pageCount =
-            flow?.total ?? host.querySelectorAll(".pagedjs_page").length;
           setTotalPages(pageCount);
 
           let restoredPage = 1;
@@ -2108,6 +2151,10 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
               layoutMode === "spread" ? "layout-spread" : ""
             } ${frontmatter.cover ? "has-cover" : ""} ${
               showMarginGuides ? "show-margin-guides" : ""
+            } ${
+              shouldEnablePageVisibilityCulling(totalPages)
+                ? "is-page-visibility-auto"
+                : ""
             }`}
           />
         </div>

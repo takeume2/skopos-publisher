@@ -161,11 +161,14 @@ body.debug-layout .paged-preview-canvas .pagedjs_page:last-child::after {
     gap: 0 !important;
   }
 
+  .paged-preview-canvas.is-page-visibility-auto .pagedjs_page,
   .paged-preview-canvas .pagedjs_page {
     box-shadow: none !important;
     margin: 0 !important;
     break-after: page;
     page-break-after: always;
+    content-visibility: visible !important;
+    contain-intrinsic-size: none !important;
   }
 
   .paged-preview-canvas .pagedjs_page:last-child {
