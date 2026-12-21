@@ -17,8 +17,6 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
       layoutMode: "single" as "single" | "spread",
       isSidebarOpen: true,
       skipPrintHeaderFooterNotice: false,
-      enablePreflightCheck: true,
-      preflightNgWords: "",
     });
     const updatePrefs = React.useCallback(
       async (patch: Partial<typeof prefs>) => {

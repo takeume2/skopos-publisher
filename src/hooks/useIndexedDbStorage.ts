@@ -46,8 +46,6 @@ export interface UiPreferences {
   layoutMode: LayoutMode;
   isSidebarOpen: boolean;
   skipPrintHeaderFooterNotice: boolean;
-  enablePreflightCheck: boolean;
-  preflightNgWords: string;
 }
 
 export interface StoredDocument {
@@ -216,8 +214,6 @@ const DEFAULT_PREFS: UiPreferences = {
   layoutMode: "single",
   isSidebarOpen: true,
   skipPrintHeaderFooterNotice: false,
-  enablePreflightCheck: true,
-  preflightNgWords: "",
 };
 
 function createDocId(): string {
@@ -504,8 +500,6 @@ export function useIndexedDbStorage() {
           if (savedRecord.layoutMode === "single" || savedRecord.layoutMode === "spread") nextPrefs.layoutMode = savedRecord.layoutMode;
           if (typeof savedRecord.isSidebarOpen === "boolean") nextPrefs.isSidebarOpen = savedRecord.isSidebarOpen;
           if (typeof savedRecord.skipPrintHeaderFooterNotice === "boolean") nextPrefs.skipPrintHeaderFooterNotice = savedRecord.skipPrintHeaderFooterNotice;
-          if (typeof savedRecord.enablePreflightCheck === "boolean") nextPrefs.enablePreflightCheck = savedRecord.enablePreflightCheck;
-          if (typeof savedRecord.preflightNgWords === "string") nextPrefs.preflightNgWords = savedRecord.preflightNgWords;
           setPrefsState(nextPrefs);
         } else {
           setPrefsState({

@@ -10,8 +10,7 @@ import type { DocumentFrontmatter } from "@/types/document";
 export type PreflightCategory =
   | "incomplete"
   | "unresolved-asset"
-  | "metadata"
-  | "ng-word";
+  | "metadata";
 
 export interface PreflightIssue {
   id: string;
@@ -39,7 +38,6 @@ export interface PreflightReport {
 }
 
 export interface PreflightOptions {
-  ngWords?: string | string[];
   locale?: Locale;
 }
 
@@ -71,32 +69,6 @@ const FRONTMATTER_TEXT_KEYS = new Set([
 ]);
 
 const MAX_ISSUES_PER_CATEGORY = 50;
-
-/**
- * Splits a newline / comma / Japanese-comma separated NG word list into deduplicated terms.
- */
-export function parseNgWordsList(
-  input: string | string[] | undefined
-): string[] {
-  if (!input) return [];
-  const rawItems = Array.isArray(input)
-    ? input
-    : input.split(/[\r\n,、，]+/);
-
-  const seen = new Set<string>();
-  const result: string[] = [];
-
-  for (const item of rawItems) {
-    const trimmed = item.trim();
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(trimmed);
-  }
-
-  return result;
-}
 
 function buildSnippet(line: string, maxLength = 56): string {
   const compact = line.trim().replace(/\s+/g, " ");
@@ -314,7 +286,7 @@ export function buildPreflightSummary(
 /**
  * Runs pre-print preflight checks on a Markdown document.
  * Detects incomplete markers (TBD/TODO/etc.), unresolved frontmatter assets,
- * missing/default metadata or sample leftovers, and user-defined custom NG words.
+ * and missing/default metadata or sample leftovers.
  */
 export function runPreflightCheck(
   markdown: string,
@@ -438,29 +410,6 @@ export function runPreflightCheck(
           line: entry.lineNumber,
           snippet: buildSnippet(entry.rawLine),
         });
-      }
-    }
-  }
-
-  // 5. User-defined custom NG words
-  const ngWords = parseNgWordsList(options.ngWords);
-  if (ngWords.length > 0) {
-    let ngCount = 0;
-    for (const entry of lines) {
-      if (ngCount >= MAX_ISSUES_PER_CATEGORY) break;
-      const lowerText = entry.text.toLowerCase();
-      for (const word of ngWords) {
-        if (ngCount >= MAX_ISSUES_PER_CATEGORY) break;
-        if (lowerText.includes(word.toLowerCase())) {
-          ngCount += 1;
-          pushIssue({
-            category: "ng-word",
-            label: word,
-            message: formatMessage(pf.ngWordMessage, { word }),
-            line: entry.lineNumber,
-            snippet: buildSnippet(entry.rawLine),
-          });
-        }
       }
     }
   }

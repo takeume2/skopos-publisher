@@ -10,8 +10,6 @@ export interface SyncedPreviewPrefs {
   layoutMode: LayoutMode;
   locale?: Locale;
   skipPrintHeaderFooterNotice?: boolean;
-  enablePreflightCheck?: boolean;
-  preflightNgWords?: string;
 }
 
 export type PreviewSyncMessage =
@@ -145,18 +143,6 @@ function isSyncedPreviewPrefs(value: unknown): value is SyncedPreviewPrefs {
   ) {
     return false;
   }
-  if (
-    obj.enablePreflightCheck !== undefined &&
-    typeof obj.enablePreflightCheck !== "boolean"
-  ) {
-    return false;
-  }
-  if (
-    obj.preflightNgWords !== undefined &&
-    typeof obj.preflightNgWords !== "string"
-  ) {
-    return false;
-  }
   return true;
 }
 
@@ -184,13 +170,27 @@ export function parsePreviewSyncMessage(
         (msg.parentWindowName === undefined ||
           typeof msg.parentWindowName === "string")
       ) {
+        const sanitizedPrefs: SyncedPreviewPrefs = {
+          autoUpdate: msg.prefs.autoUpdate,
+          showMarginGuides: msg.prefs.showMarginGuides,
+          layoutMode: msg.prefs.layoutMode,
+          ...(msg.prefs.locale !== undefined
+            ? { locale: msg.prefs.locale }
+            : {}),
+          ...(msg.prefs.skipPrintHeaderFooterNotice !== undefined
+            ? {
+                skipPrintHeaderFooterNotice:
+                  msg.prefs.skipPrintHeaderFooterNotice,
+              }
+            : {}),
+        };
         return {
           type: "sync-state",
           sessionId: expectedSessionId,
           documentId: msg.documentId,
           markdown: msg.markdown,
           exportBasename: msg.exportBasename,
-          prefs: msg.prefs,
+          prefs: sanitizedPrefs,
           assetsVersion: msg.assetsVersion,
           ...(typeof msg.parentWindowName === "string"
             ? { parentWindowName: msg.parentWindowName }

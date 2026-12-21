@@ -222,15 +222,13 @@ describe("PopoutPreview (/preview) sync, reconnect, race safety, and print (#64)
         type: "sync-state",
         sessionId: "sess-main",
         documentId: "doc_1",
-        markdown: '---\ntitle: "縦モニター報告書"\n---\n\n# 再接続後',
+        markdown: '---\ntitle: "縦モニター報告書"\ndate: "2026-11-28"\n---\n\n# 再接続後',
         exportBasename: "20261128_縦モニター報告書",
         prefs: {
           autoUpdate: true,
           showMarginGuides: false,
           layoutMode: "single",
           skipPrintHeaderFooterNotice: true,
-          enablePreflightCheck: false,
-          preflightNgWords: "",
         },
         assetsVersion: 1,
       });
@@ -345,7 +343,7 @@ describe("PopoutPreview (/preview) sync, reconnect, race safety, and print (#64)
     ).toBeTruthy();
   });
 
-  it("shows preflight/NG-word/header-footer dialog before printing, sends jump-to-line with opener.focus(), syncs skip-notice, and closes dialog before window.print()", async () => {
+  it("shows preflight/header-footer dialog before printing, sends jump-to-line with opener.focus(), syncs skip-notice, and closes dialog before window.print()", async () => {
     const parentChannel = new MockBroadcastChannel(PREVIEW_SYNC_CHANNEL_NAME);
     const parentReceived: unknown[] = [];
     parentChannel.addEventListener("message", (e) => {
@@ -383,7 +381,7 @@ describe("PopoutPreview (/preview) sync, reconnect, race safety, and print (#64)
             "---",
             "",
             "# 概要",
-            "ここに社外秘コードがあります（TBD）",
+            "株式会社サンプル向けの提案です（TBD）",
           ].join("\n"),
           exportBasename: "20261128_提案書",
           prefs: {
@@ -391,8 +389,6 @@ describe("PopoutPreview (/preview) sync, reconnect, race safety, and print (#64)
             showMarginGuides: false,
             layoutMode: "single",
             skipPrintHeaderFooterNotice: false,
-            enablePreflightCheck: true,
-            preflightNgWords: "社外秘コード",
           },
           assetsVersion: 1,
         });
@@ -407,12 +403,16 @@ describe("PopoutPreview (/preview) sync, reconnect, race safety, and print (#64)
       expect(printSpy).not.toHaveBeenCalled();
       expect(screen.getByText(/出力前プリフライトチェック/)).toBeTruthy();
       expect(screen.getByText(/未記入・仮表現「TBD」が残っています。/)).toBeTruthy();
-      expect(screen.getByText(/NG ワード「社外秘コード」が含まれています。/)).toBeTruthy();
+      expect(
+        screen.getByText(/サンプル文書の仮値「株式会社サンプル」が残っています。/)
+      ).toBeTruthy();
       expect(screen.getByText("「ヘッダーとフッター」をオフ")).toBeTruthy();
 
       // 指摘行クリックで jump-to-line 送信＋opener.focus()＋window.open("", parentWindowName)試行＋移動トースト表示
       parentReceived.length = 0;
-      fireEvent.click(screen.getByText(/NG ワード「社外秘コード」が含まれています。/));
+      fireEvent.click(
+        screen.getByText(/サンプル文書の仮値「株式会社サンプル」が残っています。/)
+      );
       expect(parentReceived).toContainEqual({
         type: "jump-to-line",
         sessionId: "sess-preflight",
@@ -461,7 +461,9 @@ describe("PopoutPreview (/preview) sync, reconnect, race safety, and print (#64)
         value: null,
       });
       fireEvent.click(screen.getByRole("button", { name: "印刷" }));
-      fireEvent.click(screen.getByText(/NG ワード「社外秘コード」が含まれています。/));
+      fireEvent.click(
+        screen.getByText(/サンプル文書の仮値「株式会社サンプル」が残っています。/)
+      );
       expect(openSpy).not.toHaveBeenCalled();
 
       parentReceived.length = 0;
@@ -501,8 +503,6 @@ describe("PopoutPreview (/preview) sync, reconnect, race safety, and print (#64)
           showMarginGuides: false,
           layoutMode: "single",
           skipPrintHeaderFooterNotice: true,
-          enablePreflightCheck: true,
-          preflightNgWords: "",
         },
         assetsVersion: 1,
       });
@@ -551,15 +551,13 @@ describe("PopoutPreview (/preview) sync, reconnect, race safety, and print (#64)
         type: "sync-state",
         sessionId: "sess-inflight",
         documentId: "doc_inflight",
-        markdown: '---\ntitle: "画像付き文書"\n---\n\n![図](asset:img_ok)',
+        markdown: '---\ntitle: "画像付き文書"\ndate: "2026-11-28"\n---\n\n![図](asset:img_ok)',
         exportBasename: "20261128_画像付き文書",
         prefs: {
           autoUpdate: true,
           showMarginGuides: false,
           layoutMode: "single",
           skipPrintHeaderFooterNotice: true,
-          enablePreflightCheck: false,
-          preflightNgWords: "",
         },
         assetsVersion: 1,
       });

@@ -597,8 +597,6 @@ export function Workspace() {
       layoutMode: prefs.layoutMode,
       locale: activeLocale,
       skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
-      enablePreflightCheck: prefs.enablePreflightCheck,
-      preflightNgWords: prefs.preflightNgWords,
     },
   });
   latestSyncPayloadRef.current = {
@@ -610,8 +608,6 @@ export function Workspace() {
       layoutMode: prefs.layoutMode,
       locale: activeLocale,
       skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
-      enablePreflightCheck: prefs.enablePreflightCheck,
-      preflightNgWords: prefs.preflightNgWords,
     },
   };
 
@@ -766,8 +762,6 @@ export function Workspace() {
     prefs.layoutMode,
     activeLocale,
     prefs.skipPrintHeaderFooterNotice,
-    prefs.enablePreflightCheck,
-    prefs.preflightNgWords,
     postCurrentSyncState,
   ]);
 
@@ -1509,8 +1503,6 @@ export function Workspace() {
   const printEvalInputRef = useRef({
     markdown,
     assets,
-    enablePreflightCheck: prefs.enablePreflightCheck,
-    preflightNgWords: prefs.preflightNgWords,
     skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
     importedFilename,
     locale: activeLocale,
@@ -1518,8 +1510,6 @@ export function Workspace() {
   printEvalInputRef.current = {
     markdown,
     assets,
-    enablePreflightCheck: prefs.enablePreflightCheck,
-    preflightNgWords: prefs.preflightNgWords,
     skipPrintHeaderFooterNotice: prefs.skipPrintHeaderFooterNotice,
     importedFilename,
     locale: activeLocale,
@@ -1589,8 +1579,6 @@ export function Workspace() {
       markdown: input.markdown,
       assets: input.assets,
       unresolvedAssets: latestUnresolvedAssets,
-      enablePreflightCheck: input.enablePreflightCheck,
-      preflightNgWords: input.preflightNgWords,
       skipPrintHeaderFooterNotice: true,
       locale: input.locale,
     });
@@ -1664,14 +1652,6 @@ export function Workspace() {
     },
     []
   );
-
-  const handleChangeEnablePreflightCheck = useCallback((enabled: boolean) => {
-    void updatePrefsRef.current({ enablePreflightCheck: enabled });
-  }, []);
-
-  const handleChangePreflightNgWords = useCallback((words: string) => {
-    void updatePrefsRef.current({ preflightNgWords: words });
-  }, []);
 
   const handleSettingsNotice = useCallback((title: string, message: string) => {
     setModalState({ kind: "notice", title, message });
@@ -1923,10 +1903,6 @@ export function Workspace() {
             onChangeSkipPrintHeaderFooterNotice={
               handleChangeSkipPrintHeaderFooterNotice
             }
-            enablePreflightCheck={prefs.enablePreflightCheck}
-            onChangeEnablePreflightCheck={handleChangeEnablePreflightCheck}
-            preflightNgWords={prefs.preflightNgWords}
-            onChangePreflightNgWords={handleChangePreflightNgWords}
             onChangeFrontmatter={handleFrontmatterChange}
             onSaveAsset={saveAsset}
             onRemoveAsset={removeAsset}

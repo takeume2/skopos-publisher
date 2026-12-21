@@ -44,8 +44,6 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
         layoutMode: "single" as const,
         isSidebarOpen: true,
         skipPrintHeaderFooterNotice: false,
-        enablePreflightCheck: true,
-        preflightNgWords: "",
       },
       updatePrefs: vi.fn(),
       resetToSample: mockResetToSample,

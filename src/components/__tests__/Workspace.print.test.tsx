@@ -8,8 +8,6 @@ const ORIGINAL_APP_TITLE = "Skopos Publisher — Markdown DTP & PDF Publishing";
 
 let mockMarkdown = "";
 let mockSkipPrintHeaderFooterNotice = true;
-let mockEnablePreflightCheck = false;
-let mockPreflightNgWords = "";
 let latestEditorJumpRequest: { line: number; requestId: number } | null | undefined =
   null;
 const mockSetMarkdown = vi.fn((next: string) => {
@@ -51,12 +49,6 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
     );
     const [skipPrintHeaderFooterNotice, setSkipPrintHeaderFooterNotice] =
       React.useState(mockSkipPrintHeaderFooterNotice);
-    const [enablePreflightCheck, setEnablePreflightCheck] = React.useState(
-      mockEnablePreflightCheck
-    );
-    const [preflightNgWords, setPreflightNgWords] = React.useState(
-      mockPreflightNgWords
-    );
     const setMarkdown = React.useCallback((next: string) => {
       mockSetMarkdown(next);
       setMarkdownState(next);
@@ -78,17 +70,9 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
     const updatePrefs = React.useCallback(
       async (patch: {
         skipPrintHeaderFooterNotice?: boolean;
-        enablePreflightCheck?: boolean;
-        preflightNgWords?: string;
       }) => {
         if (typeof patch.skipPrintHeaderFooterNotice === "boolean") {
           setSkipPrintHeaderFooterNotice(patch.skipPrintHeaderFooterNotice);
-        }
-        if (typeof patch.enablePreflightCheck === "boolean") {
-          setEnablePreflightCheck(patch.enablePreflightCheck);
-        }
-        if (typeof patch.preflightNgWords === "string") {
-          setPreflightNgWords(patch.preflightNgWords);
         }
       },
       []
@@ -125,8 +109,6 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
         layoutMode: "single" as const,
         isSidebarOpen: false,
         skipPrintHeaderFooterNotice,
-        enablePreflightCheck,
-        preflightNgWords,
       },
       updatePrefs,
       resetToSample: vi.fn(),
@@ -176,8 +158,6 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
   beforeEach(() => {
     document.title = ORIGINAL_APP_TITLE;
     mockSkipPrintHeaderFooterNotice = true;
-    mockEnablePreflightCheck = false;
-    mockPreflightNgWords = "";
     latestEditorJumpRequest = null;
     mockAssets = {};
     mockPreviewUpToDate = true;
@@ -290,6 +270,7 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
     });
 
     fireEvent.click(screen.getByRole("button", { name: "PDF出力 / 印刷" }));
+    fireEvent.click(screen.getByRole("button", { name: "このまま出力" }));
     expect(titleDuringPrint).toBe(`${today}_quarterly-memo`);
 
     window.dispatchEvent(new Event("afterprint"));
@@ -609,44 +590,50 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
     expect(document.title).toBe("20261128_統合確認テスト");
   });
 
-  it("runs preflight checks before printing, displays summary and findings, jumps to line on click, and prints cleanly when no issues remain (#9)", () => {
-    mockEnablePreflightCheck = true;
+  it("always runs basic preflight checks before printing, displays summary and findings, jumps to line on click, and hides preflight settings (#9, #264)", () => {
     mockSkipPrintHeaderFooterNotice = true;
-    mockPreflightNgWords = "ProjectX";
     mockMarkdown = [
       "---",
       'title: "提案書"',
       'author: "営業部"',
       'date: "2026-11-28"',
       "cover: true",
+      'logo: "asset:missing_logo.png"',
       'confidential_mode: "strict"',
       'confidential_label: "CONFIDENTIAL"',
       "---",
       "",
       "# 概要",
       "金額は TBD です。",
-      "社内コード ProjectX の記載あり。",
+      "株式会社サンプル向けの提案資料です。",
+      "ProjectX のスケジュールを記載しています。",
     ].join("\n");
     const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
 
     const { container } = render(<Workspace />);
 
-    // プリフライト警告があるためモーダルが開き、サマリーと2件の検出が表示される
+    // 基本プリフライト3カテゴリの警告によりモーダルが開き、サマリーと3件の検出が表示される
     fireEvent.click(screen.getByRole("button", { name: "PDF出力 / 印刷" }));
     expect(printSpy).not.toHaveBeenCalled();
     expect(
-      screen.getByText("出力前プリフライトチェック（2件の確認事項）")
+      screen.getByText("出力前プリフライトチェック（3件の確認事項）")
     ).toBeTruthy();
     expect(screen.getByText("表紙: あり")).toBeTruthy();
     expect(screen.getByText("透かし: CONFIDENTIAL")).toBeTruthy();
-    expect(screen.getByText("未記入・仮表現「TBD」が残っています。")).toBeTruthy();
-    expect(screen.getByText("NG ワード「ProjectX」が含まれています。")).toBeTruthy();
-
-    // 検出行（L11: TBD）をクリックするとモーダルが閉じてエディタへジャンプ要求が飛ぶ
-    fireEvent.click(screen.getByText("未記入・仮表現「TBD」が残っています。"));
-    expect(latestEditorJumpRequest?.line).toBe(11);
     expect(
-      screen.queryByText("出力前プリフライトチェック（2件の確認事項）")
+      screen.getByText("ロゴ画像 に指定された画像（missing_logo.png）が未登録です。")
+    ).toBeTruthy();
+    expect(screen.getByText("未記入・仮表現「TBD」が残っています。")).toBeTruthy();
+    expect(
+      screen.getByText("サンプル文書の仮値「株式会社サンプル」が残っています。")
+    ).toBeTruthy();
+    expect(screen.queryByText(/ProjectX/)).toBeNull();
+
+    // 検出行（L12: TBD）をクリックするとモーダルが閉じてエディタへジャンプ要求が飛ぶ
+    fireEvent.click(screen.getByText("未記入・仮表現「TBD」が残っています。"));
+    expect(latestEditorJumpRequest?.line).toBe(12);
+    expect(
+      screen.queryByText("出力前プリフライトチェック（3件の確認事項）")
     ).toBeNull();
 
     // 再度押下し「このまま出力」で印刷へ進める（window.print() 瞬間に dialog は閉じている）
@@ -665,18 +652,17 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
     expect(dialogOpenDuringPrint).toBe(false);
     expect(dialogHasOpenAttrDuringPrint).toBe(false);
 
-    // 設定ドロワーでプリフライトをオフにするとそのまま即印刷される
-    fireEvent.click(
-      screen.getByLabelText(
-        "印刷前にプリフライトチェック（TBD・仮値・NGワード）を実行する"
-      )
-    );
+    // 設定ドロワーにプリフライト ON/OFF・NG ワード入力欄が存在せず、常時有効であること
+    expect(container.querySelector("#preflight-ng-words-input")).toBeNull();
+    expect(screen.queryByLabelText(/プリフライトチェック/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "PDF出力 / 印刷" }));
-    expect(printSpy).toHaveBeenCalledTimes(2);
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByText("出力前プリフライトチェック（3件の確認事項）")
+    ).toBeTruthy();
   });
 
-  it("prints directly without modal when preflight finds zero issues and browser notice is skipped (#9)", () => {
-    mockEnablePreflightCheck = true;
+  it("prints directly without modal when preflight finds zero issues and browser notice is skipped (#9, #264)", () => {
     mockSkipPrintHeaderFooterNotice = true;
     mockMarkdown = [
       "---",
@@ -714,6 +700,7 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
       mockMarkdown = [
         "---",
         'title: "目次あり文書"',
+        'date: "2026-11-28"',
         "toc: true",
         "toc_depth: 2",
         "---",
@@ -739,6 +726,7 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
       mockMarkdown = [
         "---",
         'title: "目次なし文書"',
+        'date: "2026-11-28"',
         "toc: false",
         "---",
         "",

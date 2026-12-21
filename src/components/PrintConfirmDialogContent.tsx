@@ -12,7 +12,7 @@ import { useI18n } from "./I18nProvider";
 
 export interface PrintConfirmEvaluation {
   unresolvedItems: UnresolvedAssetRef[];
-  preflightReport: PreflightReport | null;
+  preflightReport: PreflightReport;
   showHeaderFooterNotice: boolean;
   shouldShowDialog: boolean;
 }
@@ -21,19 +21,14 @@ export function evaluatePrintConfirm(params: {
   markdown: string;
   assets: Record<string, string>;
   unresolvedAssets: UnresolvedAssetRef[];
-  enablePreflightCheck: boolean;
-  preflightNgWords: string;
   skipPrintHeaderFooterNotice: boolean;
   locale?: Locale;
 }): PrintConfirmEvaluation {
   const showHeaderFooterNotice = !params.skipPrintHeaderFooterNotice;
-  const preflightReport = params.enablePreflightCheck
-    ? runPreflightCheck(params.markdown, params.assets, {
-        ngWords: params.preflightNgWords,
-        locale: params.locale ?? "ja",
-      })
-    : null;
-  const hasPreflightIssues = (preflightReport?.issues.length ?? 0) > 0;
+  const preflightReport = runPreflightCheck(params.markdown, params.assets, {
+    locale: params.locale ?? "ja",
+  });
+  const hasPreflightIssues = preflightReport.issues.length > 0;
 
   return {
     unresolvedItems: params.unresolvedAssets,
@@ -85,7 +80,6 @@ export function PrintConfirmDialogContent({
     incomplete: pc.categoryIncomplete,
     "unresolved-asset": pc.categoryUnresolvedAsset,
     metadata: pc.categoryMetadata,
-    "ng-word": pc.categoryNgWord,
   };
 
   const preflightIssues = preflightReport?.issues ?? [];
@@ -180,9 +174,7 @@ export function PrintConfirmDialogContent({
             {preflightIssues.map((issue) => {
               const badgeLabel = categoryLabels[issue.category];
               const badgeTone =
-                issue.category === "ng-word"
-                  ? "bg-red-950/80 text-red-300 border-red-800/60"
-                  : "bg-amber-950/80 text-amber-300 border-amber-800/60";
+                "bg-amber-950/80 text-amber-300 border-amber-800/60";
               const content = (
                 <div className="flex w-full items-start gap-2 text-left">
                   <span

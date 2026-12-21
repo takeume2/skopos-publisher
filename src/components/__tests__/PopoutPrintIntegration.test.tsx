@@ -38,8 +38,6 @@ vi.mock("@/hooks/useIndexedDbStorage", async () => {
         layoutMode: "single" as "single" | "spread",
         isSidebarOpen: false,
         skipPrintHeaderFooterNotice: false,
-        enablePreflightCheck: true,
-        preflightNgWords: "",
       });
       const updatePrefs = React.useCallback(
         async (patch: Partial<typeof prefs>) => {
@@ -171,7 +169,7 @@ describe("Workspace + PopoutPreview paired BroadcastChannel integration (#64)", 
       'author: "鈴木花子"',
       'date: "2026-11-28"',
       "---",
-      "本文に極秘プロジェクトの記述があります。",
+      "本文に TBD の記述があります。",
     ].join("\n");
   });
 
@@ -182,7 +180,7 @@ describe("Workspace + PopoutPreview paired BroadcastChannel integration (#64)", 
       originalBroadcastChannel;
   });
 
-  it("propagates NG words from parent drawer to popout print dialog, jumps parent editor on issue click, closes dialog before print, and syncs skip-notice back to parent drawer", async () => {
+  it("always runs basic preflight in popout print dialog, jumps parent editor on issue click, closes dialog before print, and syncs skip-notice back to parent drawer", async () => {
     const mockPopup = {
       closed: false,
       focus: vi.fn(),
@@ -241,25 +239,23 @@ describe("Workspace + PopoutPreview paired BroadcastChannel integration (#64)", 
         expect(childScope.getByRole("button", { name: "印刷" })).toBeTruthy();
       });
 
-      // 2. メイン画面の設定ドロワーでカスタム NG ワードを追加（BroadcastChannel で自動同期）
-      const ngWordsInput = parentScope.getByLabelText(
-        "カスタム NG ワード（改行・カンマ区切り）"
-      );
-      fireEvent.change(ngWordsInput, { target: { value: "極秘プロジェクト" } });
+      // 2. メイン画面の設定ドロワーにプリフライト ON/OFF と NG ワード入力欄が表示されないこと
+      expect(parentScope.queryByLabelText(/プリフライトチェック/)).toBeNull();
+      expect(parentScope.queryByLabelText(/カスタム NG ワード/)).toBeNull();
 
-      // 3. 別ウィンドウ側で「印刷」をクリック → NG ワードとヘッダー／フッター注意喚起が検出される
+      // 3. 別ウィンドウ側で「印刷」をクリック → 常時有効な基本プリフライトとヘッダー／フッター注意喚起が検出される
       fireEvent.click(childScope.getByRole("button", { name: "印刷" }));
       expect(
         await childScope.findByText(/出力前プリフライトチェック（1件の確認事項）/)
       ).toBeTruthy();
       expect(printSpy).not.toHaveBeenCalled();
       expect(
-        childScope.getByText(/NG ワード「極秘プロジェクト」が含まれています。/)
+        childScope.getByText(/未記入・仮表現「TBD」が残っています。/)
       ).toBeTruthy();
 
       // 4. 指摘行をクリック → メイン画面の EditorPane へ L6 (align=center) ジャンプが届き、子側に移動トースト表示・分離状態は維持される
       fireEvent.click(
-        childScope.getByText(/NG ワード「極秘プロジェクト」が含まれています。/)
+        childScope.getByText(/未記入・仮表現「TBD」が残っています。/)
       );
       await waitFor(() => {
         expect(
@@ -324,7 +320,7 @@ describe("Workspace + PopoutPreview paired BroadcastChannel integration (#64)", 
         await childScope.findByText(/Pre-Print Preflight Check \(1 item\(s\)\)/)
       ).toBeTruthy();
       expect(
-        childScope.getByText(/Contains restricted NG word "極秘プロジェクト"\./)
+        childScope.getByText(/Draft marker "TBD" still remains\./)
       ).toBeTruthy();
     } finally {
       if (originalOpener) {

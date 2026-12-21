@@ -13,11 +13,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("DocumentSettingsDrawer export section (#10, #263)", () => {
-  it("omits filename template controls while keeping print notice and preflight settings intact (#263)", () => {
+describe("DocumentSettingsDrawer export section (#10, #263, #264)", () => {
+  it("omits filename template and preflight controls while keeping print notice intact (#263, #264)", () => {
     const onChangeSkipPrintHeaderFooterNotice = vi.fn();
-    const onChangeEnablePreflightCheck = vi.fn();
-    const onChangePreflightNgWords = vi.fn();
 
     const { container } = render(
       <DocumentSettingsDrawer
@@ -29,10 +27,6 @@ describe("DocumentSettingsDrawer export section (#10, #263)", () => {
         onChangeSkipPrintHeaderFooterNotice={
           onChangeSkipPrintHeaderFooterNotice
         }
-        enablePreflightCheck={true}
-        onChangeEnablePreflightCheck={onChangeEnablePreflightCheck}
-        preflightNgWords="ProjectX"
-        onChangePreflightNgWords={onChangePreflightNgWords}
         onChangeFrontmatter={vi.fn()}
         onSaveAsset={vi.fn().mockResolvedValue(undefined)}
         onRemoveAsset={vi.fn().mockResolvedValue(undefined)}
@@ -57,7 +51,7 @@ describe("DocumentSettingsDrawer export section (#10, #263)", () => {
     expect(screen.queryByLabelText("PDFファイル名をコピー")).toBeNull();
     expect(screen.queryByLabelText("MDファイル名をコピー")).toBeNull();
 
-    // 同セクション内の印刷案内・プリフライト設定が正常に動作すること
+    // 同セクション内の印刷案内設定のみが残り正常に動作すること
     const printNoticeToggle = within(exportSection).getByLabelText(
       "印刷前にヘッダー／フッター無効化の注意喚起を表示する"
     ) as HTMLInputElement;
@@ -65,19 +59,16 @@ describe("DocumentSettingsDrawer export section (#10, #263)", () => {
     fireEvent.click(printNoticeToggle);
     expect(onChangeSkipPrintHeaderFooterNotice).toHaveBeenCalledWith(true);
 
-    const preflightToggle = within(exportSection).getByLabelText(
-      "印刷前にプリフライトチェック（TBD・仮値・NGワード）を実行する"
-    ) as HTMLInputElement;
-    expect(preflightToggle.checked).toBe(true);
-    fireEvent.click(preflightToggle);
-    expect(onChangeEnablePreflightCheck).toHaveBeenCalledWith(false);
-
-    const ngWordsInput = within(exportSection).getByLabelText(
-      "カスタム NG ワード（改行・カンマ区切り）"
-    ) as HTMLTextAreaElement;
-    expect(ngWordsInput.value).toBe("ProjectX");
-    fireEvent.change(ngWordsInput, { target: { value: "InternalOnly" } });
-    expect(onChangePreflightNgWords).toHaveBeenCalledWith("InternalOnly");
+    // 廃止されたプリフライト ON/OFF チェックボックス・NG ワード入力欄が表示されないこと
+    expect(container.querySelector("#preflight-ng-words-input")).toBeNull();
+    expect(
+      within(exportSection).queryByLabelText(/プリフライトチェック/)
+    ).toBeNull();
+    expect(
+      within(exportSection).queryByLabelText(/カスタム NG ワード/)
+    ).toBeNull();
+    expect(within(exportSection).queryAllByRole("checkbox")).toHaveLength(1);
+    expect(exportSection.querySelectorAll("textarea")).toHaveLength(0);
   });
 
   it("generates PDF, Markdown, and Word filenames using DEFAULT_FILENAME_TEMPLATE (#263)", () => {

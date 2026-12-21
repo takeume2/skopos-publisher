@@ -48,10 +48,6 @@ interface DocumentSettingsDrawerProps {
   sharedAssets?: SharedAssetSummary[];
   skipPrintHeaderFooterNotice?: boolean;
   onChangeSkipPrintHeaderFooterNotice?: (skip: boolean) => void;
-  enablePreflightCheck?: boolean;
-  onChangeEnablePreflightCheck?: (enabled: boolean) => void;
-  preflightNgWords?: string;
-  onChangePreflightNgWords?: (words: string) => void;
   onChangeFrontmatter: (next: DocumentFrontmatter) => void;
   onSaveAsset: (assetId: string, dataUrl: string, label?: string) => Promise<void>;
   onRemoveAsset: (assetId: string) => Promise<void>;
@@ -279,10 +275,6 @@ export const DocumentSettingsDrawer = React.memo(
   sharedAssets = [],
   skipPrintHeaderFooterNotice = false,
   onChangeSkipPrintHeaderFooterNotice,
-  enablePreflightCheck = true,
-  onChangeEnablePreflightCheck,
-  preflightNgWords = "",
-  onChangePreflightNgWords,
   onChangeFrontmatter,
   onSaveAsset,
   onNotice,
@@ -625,60 +617,21 @@ export const DocumentSettingsDrawer = React.memo(
           </summary>
 
           <div className="space-y-3 px-4 pb-4 pt-1">
-            {(onChangeSkipPrintHeaderFooterNotice ||
-              onChangeEnablePreflightCheck ||
-              onChangePreflightNgWords) && (
+            {onChangeSkipPrintHeaderFooterNotice && (
               <div className="space-y-2.5 pt-1">
-                {onChangeSkipPrintHeaderFooterNotice && (
-                  <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={!skipPrintHeaderFooterNotice}
-                      onChange={(e) =>
-                        onChangeSkipPrintHeaderFooterNotice(!e.target.checked)
-                      }
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-600 bg-slate-900 accent-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                    />
-                    <span className="leading-relaxed">
-                      {st.togglePrintNotice}
-                    </span>
-                  </label>
-                )}
-
-                {onChangeEnablePreflightCheck && (
-                  <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={enablePreflightCheck}
-                      onChange={(e) =>
-                        onChangeEnablePreflightCheck(e.target.checked)
-                      }
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-600 bg-slate-900 accent-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                    />
-                    <span className="leading-relaxed">
-                      {st.togglePreflight}
-                    </span>
-                  </label>
-                )}
-
-                {onChangePreflightNgWords && enablePreflightCheck && (
-                  <div>
-                    <label
-                      htmlFor="preflight-ng-words-input"
-                      className="mb-1 block text-[11px] text-slate-400"
-                    >
-                      {st.preflightNgWordsLabel}
-                    </label>
-                    <textarea
-                      id="preflight-ng-words-input"
-                      rows={2}
-                      value={preflightNgWords}
-                      placeholder={st.preflightNgWordsPlaceholder}
-                      onChange={(e) => onChangePreflightNgWords(e.target.value)}
-                      className="mdpub-auto-textarea w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-600 focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                    />
-                  </div>
-                )}
+                <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={!skipPrintHeaderFooterNotice}
+                    onChange={(e) =>
+                      onChangeSkipPrintHeaderFooterNotice(!e.target.checked)
+                    }
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-600 bg-slate-900 accent-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                  />
+                  <span className="leading-relaxed">
+                    {st.togglePrintNotice}
+                  </span>
+                </label>
               </div>
             )}
           </div>

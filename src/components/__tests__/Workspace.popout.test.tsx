@@ -25,8 +25,6 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
       layoutMode: "single" as "single" | "spread",
       isSidebarOpen: false,
       skipPrintHeaderFooterNotice: true,
-      enablePreflightCheck: false,
-      preflightNgWords: "",
     });
     const updatePrefs = React.useCallback(
       async (patch: Partial<typeof prefs>) => {
@@ -235,17 +233,17 @@ describe("Workspace popout preview integration (#64)", () => {
       (m) => (m as { type?: string }).type === "sync-state"
     ) as
       | {
-          prefs?: {
-            skipPrintHeaderFooterNotice?: boolean;
-            enablePreflightCheck?: boolean;
-            preflightNgWords?: string;
-          };
+          prefs?: Record<string, unknown>;
         }
       | undefined;
     expect(syncStateMsg).toBeTruthy();
     expect(syncStateMsg?.prefs?.skipPrintHeaderFooterNotice).toBe(true);
-    expect(syncStateMsg?.prefs?.enablePreflightCheck).toBe(false);
-    expect(syncStateMsg?.prefs?.preflightNgWords).toBe("");
+    expect(
+      syncStateMsg?.prefs && "enablePreflightCheck" in syncStateMsg.prefs
+    ).toBe(false);
+    expect(
+      syncStateMsg?.prefs && "preflightNgWords" in syncStateMsg.prefs
+    ).toBe(false);
 
     act(() => {
       childChannel.postMessage({
