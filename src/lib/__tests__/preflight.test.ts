@@ -1,12 +1,28 @@
 import { describe, it, expect } from "vitest";
-import { parseNgWordsList, runPreflightCheck } from "@/lib/preflight";
+import { runPreflightCheck } from "@/lib/preflight";
 
-describe("preflight check (#9)", () => {
-  it("parses newline, comma, and Japanese-comma separated NG word lists with deduplication", () => {
-    expect(
-      parseNgWordsList("社内限定, ProjectX\n社内限定、internal.example.com，  ")
-    ).toEqual(["社内限定", "ProjectX", "internal.example.com"]);
-    expect(parseNgWordsList("")).toEqual([]);
+describe("preflight check (#9, #264)", () => {
+  it("always checks the 3 core categories (incomplete, unresolved-asset, metadata) without NG word matching", () => {
+    const md = [
+      "---",
+      'title: "本番運用設計書"',
+      'author: "インフラ運用部"',
+      'date: "2026-11-28"',
+      "cover: false",
+      'cover_image: "asset:missing_cover.png"',
+      "---",
+      "",
+      "ProjectX や 社内限定 などの任意語句は警告しない。",
+      "未確定項目は TODO です。",
+    ].join("\n");
+
+    const report = runPreflightCheck(md, {});
+    const categories = report.issues.map((i) => i.category);
+
+    expect(categories).toEqual(["unresolved-asset", "incomplete"]);
+    expect(report.issues.some((i) => i.label === "ProjectX")).toBe(false);
+    expect(report.issues.some((i) => i.label === "社内限定")).toBe(false);
+    expect(report.summary.coverImageStatus).toBe("missing");
   });
 
   it("detects TBD/TODO/FIXME/XXX and Japanese placeholders while ignoring code blocks, inline code, HTML comments, and normal words like 仮想", () => {
@@ -40,7 +56,7 @@ describe("preflight check (#9)", () => {
     ]);
   });
 
-  it("detects missing/default metadata, sample leftovers, unresolved frontmatter assets, and custom NG words", () => {
+  it("detects missing/default metadata, sample leftovers, and unresolved frontmatter assets", () => {
     const md = [
       "---",
       'title: "新規ドキュメント"',
@@ -57,7 +73,7 @@ describe("preflight check (#9)", () => {
       "株式会社サンプル向けの ProjectX 提案資料です。",
     ].join("\n");
 
-    const report = runPreflightCheck(md, {}, { ngWords: "projectx, 社内専用" });
+    const report = runPreflightCheck(md, {});
 
     expect(report.summary).toEqual({
       cover: true,
@@ -75,7 +91,7 @@ describe("preflight check (#9)", () => {
     expect(labels).toContain("metadata:日付未設定");
     expect(labels).toContain("unresolved-asset:ロゴ画像");
     expect(labels).toContain("metadata:サンプル仮値");
-    expect(labels).toContain("ng-word:projectx");
+    expect(labels).toHaveLength(5);
   });
 
   it("returns zero issues for a clean, complete document", () => {
@@ -89,14 +105,12 @@ describe("preflight check (#9)", () => {
       "---",
       "",
       "# 1. 方針",
-      "すべての項目が確定しています。",
+      "ProjectX を含むすべての項目が確定しています。",
     ].join("\n");
 
-    const report = runPreflightCheck(
-      md,
-      { "asset:shared_logo": "data:image/png;base64,AAAA" },
-      { ngWords: "ProjectX" }
-    );
+    const report = runPreflightCheck(md, {
+      "asset:shared_logo": "data:image/png;base64,AAAA",
+    });
 
     expect(report.issues).toEqual([]);
     expect(report.summary.logoStatus).toBe("configured");

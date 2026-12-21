@@ -147,11 +147,6 @@ export const EN_DICTIONARY: LocaleDictionary = {
     filenameHelpSuffix: " is omitted when confidentiality is off).",
     togglePrintNotice:
       "Show browser header/footer reminder before printing",
-    togglePreflight:
-      "Run preflight check (TBD, placeholders, NG words) before printing",
-    preflightNgWordsLabel: "Custom NG Words (newline or comma separated)",
-    preflightNgWordsPlaceholder:
-      "e.g., Internal Only, ProjectX, internal.example.com",
     sectionTheme: "Theme & Customization",
     themeBusinessDesc: "Navy executive business report",
     themeTechnicalDesc: "Slate & cyan technical specification",
@@ -387,7 +382,6 @@ export const EN_DICTIONARY: LocaleDictionary = {
     categoryIncomplete: "Draft",
     categoryUnresolvedAsset: "Image",
     categoryMetadata: "Metadata",
-    categoryNgWord: "NG Word",
     jumpTooltip: "Jump to L{line} to fix",
     jumpHintDefault: "* Click an item to jump to that line in the editor.",
     browserSettingsHeading: "Browser Print Settings",
@@ -418,7 +412,6 @@ export const EN_DICTIONARY: LocaleDictionary = {
     incompleteMessage: 'Draft marker "{token}" still remains.',
     samplePlaceholderLabel: "Sample Placeholder",
     samplePlaceholderMessage: 'Sample placeholder "{label}" still remains.',
-    ngWordMessage: 'Contains restricted NG word "{word}".',
     frontmatterLogo: "Logo Image",
     frontmatterCoverImage: "Cover Background Image",
     frontmatterBackCoverImage: "Back Cover Background Image",

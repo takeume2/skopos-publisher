@@ -73,8 +73,6 @@ const DEFAULT_SYNCED_PREFS: ResolvedSyncedPrefs = {
   layoutMode: "single",
   locale: "ja",
   skipPrintHeaderFooterNotice: false,
-  enablePreflightCheck: true,
-  preflightNgWords: "",
 };
 
 const RECONNECT_PING_INTERVAL_MS = 1500;
@@ -89,10 +87,6 @@ function resolveSyncedPrefs(prefs: SyncedPreviewPrefs): ResolvedSyncedPrefs {
     skipPrintHeaderFooterNotice:
       prefs.skipPrintHeaderFooterNotice ??
       DEFAULT_SYNCED_PREFS.skipPrintHeaderFooterNotice,
-    enablePreflightCheck:
-      prefs.enablePreflightCheck ?? DEFAULT_SYNCED_PREFS.enablePreflightCheck,
-    preflightNgWords:
-      prefs.preflightNgWords ?? DEFAULT_SYNCED_PREFS.preflightNgWords,
   };
 }
 
@@ -476,8 +470,6 @@ export function PopoutPreview({
       markdown: currentDoc.markdown,
       assets: currentAssets,
       unresolvedAssets: currentUnresolved,
-      enablePreflightCheck: currentDoc.prefs.enablePreflightCheck,
-      preflightNgWords: currentDoc.prefs.preflightNgWords,
       skipPrintHeaderFooterNotice: currentDoc.prefs.skipPrintHeaderFooterNotice,
       locale: currentDoc.prefs.locale,
     });

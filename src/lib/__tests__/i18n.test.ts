@@ -95,7 +95,7 @@ describe("i18n dictionaries, locale detection, and localized libraries (#71)", (
     const report = runPreflightCheck(
       '---\ntitle: "Untitled Document"\ncover: true\nlogo: "asset:missing_logo"\n---\n\nPrice is TBD for Sample Enterprise Ltd.',
       {},
-      { ngWords: "SecretCode", locale: "en" }
+      { locale: "en" }
     );
 
     expect(report.summary.pageLabel).toBe("A4 Portrait");

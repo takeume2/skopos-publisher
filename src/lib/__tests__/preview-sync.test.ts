@@ -84,7 +84,7 @@ describe("preview-sync utilities (#64)", () => {
       patch: { layoutMode: "spread" },
     });
 
-    // 拡張された印刷・プリフライト設定と parentWindowName・jump-to-line メッセージの検証
+    // 拡張された印刷設定と parentWindowName・jump-to-line メッセージの検証
     const validSyncWithPrintPrefs = {
       ...validSync,
       parentWindowName: "skopos_editor_sess-1",
@@ -92,8 +92,6 @@ describe("preview-sync utilities (#64)", () => {
         ...validSync.prefs,
         locale: "en",
         skipPrintHeaderFooterNotice: true,
-        enablePreflightCheck: true,
-        preflightNgWords: "社外秘, ProjectX",
       },
     };
     expect(parsePreviewSyncMessage(validSyncWithPrintPrefs, "sess-1")).toEqual(
@@ -121,20 +119,31 @@ describe("preview-sync utilities (#64)", () => {
       parsePreviewSyncMessage(
         {
           ...validSync,
-          prefs: { ...validSync.prefs, enablePreflightCheck: "yes" },
+          prefs: { ...validSync.prefs, skipPrintHeaderFooterNotice: "yes" },
         },
         "sess-1"
       )
     ).toBeNull();
+    const legacySyncParsed = parsePreviewSyncMessage(
+      {
+        ...validSync,
+        prefs: {
+          ...validSync.prefs,
+          enablePreflightCheck: false,
+          preflightNgWords: "社外秘, ProjectX",
+        },
+      },
+      "sess-1"
+    );
+    expect(legacySyncParsed).toEqual(validSync);
     expect(
-      parsePreviewSyncMessage(
-        {
-          ...validSync,
-          prefs: { ...validSync.prefs, preflightNgWords: 123 },
-        },
-        "sess-1"
-      )
-    ).toBeNull();
+      legacySyncParsed?.type === "sync-state" &&
+        "enablePreflightCheck" in legacySyncParsed.prefs
+    ).toBe(false);
+    expect(
+      legacySyncParsed?.type === "sync-state" &&
+        "preflightNgWords" in legacySyncParsed.prefs
+    ).toBe(false);
 
     expect(
       parsePreviewSyncMessage(

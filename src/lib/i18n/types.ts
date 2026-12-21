@@ -140,9 +140,6 @@ export interface LocaleDictionary {
     filenameHelpPrefix: string;
     filenameHelpSuffix: string;
     togglePrintNotice: string;
-    togglePreflight: string;
-    preflightNgWordsLabel: string;
-    preflightNgWordsPlaceholder: string;
     sectionTheme: string;
     themeBusinessDesc: string;
     themeTechnicalDesc: string;
@@ -367,7 +364,6 @@ export interface LocaleDictionary {
     categoryIncomplete: string;
     categoryUnresolvedAsset: string;
     categoryMetadata: string;
-    categoryNgWord: string;
     jumpTooltip: string;
     jumpHintDefault: string;
     browserSettingsHeading: string;
@@ -396,7 +392,6 @@ export interface LocaleDictionary {
     incompleteMessage: string;
     samplePlaceholderLabel: string;
     samplePlaceholderMessage: string;
-    ngWordMessage: string;
     frontmatterLogo: string;
     frontmatterCoverImage: string;
     frontmatterBackCoverImage: string;
