@@ -45,7 +45,7 @@ describe("DocumentSettingsDrawer export filename section (#10)", () => {
 
     const filenameSection = screen.getByText("出力ファイル名").closest("details")!;
 
-    // 変数チップ挿入（ヘッダー・フッター欄にも同名チップがあるため出力ファイル名欄にスコープして選択）
+    // 変数チップ挿入
     onChangeFilenameTemplate.mockClear();
     fireEvent.click(
       within(filenameSection).getByRole("button", { name: "{recipient}" })
@@ -115,7 +115,7 @@ describe("DocumentSettingsDrawer export filename section (#10)", () => {
     expect(writeText).toHaveBeenCalledWith("20261126_報告書_CONFIDENTIAL.md");
   });
 
-  it("renders 6 settings sections in frequency-optimized order with top 2 open and bottom 4 collapsed, and applies auto-sizing class to textareas", () => {
+  it("renders 5 settings sections in frequency-optimized order with top 2 open and bottom 3 collapsed, and applies auto-sizing class to textareas", () => {
     const { container } = render(
       <DocumentSettingsDrawer
         isOpen={true}
@@ -133,11 +133,10 @@ describe("DocumentSettingsDrawer export filename section (#10)", () => {
     const detailsList = Array.from(
       container.querySelectorAll<HTMLDetailsElement>("details.mdpub-settings-details")
     );
-    expect(detailsList).toHaveLength(6);
+    expect(detailsList).toHaveLength(5);
     expect(detailsList.map((el) => el.open)).toEqual([
       true,
       true,
-      false,
       false,
       false,
       false,
@@ -149,7 +148,6 @@ describe("DocumentSettingsDrawer export filename section (#10)", () => {
     expect(summaries).toEqual([
       "基本・用紙設定",
       "ページ構成（表紙・目次・奥付）",
-      "ヘッダー・フッター・ロゴ",
       "デザインテーマ & カスタマイズ",
       "機密表示・透かし設定",
       "出力ファイル名",

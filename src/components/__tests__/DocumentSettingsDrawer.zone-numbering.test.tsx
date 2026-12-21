@@ -35,7 +35,7 @@ function renderDrawer(
 }
 
 describe("DocumentSettingsDrawer zone page numbering removal and YAML preservation (#261)", () => {
-  it("does not render zone or legacy page numbering controls in headerFooter section (ja)", () => {
+  it("does not render zone or legacy page numbering controls in settings drawer (ja)", () => {
     const { container } = renderDrawer({
       ...DEFAULT_FRONTMATTER,
       zone_page_numbering: {
@@ -65,20 +65,21 @@ describe("DocumentSettingsDrawer zone page numbering removal and YAML preservati
     expect(screen.queryByLabelText("本文の番号開始方法")).toBeNull();
     expect(screen.queryByLabelText("後付けのプレフィックス")).toBeNull();
 
-    const headerFooterSection = screen
-      .getByText("ヘッダー・フッター・ロゴ")
+    expect(screen.queryByText("ヘッダー・フッター・ロゴ")).toBeNull();
+    expect(screen.queryByRole("button", { name: "{page}" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "{pages}" })).toBeNull();
+    expect(screen.queryByText("左ヘッダー")).toBeNull();
+    expect(screen.queryByText("右フッター")).toBeNull();
+
+    const pageStructureSection = screen
+      .getByText("ページ構成（表紙・目次・奥付）")
       .closest("details");
-    expect(headerFooterSection).toBeTruthy();
+    expect(pageStructureSection).toBeTruthy();
     expect(
-      within(headerFooterSection!).getByRole("button", { name: "{page}" })
+      within(pageStructureSection!).getByText("ロゴ画像（ブラウザ内保存）")
     ).toBeTruthy();
     expect(
-      within(headerFooterSection!).getByRole("button", { name: "{pages}" })
-    ).toBeTruthy();
-    expect(within(headerFooterSection!).getByText("左ヘッダー")).toBeTruthy();
-    expect(within(headerFooterSection!).getByText("右フッター")).toBeTruthy();
-    expect(
-      within(headerFooterSection!).getByText("ロゴの配置位置")
+      within(pageStructureSection!).getByText("ロゴの配置位置")
     ).toBeTruthy();
   });
 
@@ -103,7 +104,11 @@ describe("DocumentSettingsDrawer zone page numbering removal and YAML preservati
       </I18nProvider>
     );
 
-    expect(screen.getByText("Header, Footer & Logo")).toBeTruthy();
+    expect(screen.queryByText("Header, Footer & Logo")).toBeNull();
+    expect(
+      screen.getByText("Page Structure (Cover, TOC, Back Cover)")
+    ).toBeTruthy();
+    expect(screen.getByText("Logo Position")).toBeTruthy();
     expect(screen.queryByText("Zone Page Numbering")).toBeNull();
     expect(screen.queryByText("Page Numbering (Cover Unnumbered)")).toBeNull();
     expect(screen.queryByLabelText("Frontmatter page number style")).toBeNull();
@@ -116,6 +121,8 @@ describe("DocumentSettingsDrawer zone page numbering removal and YAML preservati
     const sourceMd = `---
 title: "仕様書"
 primary_color: "#1e3a8a"
+header_left: "{title} - Custom"
+footer_right: "P.{page} / {pages}"
 zone_page_numbering:
   front:
     style: decimal
@@ -144,25 +151,28 @@ zone_page_numbering:
 
     const onChangeFrontmatter = vi.fn();
     const { rerender } = renderDrawer(parsed.frontmatter, onChangeFrontmatter);
-    const headerFooterSection = screen
-      .getByText("ヘッダー・フッター・ロゴ")
+    const pageStructureSection = screen
+      .getByText("ページ構成（表紙・目次・奥付）")
       .closest("details")!;
 
-    fireEvent.change(within(headerFooterSection).getByDisplayValue("{title}"), {
-      target: { value: "{title} - Rev2" },
-    });
-    const afterHeaderEdit = onChangeFrontmatter.mock.calls.at(-1)![0] as DocumentFrontmatter;
-    expect(afterHeaderEdit.header_left).toBe("{title} - Rev2");
-    expect(afterHeaderEdit.zone_page_numbering).toEqual(expectedZoneNumbering);
-    expect(afterHeaderEdit.frontmatter_page_number).toBe("lower-roman");
-    expect(afterHeaderEdit.page_number_mode).toBe("body-reset");
-    expect(afterHeaderEdit.body_page_start).toBe(1);
+    fireEvent.change(
+      within(pageStructureSection).getByLabelText("ロゴの配置位置"),
+      { target: { value: "cover-only" } }
+    );
+    const afterLogoPosEdit = onChangeFrontmatter.mock.calls.at(-1)![0] as DocumentFrontmatter;
+    expect(afterLogoPosEdit.logo_position).toBe("cover-only");
+    expect(afterLogoPosEdit.header_left).toBe("{title} - Custom");
+    expect(afterLogoPosEdit.footer_right).toBe("P.{page} / {pages}");
+    expect(afterLogoPosEdit.zone_page_numbering).toEqual(expectedZoneNumbering);
+    expect(afterLogoPosEdit.frontmatter_page_number).toBe("lower-roman");
+    expect(afterLogoPosEdit.page_number_mode).toBe("body-reset");
+    expect(afterLogoPosEdit.body_page_start).toBe(1);
 
     rerender(
       <DocumentSettingsDrawer
         isOpen={true}
         onClose={vi.fn()}
-        frontmatter={afterHeaderEdit}
+        frontmatter={afterLogoPosEdit}
         assets={{}}
         onChangeFrontmatter={onChangeFrontmatter}
         onSaveAsset={vi.fn().mockResolvedValue(undefined)}
@@ -170,18 +180,18 @@ zone_page_numbering:
       />
     );
 
-    fireEvent.click(
-      within(headerFooterSection).getByRole("button", { name: "{page}" })
-    );
-    const afterChipInsert = onChangeFrontmatter.mock.calls.at(-1)![0] as DocumentFrontmatter;
-    expect(afterChipInsert.header_left).toBe("{title} - Rev2 {page}");
-    expect(afterChipInsert.zone_page_numbering).toEqual(expectedZoneNumbering);
+    fireEvent.change(screen.getByDisplayValue("仕様書"), {
+      target: { value: "仕様書 Rev2" },
+    });
+    const afterTitleEdit = onChangeFrontmatter.mock.calls.at(-1)![0] as DocumentFrontmatter;
+    expect(afterTitleEdit.title).toBe("仕様書 Rev2");
+    expect(afterTitleEdit.zone_page_numbering).toEqual(expectedZoneNumbering);
 
     rerender(
       <DocumentSettingsDrawer
         isOpen={true}
         onClose={vi.fn()}
-        frontmatter={afterChipInsert}
+        frontmatter={afterTitleEdit}
         assets={{}}
         onChangeFrontmatter={onChangeFrontmatter}
         onSaveAsset={vi.fn().mockResolvedValue(undefined)}
@@ -217,7 +227,9 @@ zone_page_numbering:
     expect(serialized).toContain("zone_page_numbering:");
     const reparsed = parseMarkdownDocument(serialized);
     expect(reparsed.frontmatter.zone_page_numbering).toEqual(expectedZoneNumbering);
-    expect(reparsed.frontmatter.header_left).toBe("{title} - Rev2 {page}");
+    expect(reparsed.frontmatter.logo_position).toBe("cover-only");
+    expect(reparsed.frontmatter.header_left).toBe("{title} - Custom");
+    expect(reparsed.frontmatter.footer_right).toBe("P.{page} / {pages}");
   });
 
   it("preserves legacy page numbering frontmatter fields without synthesizing zone_page_numbering", () => {
@@ -273,15 +285,16 @@ zone_page_numbering:
         onRemoveAsset={vi.fn().mockResolvedValue(undefined)}
       />
     );
-    const headerFooterSection = screen
-      .getByText("ヘッダー・フッター・ロゴ")
+    const pageStructureSection = screen
+      .getByText("ページ構成（表紙・目次・奥付）")
       .closest("details")!;
     fireEvent.change(
-      within(headerFooterSection).getByDisplayValue("{page} / {pages}"),
-      { target: { value: "{page}" } }
+      within(pageStructureSection).getByLabelText("ロゴの配置位置"),
+      { target: { value: "cover-only" } }
     );
     const afterDocBEdit = onChangeFrontmatter.mock.calls.at(-1)![0] as DocumentFrontmatter;
-    expect(afterDocBEdit.footer_right).toBe("{page}");
+    expect(afterDocBEdit.logo_position).toBe("cover-only");
+    expect(afterDocBEdit.footer_right).toBe("{page} / {pages}");
     expect(afterDocBEdit.zone_page_numbering).toBeUndefined();
     expect("zone_page_numbering" in afterDocBEdit).toBe(false);
 
@@ -297,11 +310,11 @@ zone_page_numbering:
       />
     );
     fireEvent.change(
-      within(headerFooterSection).getByDisplayValue("{page} / {pages}"),
-      { target: { value: "P.{page}" } }
+      within(pageStructureSection).getByLabelText("ロゴの配置位置"),
+      { target: { value: "header-only" } }
     );
     const afterDocAEdit = onChangeFrontmatter.mock.calls.at(-1)![0] as DocumentFrontmatter;
-    expect(afterDocAEdit.footer_right).toBe("P.{page}");
+    expect(afterDocAEdit.logo_position).toBe("header-only");
     expect(afterDocAEdit.zone_page_numbering).toEqual(docA.zone_page_numbering);
   });
 });
