@@ -2,27 +2,31 @@ import { describe, it, expect } from "vitest";
 import {
   parseDocumentZones,
   parseZoneDirective,
+  resolveHeadingZoneBoundaryIds,
+  toggleZoneDirectiveAtHeading,
 } from "@/lib/document-zones";
 
 describe("parseZoneDirective", () => {
-  it("recognizes frontmatter, mainmatter, and backmatter directives with flexible spacing and casing", () => {
-    expect(parseZoneDirective("<!-- frontmatter -->")).toBe("front");
+  it("recognizes only mainmatter and backmatter directives with flexible spacing and casing, and ignores frontmatter", () => {
+    expect(parseZoneDirective("<!-- frontmatter -->")).toBeNull();
+    expect(parseZoneDirective("<!--frontmatter-->")).toBeNull();
+    expect(parseZoneDirective("<!-- FRONTMATTER -->")).toBeNull();
     expect(parseZoneDirective("<!-- mainmatter -->")).toBe("main");
     expect(parseZoneDirective("<!-- backmatter -->")).toBe("back");
-    expect(parseZoneDirective("<!--frontmatter-->")).toBe("front");
+    expect(parseZoneDirective("<!--mainmatter-->")).toBe("main");
     expect(parseZoneDirective("   <!--\tMAINMATTER  -->  \t")).toBe("main");
     expect(parseZoneDirective("<!-- BackMatter -->")).toBe("back");
   });
 
   it("rejects indented code, inline text, blockquotes, and normal HTML comments", () => {
-    expect(parseZoneDirective("    <!-- frontmatter -->")).toBeNull();
-    expect(parseZoneDirective("\t<!-- mainmatter -->")).toBeNull();
-    expect(parseZoneDirective("text <!-- frontmatter -->")).toBeNull();
-    expect(parseZoneDirective("<!-- frontmatter --> text")).toBeNull();
-    expect(parseZoneDirective("`<!-- frontmatter -->`")).toBeNull();
-    expect(parseZoneDirective("> <!-- frontmatter -->")).toBeNull();
-    expect(parseZoneDirective("<!-- /frontmatter -->")).toBeNull();
-    expect(parseZoneDirective("<!-- frontmatter memo -->")).toBeNull();
+    expect(parseZoneDirective("    <!-- mainmatter -->")).toBeNull();
+    expect(parseZoneDirective("\t<!-- backmatter -->")).toBeNull();
+    expect(parseZoneDirective("text <!-- mainmatter -->")).toBeNull();
+    expect(parseZoneDirective("<!-- mainmatter --> text")).toBeNull();
+    expect(parseZoneDirective("`<!-- mainmatter -->`")).toBeNull();
+    expect(parseZoneDirective("> <!-- backmatter -->")).toBeNull();
+    expect(parseZoneDirective("<!-- /mainmatter -->")).toBeNull();
+    expect(parseZoneDirective("<!-- mainmatter memo -->")).toBeNull();
     expect(parseZoneDirective("<!-- note: <!-- mainmatter --> -->")).toBeNull();
     expect(parseZoneDirective("<!-- pagebreak -->")).toBeNull();
     expect(parseZoneDirective("<!-- a --> <!-- backmatter -->")).toBeNull();
@@ -77,9 +81,8 @@ describe("parseDocumentZones", () => {
     ]);
   });
 
-  it("splits front and main zones and excludes directive lines from every zone body", () => {
+  it("splits preceding text into front and following text into main when mainmatter is present, excluding the directive line", () => {
     const md = [
-      "<!-- frontmatter -->",
       "# まえがき",
       "前付けの本文です。",
       "<!-- mainmatter -->",
@@ -92,28 +95,46 @@ describe("parseDocumentZones", () => {
     expect(zones).toEqual([
       {
         zone: "front",
-        startLine: 2,
-        endLine: 3,
-        directiveLine: 1,
+        startLine: 1,
+        endLine: 2,
+        directiveLine: null,
         content: "# まえがき\n前付けの本文です。",
       },
       {
         zone: "main",
-        startLine: 5,
-        endLine: 6,
-        directiveLine: 4,
+        startLine: 4,
+        endLine: 5,
+        directiveLine: 3,
         content: "# 第1章 本編\n本編の本文です。",
       },
     ]);
     for (const z of zones) {
-      expect(z.content).not.toContain("<!-- frontmatter -->");
       expect(z.content).not.toContain("<!-- mainmatter -->");
     }
   });
 
-  it("splits front, main, and back zones in order of appearance", () => {
+  it("does not create an empty front zone when only blank lines precede mainmatter", () => {
     const md = [
-      "<!-- frontmatter -->",
+      "",
+      "   ",
+      "<!-- mainmatter -->",
+      "# 第1章 本編",
+      "本文",
+    ].join("\n");
+
+    expect(parseDocumentZones(md)).toEqual([
+      {
+        zone: "main",
+        startLine: 4,
+        endLine: 5,
+        directiveLine: 3,
+        content: "# 第1章 本編\n本文",
+      },
+    ]);
+  });
+
+  it("splits front, main, and back zones when both mainmatter and backmatter are present", () => {
+    const md = [
       "はじめに",
       "<!-- mainmatter -->",
       "# 第1章",
@@ -126,29 +147,29 @@ describe("parseDocumentZones", () => {
     expect(parseDocumentZones(md)).toEqual([
       {
         zone: "front",
-        startLine: 2,
-        endLine: 2,
-        directiveLine: 1,
+        startLine: 1,
+        endLine: 1,
+        directiveLine: null,
         content: "はじめに",
       },
       {
         zone: "main",
-        startLine: 4,
-        endLine: 5,
-        directiveLine: 3,
+        startLine: 3,
+        endLine: 4,
+        directiveLine: 2,
         content: "# 第1章\n本文",
       },
       {
         zone: "back",
-        startLine: 7,
-        endLine: 8,
-        directiveLine: 6,
+        startLine: 6,
+        endLine: 7,
+        directiveLine: 5,
         content: "# 付録A\n参考文献",
       },
     ]);
   });
 
-  it("supports implicit main zone followed by backmatter and skips leading blank lines before frontmatter", () => {
+  it("supports implicit main zone followed by backmatter and skips leading blank lines before backmatter", () => {
     const mainAndBack = [
       "# 第1章",
       "本文",
@@ -173,28 +194,19 @@ describe("parseDocumentZones", () => {
       },
     ]);
 
-    const leadingBlankFront = [
+    const leadingBlankBack = [
       "",
       "   ",
-      "<!-- frontmatter -->",
-      "まえがき",
       "<!-- backmatter -->",
       "付録",
     ].join("\n");
 
-    expect(parseDocumentZones(leadingBlankFront)).toEqual([
+    expect(parseDocumentZones(leadingBlankBack)).toEqual([
       {
-        zone: "front",
+        zone: "back",
         startLine: 4,
         endLine: 4,
         directiveLine: 3,
-        content: "まえがき",
-      },
-      {
-        zone: "back",
-        startLine: 6,
-        endLine: 6,
-        directiveLine: 5,
         content: "付録",
       },
     ]);
@@ -202,32 +214,31 @@ describe("parseDocumentZones", () => {
 
   it("represents empty zones (consecutive directives or directive at EOF) with null line bounds", () => {
     const consecutive = [
-      "<!-- frontmatter -->",
+      "序文",
       "<!-- mainmatter -->",
-      "本文",
       "<!-- backmatter -->",
     ].join("\n");
 
     expect(parseDocumentZones(consecutive)).toEqual([
       {
         zone: "front",
-        startLine: null,
-        endLine: null,
-        directiveLine: 1,
-        content: "",
+        startLine: 1,
+        endLine: 1,
+        directiveLine: null,
+        content: "序文",
       },
       {
         zone: "main",
-        startLine: 3,
-        endLine: 3,
+        startLine: null,
+        endLine: null,
         directiveLine: 2,
-        content: "本文",
+        content: "",
       },
       {
         zone: "back",
         startLine: null,
         endLine: null,
-        directiveLine: 4,
+        directiveLine: 3,
         content: "",
       },
     ]);
@@ -235,7 +246,6 @@ describe("parseDocumentZones", () => {
 
   it("normalizes CRLF line endings while preserving accurate 1-based line numbers", () => {
     const md = [
-      "<!-- frontmatter -->",
       "まえがき",
       "<!-- mainmatter -->",
       "本編",
@@ -244,16 +254,16 @@ describe("parseDocumentZones", () => {
     expect(parseDocumentZones(md)).toEqual([
       {
         zone: "front",
-        startLine: 2,
-        endLine: 2,
-        directiveLine: 1,
+        startLine: 1,
+        endLine: 1,
+        directiveLine: null,
         content: "まえがき",
       },
       {
         zone: "main",
-        startLine: 4,
-        endLine: 4,
-        directiveLine: 3,
+        startLine: 3,
+        endLine: 3,
+        directiveLine: 2,
         content: "本編",
       },
     ]);
@@ -261,7 +271,6 @@ describe("parseDocumentZones", () => {
 
   it("ignores directives inside fenced code blocks, indented code blocks, and inline code", () => {
     const md = [
-      "<!-- frontmatter -->",
       "```markdown",
       "<!-- mainmatter -->",
       "~~~",
@@ -286,9 +295,9 @@ describe("parseDocumentZones", () => {
     expect(parseDocumentZones(md)).toEqual([
       {
         zone: "front",
-        startLine: 2,
-        endLine: 16,
-        directiveLine: 1,
+        startLine: 1,
+        endLine: 15,
+        directiveLine: null,
         content: [
           "```markdown",
           "<!-- mainmatter -->",
@@ -309,9 +318,9 @@ describe("parseDocumentZones", () => {
       },
       {
         zone: "main",
-        startLine: 18,
-        endLine: 20,
-        directiveLine: 17,
+        startLine: 17,
+        endLine: 19,
+        directiveLine: 16,
         content: ["本編", "```", "<!-- backmatter -->"].join("\n"),
       },
     ]);
@@ -319,7 +328,6 @@ describe("parseDocumentZones", () => {
 
   it("ignores directives inside single-line and multi-line HTML comments while recognizing directives after comments close", () => {
     const md = [
-      "<!-- frontmatter -->",
       "<!-- note: <!-- mainmatter --> -->",
       "<!--",
       "<!-- mainmatter -->",
@@ -341,9 +349,9 @@ describe("parseDocumentZones", () => {
     expect(parseDocumentZones(md)).toEqual([
       {
         zone: "front",
-        startLine: 2,
-        endLine: 11,
-        directiveLine: 1,
+        startLine: 1,
+        endLine: 10,
+        directiveLine: null,
         content: [
           "<!-- note: <!-- mainmatter --> -->",
           "<!--",
@@ -359,27 +367,41 @@ describe("parseDocumentZones", () => {
       },
       {
         zone: "main",
-        startLine: 13,
-        endLine: 15,
-        directiveLine: 12,
+        startLine: 12,
+        endLine: 14,
+        directiveLine: 11,
         content: ["本編", "<!--", "コメント終了 -->"].join("\n"),
       },
       {
         zone: "back",
-        startLine: 17,
-        endLine: 17,
-        directiveLine: 16,
+        startLine: 16,
+        endLine: 16,
+        directiveLine: 15,
         content: "付録",
+      },
+    ]);
+  });
+
+  it("treats legacy <!-- frontmatter --> as a plain HTML comment rather than a zone directive", () => {
+    const md = [
+      "<!-- frontmatter -->",
+      "本文のみ",
+    ].join("\n");
+
+    expect(parseDocumentZones(md)).toEqual([
+      {
+        zone: "main",
+        startLine: 1,
+        endLine: 2,
+        directiveLine: null,
+        content: "<!-- frontmatter -->\n本文のみ",
       },
     ]);
   });
 
   it("ignores duplicate directives and keeps them as normal comments in the active zone", () => {
     const md = [
-      "<!-- frontmatter -->",
       "まえがき1",
-      "<!-- frontmatter -->",
-      "まえがき2",
       "<!-- mainmatter -->",
       "本編1",
       "<!-- mainmatter -->",
@@ -393,94 +415,136 @@ describe("parseDocumentZones", () => {
     expect(parseDocumentZones(md)).toEqual([
       {
         zone: "front",
-        startLine: 2,
-        endLine: 4,
-        directiveLine: 1,
-        content: "まえがき1\n<!-- frontmatter -->\nまえがき2",
+        startLine: 1,
+        endLine: 1,
+        directiveLine: null,
+        content: "まえがき1",
       },
       {
         zone: "main",
-        startLine: 6,
-        endLine: 8,
-        directiveLine: 5,
+        startLine: 3,
+        endLine: 5,
+        directiveLine: 2,
         content: "本編1\n<!-- mainmatter -->\n本編2",
       },
       {
         zone: "back",
-        startLine: 10,
-        endLine: 12,
-        directiveLine: 9,
+        startLine: 7,
+        endLine: 9,
+        directiveLine: 6,
         content: "付録1\n<!-- backmatter -->\n付録2",
       },
     ]);
   });
 
-  it("ignores out-of-order directives (e.g. back -> front, back -> main, main -> front) as normal comments", () => {
-    const backThenFrontAndMain = [
+  it("ignores out-of-order directives (e.g. back -> main) as normal comments", () => {
+    const backThenMain = [
       "<!-- backmatter -->",
       "付録",
-      "<!-- frontmatter -->",
-      "前付け相当だが無視",
       "<!-- mainmatter -->",
       "本編相当だが無視",
     ].join("\n");
 
-    expect(parseDocumentZones(backThenFrontAndMain)).toEqual([
+    expect(parseDocumentZones(backThenMain)).toEqual([
       {
         zone: "back",
         startLine: 2,
-        endLine: 6,
+        endLine: 4,
         directiveLine: 1,
         content: [
           "付録",
-          "<!-- frontmatter -->",
-          "前付け相当だが無視",
           "<!-- mainmatter -->",
           "本編相当だが無視",
         ].join("\n"),
       },
     ]);
 
-    const mainThenFront = [
-      "<!-- mainmatter -->",
-      "本編",
-      "<!-- frontmatter -->",
-      "本編の続き",
-    ].join("\n");
-
-    expect(parseDocumentZones(mainThenFront)).toEqual([
-      {
-        zone: "main",
-        startLine: 2,
-        endLine: 4,
-        directiveLine: 1,
-        content: "本編\n<!-- frontmatter -->\n本編の続き",
-      },
-    ]);
-
-    const implicitMainThenFrontThenBack = [
+    const implicitMainThenBackThenMain = [
       "冒頭本文",
-      "<!-- frontmatter -->",
-      "本文続き",
       "<!-- backmatter -->",
-      "付録",
+      "付録1",
+      "<!-- mainmatter -->",
+      "付録2",
     ].join("\n");
 
-    expect(parseDocumentZones(implicitMainThenFrontThenBack)).toEqual([
+    expect(parseDocumentZones(implicitMainThenBackThenMain)).toEqual([
       {
         zone: "main",
         startLine: 1,
-        endLine: 3,
+        endLine: 1,
         directiveLine: null,
-        content: "冒頭本文\n<!-- frontmatter -->\n本文続き",
+        content: "冒頭本文",
       },
       {
         zone: "back",
-        startLine: 5,
+        startLine: 3,
         endLine: 5,
-        directiveLine: 4,
-        content: "付録",
+        directiveLine: 2,
+        content: "付録1\n<!-- mainmatter -->\n付録2",
       },
     ]);
+  });
+});
+
+describe("resolveHeadingZoneBoundaryIds & toggleZoneDirectiveAtHeading", () => {
+  it("inserts, moves without duplication, switches, and removes zone directives before headings while preserving YAML frontmatter and code blocks", () => {
+    const base = [
+      "---",
+      'title: "テスト"',
+      "---",
+      "",
+      "# まえがき",
+      "",
+      "```md",
+      "<!-- mainmatter -->",
+      "```",
+      "",
+      "# 第1章",
+      "",
+      "# 第2章",
+      "",
+      "# 付録A",
+    ].join("\n");
+
+    // 1. Insert mainmatter before # 第1章 (line 11)
+    const withMain = toggleZoneDirectiveAtHeading(base, 11, "main");
+    expect(withMain).toContain("<!-- mainmatter -->\n# 第1章");
+    expect(withMain).toContain("```md\n<!-- mainmatter -->\n```");
+    expect(
+      resolveHeadingZoneBoundaryIds(withMain, [
+        { id: "h-preface", line: 5 },
+        { id: "h-ch1", line: 12 },
+        { id: "h-ch2", line: 14 },
+        { id: "h-app", line: 16 },
+      ])
+    ).toEqual({ main: "h-ch1", back: null });
+
+    // 2. Move mainmatter to # 第2章 (line 14) without duplicating
+    const movedMain = toggleZoneDirectiveAtHeading(withMain, 14, "main");
+    expect(movedMain).not.toContain("<!-- mainmatter -->\n# 第1章");
+    expect(movedMain).toContain("<!-- mainmatter -->\n# 第2章");
+    expect(movedMain.match(/<!-- mainmatter -->/g)).toHaveLength(2); // 1 in code block + 1 moved
+
+    // 3. Insert backmatter before # 付録A (line 16)
+    const withBoth = toggleZoneDirectiveAtHeading(movedMain, 16, "back");
+    expect(withBoth).toContain("<!-- mainmatter -->\n# 第2章");
+    expect(withBoth).toContain("<!-- backmatter -->\n# 付録A");
+    expect(
+      resolveHeadingZoneBoundaryIds(withBoth, [
+        { id: "h-preface", line: 5 },
+        { id: "h-ch1", line: 11 },
+        { id: "h-ch2", line: 14 },
+        { id: "h-app", line: 17 },
+      ])
+    ).toEqual({ main: "h-ch2", back: "h-app" });
+
+    // 4. Remove backmatter from # 付録A (line 17)
+    const removedBack = toggleZoneDirectiveAtHeading(withBoth, 17, "back");
+    expect(removedBack).not.toContain("<!-- backmatter -->");
+    expect(removedBack).toContain("<!-- mainmatter -->\n# 第2章");
+
+    // 5. Remove mainmatter from # 第2章 (line 14) -> returns to base
+    const removedAll = toggleZoneDirectiveAtHeading(removedBack, 14, "main");
+    expect(removedAll).toBe(base);
   });
 });

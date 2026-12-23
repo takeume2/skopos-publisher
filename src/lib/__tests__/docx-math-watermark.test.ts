@@ -291,8 +291,6 @@ confidential_mode: "strict"
 confidential_label: "STRICT ONLY"
 ---
 
-<!-- frontmatter -->
-
 まえがきです。
 
 <!-- mainmatter -->
@@ -465,7 +463,6 @@ header_right: "{date}"
 footer_left: "{author}"
 ---
 
-<!-- frontmatter -->
 前付
 <!-- mainmatter -->
 # 本編
@@ -494,7 +491,6 @@ confidential_mode: "strict"
 confidential_label: "INTERNAL"
 ---
 
-<!-- frontmatter -->
 式1 $a_1 + b_1$ と式2 $c^2 + d^2$。
 
 <!-- mainmatter -->

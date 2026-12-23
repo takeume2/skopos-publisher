@@ -747,10 +747,8 @@ toc: true
 back_cover: false
 ---
 
-<!-- frontmatter -->
 # 概要
 
-<!-- frontmatter -->
 序文テキスト。
 
 <!-- mainmatter -->
@@ -783,7 +781,6 @@ toc: true
 back_cover: false
 ---
 
-<!-- frontmatter -->
 # 序文
 
 <!-- mainmatter -->
@@ -1103,7 +1100,6 @@ toc: true
 back_cover: false
 ---
 
-<!-- frontmatter -->
 # 序文
 
 前付けの本文[^f1]
@@ -1180,7 +1176,6 @@ toc: true
 back_cover: false
 ---
 
-<!-- frontmatter -->
 # はじめに
 
 共通注[^shared]と独自注[^a]を参照します。
@@ -1246,7 +1241,6 @@ toc: false
 back_cover: false
 ---
 
-<!-- frontmatter -->
 [^m1]: 前付けで定義された本文向け脚注
 
 <!-- mainmatter -->

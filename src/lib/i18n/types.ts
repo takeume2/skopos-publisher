@@ -75,6 +75,15 @@ export interface LocaleDictionary {
     outlineSelectedCount: string;
     outlineClearSelection: string;
     outlineClearSelectionAria: string;
+    outlineZoneGroupAria: string;
+    outlineZoneMainBadge: string;
+    outlineZoneBackBadge: string;
+    outlineZoneMainButton: string;
+    outlineZoneBackButton: string;
+    outlineZoneMainSetLabel: string;
+    outlineZoneMainRemoveLabel: string;
+    outlineZoneBackSetLabel: string;
+    outlineZoneBackRemoveLabel: string;
     addSharedAsset: string;
     sharedAssetHint: string;
     sharedAssetEmpty: string;

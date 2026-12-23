@@ -205,9 +205,11 @@ back_cover: false
 toc: true
 ---
 
-<!-- frontmatter -->
-
 # まえがき
+
+<!-- mainmatter -->
+
+# 第1章
 `;
     const zonedXml = getZipText(
       readZipEntries(await exportMarkdownToDocxBuffer(zonedMd, {}, { locale: "ja" })),
@@ -420,8 +422,6 @@ header_right: "{date}"
 footer_left: "{author}"
 ---
 
-<!-- frontmatter -->
-
 # はじめに
 
 まえがき本文です。
@@ -518,8 +518,6 @@ toc: true
 toc_depth: 2
 ---
 
-<!-- frontmatter -->
-
 <!-- chapter -->
 # 第1部 <概要> & "方針"
 リード文です。
@@ -612,8 +610,6 @@ confidential_label: "CONF_LABEL"
 header_right: "{date}"
 footer_left: "{author}"
 ---
-
-<!-- frontmatter -->
 
 まえがき
 

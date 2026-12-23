@@ -106,8 +106,8 @@ function finalizeSectionChildren(
  * Builds a `docx` Document instance from Skopos Markdown + client-side assets.
  *
  * - Uses `features: { updateFields: true }` so Word refreshes page fields on open.
- * - Splits into separate Word sections per zone when `<!-- frontmatter -->` /
- *   `<!-- mainmatter -->` / `<!-- backmatter -->` directives are present.
+ * - Splits into separate Word sections per zone when `<!-- mainmatter -->` /
+ *   `<!-- backmatter -->` directives are present.
  */
 export function buildDocxDocument(
   markdown: string,

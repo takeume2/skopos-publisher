@@ -1,13 +1,17 @@
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import { DocumentSidebar } from "@/components/DocumentSidebar";
 import { I18nProvider } from "@/components/I18nProvider";
 import type {
   DocumentSummary,
   SharedAssetSummary,
 } from "@/hooks/useIndexedDbStorage";
-import type { OutlineHeading } from "@/lib/outline";
+import {
+  resolveHeadingZoneBoundaryIds,
+  toggleZoneDirectiveAtHeading,
+} from "@/lib/document-zones";
+import { extractOutlineHeadings, type OutlineHeading } from "@/lib/outline";
 
 afterEach(() => {
   cleanup();
@@ -401,5 +405,121 @@ describe("DocumentSidebar", () => {
     expect(screen.getByRole("button", { name: "Document (1)" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Shared (1)" }));
     expect(screen.getByRole("button", { name: "Delete All Shared Images" })).toBeTruthy();
+  });
+
+  it("inserts, moves, and removes mainmatter/backmatter boundaries from outline heading rows without exposing frontmatter (#272)", () => {
+    const onSelectHeading = vi.fn();
+
+    function StatefulOutlineHarness() {
+      const [md, setMd] = React.useState(
+        [
+          "# まえがき",
+          "",
+          "# 第1章 概要",
+          "",
+          "# 第2章 詳細",
+          "",
+          "# 付録A",
+        ].join("\n")
+      );
+      const headings = extractOutlineHeadings(md);
+      const zoneBoundaryHeadingIds = resolveHeadingZoneBoundaryIds(md, headings);
+      return (
+        <>
+          <pre data-testid="md-output">{md}</pre>
+          <DocumentSidebar
+            isOpen={true}
+            activeDocId="doc_1"
+            activeFrontmatterAssets={{
+              logo: "",
+              cover_image: "",
+              back_cover_image: "",
+            }}
+            documents={[DOC_1]}
+            sharedAssets={[]}
+            headings={headings}
+            zoneBoundaryHeadingIds={zoneBoundaryHeadingIds}
+            onSelectHeading={onSelectHeading}
+            onToggleZoneBoundary={(heading, zone) =>
+              setMd((prev) => toggleZoneDirectiveAtHeading(prev, heading.line, zone))
+            }
+            onSelectDocument={vi.fn()}
+            onCreateDocument={vi.fn()}
+            onExportDocument={vi.fn()}
+            onRequestDeleteDocument={vi.fn()}
+            onRequestDeleteAllDocuments={vi.fn()}
+            onAddSharedAsset={vi.fn()}
+            onApplySharedAsset={vi.fn()}
+            onRequestDeleteSharedAsset={vi.fn()}
+            onRequestDeleteAllSharedAssets={vi.fn()}
+          />
+        </>
+      );
+    }
+
+    render(
+      <I18nProvider locale="ja">
+        <StatefulOutlineHarness />
+      </I18nProvider>
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: /見出し/ }));
+
+    // frontmatter 操作ボタンは存在しないこと
+    expect(screen.queryByRole("button", { name: /frontmatter|前付け/i })).toBeNull();
+
+    // ゾーン境界ボタンが見出しボタンの accessible name と衝突しないこと
+    expect(screen.getByRole("button", { name: /第1章 概要/ })).toBeTruthy();
+
+    const getZoneButton = (headingText: string, zoneLabel: "本文" | "後付け") =>
+      within(
+        screen.getByRole("group", { name: `「${headingText}」のゾーン境界設定` })
+      ).getByRole("button", { name: zoneLabel });
+
+    // 1. 「第1章 概要」の直前に <!-- mainmatter --> を挿入
+    const setCh1Main = getZoneButton("第1章 概要", "本文");
+    expect(setCh1Main.getAttribute("aria-pressed")).toBe("false");
+    expect(setCh1Main.getAttribute("title")).toBe(
+      "「第1章 概要」の直前から本文にする (<!-- mainmatter -->)"
+    );
+    fireEvent.click(setCh1Main);
+
+    expect(onSelectHeading).not.toHaveBeenCalled();
+    expect(screen.getByTestId("md-output").textContent).toContain(
+      "<!-- mainmatter -->\n# 第1章 概要"
+    );
+    const removeCh1Main = getZoneButton("第1章 概要", "本文");
+    expect(removeCh1Main.getAttribute("aria-pressed")).toBe("true");
+    expect(removeCh1Main.getAttribute("title")).toBe(
+      "「第1章 概要」の本文開始 (<!-- mainmatter -->) を解除"
+    );
+    expect(screen.getByText("ここから本文")).toBeTruthy();
+
+    // 2. 「第2章 詳細」へ mainmatter を移動（重複挿入されないこと）
+    fireEvent.click(getZoneButton("第2章 詳細", "本文"));
+    const movedMd = screen.getByTestId("md-output").textContent ?? "";
+    expect(movedMd).not.toContain("<!-- mainmatter -->\n# 第1章 概要");
+    expect(movedMd).toContain("<!-- mainmatter -->\n# 第2章 詳細");
+    expect(movedMd.match(/<!-- mainmatter -->/g)).toHaveLength(1);
+
+    // 3. 「付録A」の直前に <!-- backmatter --> を挿入
+    fireEvent.click(getZoneButton("付録A", "後付け"));
+    const withBackMd = screen.getByTestId("md-output").textContent ?? "";
+    expect(withBackMd).toContain("<!-- mainmatter -->\n# 第2章 詳細");
+    expect(withBackMd).toContain("<!-- backmatter -->\n# 付録A");
+    expect(screen.getByText("ここから後付け")).toBeTruthy();
+
+    // 4. 「付録A」の backmatter を解除し、続けて「第2章 詳細」の mainmatter を解除
+    fireEvent.click(getZoneButton("付録A", "後付け"));
+    expect(screen.getByTestId("md-output").textContent).not.toContain(
+      "<!-- backmatter -->"
+    );
+    expect(screen.queryByText("ここから後付け")).toBeNull();
+
+    fireEvent.click(getZoneButton("第2章 詳細", "本文"));
+    expect(screen.getByTestId("md-output").textContent).not.toContain(
+      "<!-- mainmatter -->"
+    );
+    expect(screen.queryByText("ここから本文")).toBeNull();
   });
 });
