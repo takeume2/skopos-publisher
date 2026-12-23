@@ -18,6 +18,10 @@ import type {
   DocumentSummary,
   SharedAssetSummary,
 } from "@/hooks/useIndexedDbStorage";
+import type {
+  HeadingZoneBoundaryIds,
+  ZoneBoundaryDirective,
+} from "@/lib/document-zones";
 import type { OutlineHeading, OutlineHeadingLevelDelta, OutlineSectionMoveTarget } from "@/lib/outline";
 import { useI18n } from "./I18nProvider";
 
@@ -57,7 +61,12 @@ interface DocumentSidebarProps {
   docAssets?: DocumentAssetSummary[];
   headings?: OutlineHeading[];
   activeHeadingId?: string | null;
+  zoneBoundaryHeadingIds?: HeadingZoneBoundaryIds;
   onSelectHeading?: (heading: OutlineHeading) => void;
+  onToggleZoneBoundary?: (
+    heading: OutlineHeading,
+    zone: ZoneBoundaryDirective
+  ) => void;
   onShiftHeadingLevel?: (
     heading: OutlineHeading,
     delta: OutlineHeadingLevelDelta
@@ -622,7 +631,12 @@ const SidebarDocumentsPanel = React.memo(function SidebarDocumentsPanel({ active
 });
 
 function SidebarOutlinePanel(props: DocumentSidebarProps) {
-  const { headings = EMPTY_HEADINGS, activeHeadingId = null } = props;
+  const {
+    headings = EMPTY_HEADINGS,
+    activeHeadingId = null,
+    zoneBoundaryHeadingIds,
+    onToggleZoneBoundary,
+  } = props;
   const { sb, format, hasMultiSelection, validSelectedIdSet, targetHeadings, canShiftHeadingLevel, canDragSections, draggedHeadingIdSet, resolvedDropPreview, setSelectedHeadingIds, setDropPreview, handleShiftLevel, getShiftButtonTitle, handleHeadingClick, handleHeadingDragStart, resetDragState, handleHeadingDragOver, handleHeadingDrop, applyDragOverTarget, applyDropTarget, renderDropIndicator } = useSidebarOutline(props);
   return (
         <div
@@ -721,6 +735,9 @@ function SidebarOutlinePanel(props: DocumentSidebarProps) {
                       ? isMultiSelected
                       : isActive;
                     const isDragging = draggedHeadingIdSet.has(heading.id);
+                    const isMainBoundary = zoneBoundaryHeadingIds?.main === heading.id;
+                    const isBackBoundary = zoneBoundaryHeadingIds?.back === heading.id;
+                    const boundaryKind: ZoneBoundaryDirective | null = isMainBoundary ? "main" : isBackBoundary ? "back" : null;
                     const previewEdge =
                       resolvedDropPreview?.index === index ? resolvedDropPreview.edge : null;
                     const indentPx = 8 + (heading.level - 1) * 10;
@@ -736,13 +753,20 @@ function SidebarOutlinePanel(props: DocumentSidebarProps) {
                     return (
                       <li
                         key={heading.id}
-                        className="relative"
+                        className="relative flex flex-wrap items-center gap-x-0.5"
                         onDragStart={(e) => handleHeadingDragStart(e, heading)}
                         onDragEnd={resetDragState}
                         onDragOver={(e) => handleHeadingDragOver(e, heading)}
                         onDrop={(e) => handleHeadingDrop(e, heading)}
                       >
                         {previewEdge === "before" && renderDropIndicator("before")}
+                        {boundaryKind && (
+                          <div data-zone-boundary={boundaryKind} className={`mb-0.5 mt-1 flex w-full items-center gap-1 px-1 text-[9px] font-medium ${boundaryKind === "main" ? "text-emerald-400" : "text-amber-400"}`}>
+                            <span className="h-px flex-1 bg-current opacity-35" />
+                            <span>{boundaryKind === "main" ? sb.outlineZoneMainBadge : sb.outlineZoneBackBadge}</span>
+                            <span className="h-px flex-1 bg-current opacity-35" />
+                          </div>
+                        )}
                         <button
                           type="button"
                           draggable={canDragSections || undefined}
@@ -761,7 +785,7 @@ function SidebarOutlinePanel(props: DocumentSidebarProps) {
                             text: heading.text,
                           })}
                           style={{ paddingLeft: `${indentPx}px` }}
-                          className={`group flex w-full items-center gap-1.5 rounded-md border py-1.5 pr-2 text-left transition ${FOCUS_RING} ${
+                          className={`group flex min-w-0 flex-1 items-center gap-1.5 rounded-md border py-1.5 pr-1.5 text-left transition ${FOCUS_RING} ${
                             canDragSections ? "cursor-grab active:cursor-grabbing" : ""
                           } ${isDragging ? "opacity-45" : ""} ${
                             isMultiSelected
@@ -801,6 +825,35 @@ function SidebarOutlinePanel(props: DocumentSidebarProps) {
                             L{heading.line}
                           </span>
                         </button>
+                        {onToggleZoneBoundary && (
+                          <div role="group" aria-label={format(sb.outlineZoneGroupAria, { text: heading.text })} className="flex shrink-0 items-center gap-0.5">
+                            {(["main", "back"] as const).map((zone) => {
+                              const active = zone === "main" ? isMainBoundary : isBackBoundary;
+                              const label = format(
+                                zone === "main"
+                                  ? (active ? sb.outlineZoneMainRemoveLabel : sb.outlineZoneMainSetLabel)
+                                  : (active ? sb.outlineZoneBackRemoveLabel : sb.outlineZoneBackSetLabel),
+                                { text: heading.text }
+                              );
+                              return (
+                                <button
+                                  key={zone}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => onToggleZoneBoundary(heading, zone)}
+                                  title={label}
+                                  className={`rounded border px-1 py-0.5 text-[9px] leading-none transition ${FOCUS_RING} ${
+                                    active
+                                      ? (zone === "main" ? "border-emerald-500/70 bg-emerald-950/60 font-semibold text-emerald-300" : "border-amber-500/70 bg-amber-950/60 font-semibold text-amber-300")
+                                      : (zone === "main" ? "border-slate-800 bg-slate-900/80 text-slate-400 hover:border-emerald-500/60 hover:text-emerald-300" : "border-slate-800 bg-slate-900/80 text-slate-400 hover:border-amber-500/60 hover:text-amber-300")
+                                  }`}
+                                >
+                                  {zone === "main" ? sb.outlineZoneMainButton : sb.outlineZoneBackButton}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                         {previewEdge === "after" && renderDropIndicator("after")}
                       </li>
                     );

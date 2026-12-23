@@ -455,7 +455,6 @@ describe("buildPagedMediaCss", () => {
   it("generates named @page rules without CSS page counters for front/main/back zones (#160, #191)", () => {
     const zones = parseDocumentZones(
       [
-        "<!-- frontmatter -->",
         "# 序文",
         "<!-- mainmatter -->",
         "# 第1章",
@@ -569,7 +568,6 @@ describe("buildZonePagedCss (#160, #191)", () => {
   it("suppresses only configured margin placeholders when a zone uses style 'none' and avoids CSS page counters", () => {
     const zones = parseDocumentZones(
       [
-        "<!-- frontmatter -->",
         "序文",
         "<!-- mainmatter -->",
         "本文",
@@ -629,7 +627,7 @@ describe("buildZonePagedCss (#160, #191)", () => {
     expect(buildZonePagedCss(parseDocumentZones("通常の本文のみ"))).toBe("");
     expect(
       buildZonePagedCss(
-        parseDocumentZones("<!-- frontmatter -->\n<!-- mainmatter -->\n")
+        parseDocumentZones("<!-- mainmatter -->\n")
       )
     ).toBe("");
   });
@@ -637,7 +635,6 @@ describe("buildZonePagedCss (#160, #191)", () => {
   it("supports custom zone numbering overrides with none suppression and placeholder inheritance", () => {
     const zones = parseDocumentZones(
       [
-        "<!-- frontmatter -->",
         "序文",
         "<!-- mainmatter -->",
         "本文",
@@ -660,7 +657,7 @@ describe("buildZonePagedCss (#160, #191)", () => {
   });
 
   it("skips empty zones and binds active zones without counter-reset", () => {
-    const backOnly = parseDocumentZones("<!-- frontmatter -->\n<!-- backmatter -->\n# 付録");
+    const backOnly = parseDocumentZones("<!-- mainmatter -->\n<!-- backmatter -->\n# 付録");
     const css = buildZonePagedCss(backOnly);
 
     expect(css).not.toContain("@page zone-front");
@@ -672,7 +669,6 @@ describe("buildZonePagedCss (#160, #191)", () => {
   it("applies frontmatter.zone_page_numbering in buildPagedMediaCss and lets explicit options.zoneNumbering override (#161, #191)", () => {
     const zones = parseDocumentZones(
       [
-        "<!-- frontmatter -->",
         "序文",
         "<!-- mainmatter -->",
         "本文",
@@ -709,7 +705,6 @@ describe("buildZonePagedCss (#160, #191)", () => {
   it("assigns TOC to zone-front and continues front zone body without CSS counter resets (#162, #191)", () => {
     const zones = parseDocumentZones(
       [
-        "<!-- frontmatter -->",
         "# 序文",
         "<!-- mainmatter -->",
         "# 第1章",
@@ -863,7 +858,6 @@ describe("buildZonePagedCss (#160, #191)", () => {
   it("renders standalone __MD_PAGE__ on @page zone-front without inheriting footer_right while preserving main/back footer_right (#203)", () => {
     const zones = parseDocumentZones(
       [
-        "<!-- frontmatter -->",
         "# 序文",
         "<!-- mainmatter -->",
         "# 第1章",

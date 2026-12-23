@@ -403,7 +403,6 @@ footer_right: "{page} / {pages}"
 back_cover_text: "裏表紙テキスト"
 ---
 
-<!-- frontmatter -->
 前付
 
 <!-- mainmatter -->

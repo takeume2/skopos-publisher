@@ -309,8 +309,6 @@ zone_page_numbering:
     prefix: "A-"
 ---
 
-<!-- frontmatter -->
-
 # 序文
 
 前付けの本文です。
@@ -648,7 +646,6 @@ cover: false
 back_cover: false
 ---
 
-<!-- frontmatter -->
 # はじめに
 
 前付の記述です[^fm1]。
@@ -868,7 +865,6 @@ zone_page_numbering:
     prefix: "A-"
 ---
 
-<!-- frontmatter -->
 # はじめに
 
 前付の本文です[^f1]。
@@ -989,7 +985,6 @@ confidential_mode: "strict"
 confidential_label: "取扱注意"
 ---
 
-<!-- frontmatter -->
 前付内容
 
 <!-- mainmatter -->
@@ -1037,8 +1032,6 @@ cover: true
 back_cover: true
 ---
 
-<!-- frontmatter -->
-
 <!-- mainmatter -->
 # 本論のみ
 
@@ -1068,7 +1061,7 @@ back_cover: true
     const cases = [
       "",
       `---\ntitle: "フロントマターのみ"\ncover: false\nback_cover: false\n---\n`,
-      `---\ntitle: "全空ゾーン"\ncover: false\nback_cover: false\n---\n<!-- frontmatter -->\n\n<!-- mainmatter -->\n`,
+      `---\ntitle: "全空ゾーン"\ncover: false\nback_cover: false\n---\n<!-- mainmatter -->\n\n<!-- backmatter -->\n`,
     ];
 
     for (const md of cases) {
@@ -1430,7 +1423,6 @@ cover: false
 back_cover: false
 ---
 
-<!-- frontmatter -->
 1. 前付リスト1
 2. 前付リスト2
 
@@ -1503,7 +1495,6 @@ cover: true
 back_cover: true
 ---
 
-<!-- frontmatter -->
 # はじめに
 
 前付[^fn1]。
@@ -1576,7 +1567,6 @@ confidential_label: "社外秘 & 限定"
 back_cover_text: "Copyright <2026> & All Rights Reserved"
 ---
 
-<!-- frontmatter -->
 # 前付 <1>
 
 参照[^a]と[^b]。

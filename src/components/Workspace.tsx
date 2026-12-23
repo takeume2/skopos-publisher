@@ -34,6 +34,11 @@ import {
   type Locale,
 } from "@/lib/i18n";
 import {
+  resolveHeadingZoneBoundaryIds,
+  toggleZoneDirectiveAtHeading,
+  type ZoneBoundaryDirective,
+} from "@/lib/document-zones";
+import {
   canMoveMultipleOutlineSections,
   extractOutlineHeadings,
   findActiveOutlineHeadingId,
@@ -283,6 +288,16 @@ function isDocumentListDisplayEqual(a: DocumentSummary[], b: DocumentSummary[]):
   return formatBytes(totalA) === formatBytes(totalB);
 }
 
+function computeMinimalTextChange(docText: string, nextText: string) {
+  if (docText === nextText) return null;
+  let start = 0;
+  const minLen = Math.min(docText.length, nextText.length);
+  while (start < minLen && docText.charCodeAt(start) === nextText.charCodeAt(start)) start++;
+  let end = 0;
+  while (end < minLen - start && docText.charCodeAt(docText.length - 1 - end) === nextText.charCodeAt(nextText.length - 1 - end)) end++;
+  return [{ from: start, to: docText.length - end, insert: nextText.slice(start, nextText.length - end) }];
+}
+
 function isOutlineHeadingsEqual(a: OutlineHeading[], b: OutlineHeading[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
@@ -503,6 +518,10 @@ export function Workspace() {
     stableOutlineHeadingsRef.current = rawOutlineHeadings;
   }
   const outlineHeadings = stableOutlineHeadingsRef.current;
+  const zoneBoundaryHeadingIds = useMemo(
+    () => resolveHeadingZoneBoundaryIds(deferredMarkdown, outlineHeadings),
+    [deferredMarkdown, outlineHeadings]
+  );
   const activeOutlineHeadingId = findActiveOutlineHeadingId(outlineHeadings, cursorLineRef.current);
   const outlineSyncRef = useRef({ headings: outlineHeadings, activeId: activeOutlineHeadingId });
   outlineSyncRef.current = { headings: outlineHeadings, activeId: activeOutlineHeadingId };
@@ -912,6 +931,20 @@ export function Workspace() {
       }
     },
     [isPreviewPoppedOut, setCursorLine, viewMode]
+  );
+
+  const handleToggleOutlineZoneBoundary = useCallback(
+    (heading: OutlineHeading, zone: ZoneBoundaryDirective) => {
+      const requestId = ++editRequestSeqRef.current;
+      setEditRequest({
+        requestId,
+        userEvent: "outline.toggle-zone-boundary",
+        computeChanges: (docText) =>
+          computeMinimalTextChange(docText, toggleZoneDirectiveAtHeading(docText, heading.line, zone)),
+      });
+      if (!isPreviewPoppedOut && viewMode === "preview") setViewMode("split");
+    },
+    [isPreviewPoppedOut, viewMode]
   );
 
   const handleShiftOutlineHeadingLevels = useCallback(
@@ -1789,7 +1822,9 @@ export function Workspace() {
           docAssets={resolvedDocAssets}
           headings={outlineHeadings}
           activeHeadingId={activeOutlineHeadingId}
+          zoneBoundaryHeadingIds={zoneBoundaryHeadingIds}
           onSelectHeading={handleSelectOutlineHeading}
+          onToggleZoneBoundary={handleToggleOutlineZoneBoundary}
           onShiftHeadingLevels={handleShiftOutlineHeadingLevels}
           canMoveSections={handleCanMoveOutlineSections}
           onMoveSections={handleMoveOutlineSections}
