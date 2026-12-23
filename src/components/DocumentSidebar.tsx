@@ -7,6 +7,7 @@ import {
   FileText,
   Image as ImageIcon,
   ListTree,
+  Pencil,
   Plus,
   RotateCcw,
   Trash2,
@@ -89,6 +90,9 @@ interface DocumentSidebarProps {
   onApplySharedAsset: (role: SharedAssetRole, assetId: string) => void;
   onRequestDeleteSharedAsset: (asset: SharedAssetSummary) => void;
   onRequestDeleteAllSharedAssets: () => void;
+  onInsertDocAsset?: (asset: DocumentAssetSummary) => void;
+  onRequestRenameDocAsset?: (asset: DocumentAssetSummary) => void;
+  onRequestDeleteDocAsset?: (asset: DocumentAssetSummary) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -485,7 +489,7 @@ export function DocumentSidebar(props: DocumentSidebarProps) {
       ) : activeTab === "outline" ? (
         <SidebarOutlinePanel {...props} />
       ) : (
-        <SidebarAssetsPanel activeDocId={activeDocId} assetScope={assetScope} onAssetScopeChange={setAssetScope} activeFrontmatterAssets={props.activeFrontmatterAssets} sharedAssets={sharedAssets} docAssets={props.docAssets ?? EMPTY_DOC_ASSETS} onAddSharedAsset={props.onAddSharedAsset} onApplySharedAsset={props.onApplySharedAsset} onRequestDeleteSharedAsset={props.onRequestDeleteSharedAsset} onRequestDeleteAllSharedAssets={props.onRequestDeleteAllSharedAssets} />
+        <SidebarAssetsPanel activeDocId={activeDocId} assetScope={assetScope} onAssetScopeChange={setAssetScope} activeFrontmatterAssets={props.activeFrontmatterAssets} sharedAssets={sharedAssets} docAssets={props.docAssets ?? EMPTY_DOC_ASSETS} onAddSharedAsset={props.onAddSharedAsset} onApplySharedAsset={props.onApplySharedAsset} onRequestDeleteSharedAsset={props.onRequestDeleteSharedAsset} onRequestDeleteAllSharedAssets={props.onRequestDeleteAllSharedAssets} onInsertDocAsset={props.onInsertDocAsset} onRequestRenameDocAsset={props.onRequestRenameDocAsset} onRequestDeleteDocAsset={props.onRequestDeleteDocAsset} />
       )}
     </aside>
   );
@@ -874,8 +878,8 @@ function SidebarOutlinePanel(props: DocumentSidebarProps) {
   );
 }
 
-type SidebarAssetsPanelProps = Pick<DocumentSidebarProps, "activeDocId" | "activeFrontmatterAssets" | "sharedAssets" | "docAssets" | "onAddSharedAsset" | "onApplySharedAsset" | "onRequestDeleteSharedAsset" | "onRequestDeleteAllSharedAssets"> & { assetScope: AssetScope; onAssetScopeChange: (scope: AssetScope) => void };
-const SidebarAssetsPanel = React.memo(function SidebarAssetsPanel({ activeDocId, assetScope, onAssetScopeChange, activeFrontmatterAssets, sharedAssets, docAssets = EMPTY_DOC_ASSETS, onAddSharedAsset, onApplySharedAsset, onRequestDeleteSharedAsset, onRequestDeleteAllSharedAssets }: SidebarAssetsPanelProps) {
+type SidebarAssetsPanelProps = Pick<DocumentSidebarProps, "activeDocId" | "activeFrontmatterAssets" | "sharedAssets" | "docAssets" | "onAddSharedAsset" | "onApplySharedAsset" | "onRequestDeleteSharedAsset" | "onRequestDeleteAllSharedAssets" | "onInsertDocAsset" | "onRequestRenameDocAsset" | "onRequestDeleteDocAsset"> & { assetScope: AssetScope; onAssetScopeChange: (scope: AssetScope) => void };
+const SidebarAssetsPanel = React.memo(function SidebarAssetsPanel({ activeDocId, assetScope, onAssetScopeChange, activeFrontmatterAssets, sharedAssets, docAssets = EMPTY_DOC_ASSETS, onAddSharedAsset, onApplySharedAsset, onRequestDeleteSharedAsset, onRequestDeleteAllSharedAssets, onInsertDocAsset, onRequestRenameDocAsset, onRequestDeleteDocAsset }: SidebarAssetsPanelProps) {
   const { dict, format } = useI18n();
   const sb = dict.sidebar;
   const [previewAsset, setPreviewAsset] = useState<DocumentAssetSummary | null>(null);
@@ -932,12 +936,28 @@ const SidebarAssetsPanel = React.memo(function SidebarAssetsPanel({ activeDocId,
                   </p>
                 ) : (
                   docAssets.map((asset) => (
-                    <div key={asset.assetId} className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-950/60 p-2">
-                      <AssetThumbnailButton asset={asset} openAssetPreview={openAssetPreview} />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-medium text-white" title={asset.label}>{asset.label}</div>
-                        <div className="truncate font-mono text-[10px] text-slate-500" title={asset.assetId}>{asset.assetId}</div>
-                        <div className="font-mono text-[10px] text-slate-400">{formatBytes(asset.bytes)}</div>
+                    <div key={asset.assetId} className="rounded-md border border-slate-800 bg-slate-950/60 p-2">
+                      <div className="flex items-center gap-2">
+                        <AssetThumbnailButton asset={asset} openAssetPreview={openAssetPreview} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium text-white" title={asset.label}>{asset.label}</div>
+                          <div className="truncate font-mono text-[10px] text-slate-500" title={asset.assetId}>{asset.assetId}</div>
+                          <div className="font-mono text-[10px] text-slate-400">{formatBytes(asset.bytes)}</div>
+                        </div>
+                      </div>
+                      <div className="mt-2 grid grid-cols-3 gap-1 border-t border-slate-800/80 pt-1.5 text-[10px]">
+                        <button type="button" onClick={() => onInsertDocAsset?.(asset)} title={sb.insertDocAssetTitle} aria-label={format(sb.insertDocAssetAria, { label: asset.label })} className={`inline-flex items-center justify-center gap-1 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-slate-200 transition hover:border-sky-500/60 hover:bg-slate-800 hover:text-sky-300 ${FOCUS_RING}`}>
+                          <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{sb.insertDocAsset}</span>
+                        </button>
+                        <button type="button" onClick={() => onRequestRenameDocAsset?.(asset)} title={sb.renameDocAssetTitle} aria-label={format(sb.renameDocAssetAria, { label: asset.label })} className={`inline-flex items-center justify-center gap-1 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-slate-200 transition hover:border-slate-500 hover:bg-slate-800 hover:text-white ${FOCUS_RING}`}>
+                          <Pencil className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{sb.renameDocAsset}</span>
+                        </button>
+                        <button type="button" onClick={() => onRequestDeleteDocAsset?.(asset)} title={sb.deleteDocAssetTitle} aria-label={format(sb.deleteDocAssetAria, { label: asset.label })} className={`inline-flex items-center justify-center gap-1 rounded border border-red-900/60 bg-red-950/30 px-1 py-0.5 text-red-300 transition hover:bg-red-950/70 ${FOCUS_RING}`}>
+                          <Trash2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="truncate">{sb.deleteDocAsset}</span>
+                        </button>
                       </div>
                     </div>
                   ))

@@ -10,8 +10,10 @@ import {
   DocumentAssetSummary,
   DocumentSummary,
   LayoutMode,
+  replaceAssetIdReferencesInMarkdown,
   SharedAssetSummary,
   useIndexedDbStorage,
+  validateDocAssetRename,
 } from "@/hooks/useIndexedDbStorage";
 import {
   parseMarkdownDocument,
@@ -107,6 +109,8 @@ type ModalState =
   | { kind: "delete-all-docs"; count: number; totalBytes: number }
   | { kind: "delete-shared-asset"; asset: SharedAssetSummary }
   | { kind: "delete-all-shared-assets"; count: number }
+  | { kind: "rename-doc-asset"; asset: DocumentAssetSummary; draftName: string; error: string | null }
+  | { kind: "delete-doc-asset"; asset: DocumentAssetSummary }
   | { kind: "badge-autoconvert"; sourceMarkdown: string; candidates: BadgeCandidate[]; excludedIndices: number[] }
   | null;
 
@@ -365,6 +369,7 @@ export function Workspace() {
     assets,
     saveAsset,
     saveAssetsBatch,
+    renameAsset,
     removeAsset,
     clearSharedAssets,
     switchDocument,
@@ -875,7 +880,7 @@ export function Workspace() {
     setJumpRequest(null);
     setEditRequest(null);
     setRestoreNotice(null);
-    setModalState((prev) => (prev?.kind === "badge-autoconvert" ? null : prev));
+    setModalState((prev) => (prev?.kind === "badge-autoconvert" || prev?.kind === "rename-doc-asset" || prev?.kind === "delete-doc-asset" ? null : prev));
   }, [activeDocId]);
 
   const badgeUi = useMemo(() => getBadgeAutoconvertLabels(activeLocale), [activeLocale]);
@@ -1709,6 +1714,39 @@ export function Workspace() {
   const handleSidebarAddSharedAsset = useCallback((file: File) => { void sidebarActionRef.current.handleAddSharedAsset(file); }, []);
   const handleRequestDeleteSharedAsset = useCallback((asset: SharedAssetSummary) => { setModalState({ kind: "delete-shared-asset", asset }); }, []);
   const handleRequestDeleteAllSharedAssets = useCallback(() => { setModalState({ kind: "delete-all-shared-assets", count: sidebarActionRef.current.sharedAssetCount }); }, []);
+  const handleInsertDocAsset = useCallback((asset: DocumentAssetSummary) => {
+    const imageMarkdown = `![${asset.label.replace(/[\r\n]/g, "") || "image"}](${asset.assetId})`;
+    setEditRequest({
+      requestId: ++editRequestSeqRef.current, userEvent: "asset.insert", placeCaretAfterInsert: true,
+      computeChanges: (docText, selection) => {
+        if (selection) return [{ from: selection.from, to: selection.to, insert: imageMarkdown }];
+        const lines = docText.split("\n");
+        const pos = lines.slice(0, Math.min(Math.max(1, Math.floor(cursorLineRef.current)), lines.length)).join("\n").length;
+        return [{ from: pos, to: pos, insert: imageMarkdown }];
+      },
+    });
+    if (!isPreviewPoppedOut && viewMode === "preview") setViewMode("split");
+  }, [isPreviewPoppedOut, viewMode]);
+  const handleRequestRenameDocAsset = useCallback((asset: DocumentAssetSummary) => { setModalState({ kind: "rename-doc-asset", asset, draftName: asset.label, error: null }); }, []);
+  const handleRequestDeleteDocAsset = useCallback((asset: DocumentAssetSummary) => { setModalState({ kind: "delete-doc-asset", asset }); }, []);
+  const handleSubmitRenameDocAsset = useCallback(async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (modalState?.kind !== "rename-doc-asset") return;
+    const errorFor = (c: string) => c === "empty" ? md.renameDocAssetErrorEmpty : c === "duplicate" ? md.renameDocAssetErrorDuplicate : c === "invalid" ? md.renameDocAssetErrorInvalid : md.renameDocAssetErrorFailed;
+    const validation = validateDocAssetRename(modalState.asset.assetId, modalState.draftName, Object.keys(assetsRef.current));
+    if (!validation.ok) {
+      if (validation.error === "unchanged") { closeModal(); return; }
+      setModalState((p) => p?.kind === "rename-doc-asset" ? { ...p, error: errorFor(validation.error) } : p);
+      return;
+    }
+    const result = await renameAsset(modalState.asset.assetId, validation.newAssetId);
+    if (!result.ok) { setModalState((p) => p?.kind === "rename-doc-asset" ? { ...p, error: errorFor(result.error) } : p); return; }
+    closeModal();
+    const nextMd = replaceAssetIdReferencesInMarkdown(markdownRef.current, result.oldAssetId, result.newAssetId);
+    if (nextMd === markdownRef.current) return;
+    if (viewMode === "preview" && !isPreviewPoppedOut) { markdownRef.current = nextMd; setMarkdown(nextMd); }
+    else setEditRequest({ requestId: ++editRequestSeqRef.current, userEvent: "asset.rename", computeChanges: (docText) => computeMinimalTextChange(docText, replaceAssetIdReferencesInMarkdown(docText, result.oldAssetId, result.newAssetId)) });
+  }, [closeModal, isPreviewPoppedOut, md.renameDocAssetErrorDuplicate, md.renameDocAssetErrorEmpty, md.renameDocAssetErrorFailed, md.renameDocAssetErrorInvalid, modalState, renameAsset, setMarkdown, viewMode]);
 
   const handleToggleAutoUpdate = useCallback((val: boolean) => { void updatePrefsRef.current({ autoUpdate: val }); }, []);
   const handleToggleMarginGuides = useCallback((val: boolean) => { void updatePrefsRef.current({ showMarginGuides: val }); }, []);
@@ -1838,6 +1876,9 @@ export function Workspace() {
           onApplySharedAsset={handleApplySharedAsset}
           onRequestDeleteSharedAsset={handleRequestDeleteSharedAsset}
           onRequestDeleteAllSharedAssets={handleRequestDeleteAllSharedAssets}
+          onInsertDocAsset={handleInsertDocAsset}
+          onRequestRenameDocAsset={handleRequestRenameDocAsset}
+          onRequestDeleteDocAsset={handleRequestDeleteDocAsset}
         />
 
         <div
@@ -2311,6 +2352,35 @@ export function Workspace() {
               >
                 {md.deleteAllConfirm}
               </button>
+            </div>
+          </div>
+        )}
+
+        {effectiveModal?.kind === "rename-doc-asset" && (
+          <form onSubmit={(e) => void handleSubmitRenameDocAsset(e)} className="p-5">
+            <h2 id="mdpub-dialog-title" className="text-sm font-semibold text-white">{md.renameDocAssetTitle}</h2>
+            <p className="mt-1.5 truncate font-mono text-[11px] text-slate-400" title={effectiveModal.asset.assetId}>{formatMessage(md.renameDocAssetBody, { assetId: effectiveModal.asset.assetId })}</p>
+            <label className="mt-3 block text-xs text-slate-200">
+              <span>{md.renameDocAssetLabel}</span>
+              <input type="text" autoFocus value={effectiveModal.draftName} onChange={(e) => { const v = e.target.value; setModalState((p) => p?.kind === "rename-doc-asset" ? { ...p, draftName: v, error: null } : p); }} aria-invalid={Boolean(effectiveModal.error)} aria-describedby={effectiveModal.error ? "rename-doc-asset-error" : undefined} className="mt-1.5 w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-400" />
+            </label>
+            {effectiveModal.error && <p id="rename-doc-asset-error" role="alert" className="mt-1.5 text-[11px] text-red-300">{effectiveModal.error}</p>}
+            <p className="mt-2 text-[11px] text-slate-400">{md.renameDocAssetNote}</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={closeModal} className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800">{dict.common.cancel}</button>
+              <button type="submit" className="rounded-md bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500">{md.renameDocAssetConfirm}</button>
+            </div>
+          </form>
+        )}
+
+        {effectiveModal?.kind === "delete-doc-asset" && (
+          <div className="p-5">
+            <h2 id="mdpub-dialog-title" className="text-sm font-semibold text-red-300">{md.deleteDocAssetTitle}</h2>
+            <p className="mt-2 text-xs leading-relaxed text-slate-300">{formatMessage(md.deleteDocAssetBody, { label: effectiveModal.asset.label, bytes: formatBytes(effectiveModal.asset.bytes) })}</p>
+            <p className="mt-1.5 text-[11px] text-slate-400">{md.deleteDocAssetNote}</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={closeModal} className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 transition hover:bg-slate-800">{dict.common.cancel}</button>
+              <button type="button" onClick={async () => { const id = effectiveModal.asset.assetId; closeModal(); await removeAsset(id); }} className="rounded-md bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-red-500">{dict.common.delete}</button>
             </div>
           </div>
         )}

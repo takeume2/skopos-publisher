@@ -522,4 +522,78 @@ describe("DocumentSidebar", () => {
     );
     expect(screen.queryByText("ここから本文")).toBeNull();
   });
+
+  it("renders insert, rename, and delete actions for each document asset and invokes callbacks with the matching assetId (#274)", () => {
+    const docAsset1 = {
+      assetId: "asset:fig_1.png",
+      label: "fig_1.png",
+      dataUrl: "data:image/png;base64,FIG1",
+      bytes: 512,
+    };
+    const docAsset2 = {
+      assetId: "rel:images/arch.png",
+      label: "images/arch.png",
+      dataUrl: "data:image/png;base64,ARCH",
+      bytes: 1024,
+    };
+    const onInsertDocAsset = vi.fn();
+    const onRequestRenameDocAsset = vi.fn();
+    const onRequestDeleteDocAsset = vi.fn();
+
+    const props = {
+      isOpen: true,
+      activeDocId: "doc_1",
+      activeFrontmatterAssets: {
+        logo: "",
+        cover_image: "",
+        back_cover_image: "",
+      },
+      documents: [DOC_1],
+      sharedAssets: [],
+      docAssets: [docAsset1, docAsset2],
+      onSelectDocument: vi.fn(),
+      onCreateDocument: vi.fn(),
+      onExportDocument: vi.fn(),
+      onRequestDeleteDocument: vi.fn(),
+      onRequestDeleteAllDocuments: vi.fn(),
+      onAddSharedAsset: vi.fn(),
+      onApplySharedAsset: vi.fn(),
+      onRequestDeleteSharedAsset: vi.fn(),
+      onRequestDeleteAllSharedAssets: vi.fn(),
+      onInsertDocAsset,
+      onRequestRenameDocAsset,
+      onRequestDeleteDocAsset,
+    };
+
+    const { rerender } = render(
+      <I18nProvider locale="ja">
+        <DocumentSidebar {...props} />
+      </I18nProvider>
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: /^画像/ }));
+    fireEvent.click(screen.getByRole("button", { name: "文書内画像 (2)" }));
+
+    fireEvent.click(screen.getByLabelText("fig_1.png をカーソル位置へ挿入"));
+    expect(onInsertDocAsset).toHaveBeenCalledWith(docAsset1);
+    expect(onInsertDocAsset.mock.calls[0][0].assetId).toBe("asset:fig_1.png");
+
+    fireEvent.click(screen.getByLabelText("fig_1.png の名前を変更"));
+    expect(onRequestRenameDocAsset).toHaveBeenCalledWith(docAsset1);
+    expect(onRequestRenameDocAsset.mock.calls[0][0].assetId).toBe("asset:fig_1.png");
+
+    fireEvent.click(screen.getByLabelText("images/arch.png を削除"));
+    expect(onRequestDeleteDocAsset).toHaveBeenCalledWith(docAsset2);
+    expect(onRequestDeleteDocAsset.mock.calls[0][0].assetId).toBe("rel:images/arch.png");
+
+    rerender(
+      <I18nProvider locale="en">
+        <DocumentSidebar {...props} />
+      </I18nProvider>
+    );
+
+    expect(screen.getByLabelText("Insert fig_1.png at cursor")).toBeTruthy();
+    expect(screen.getByLabelText("Rename fig_1.png")).toBeTruthy();
+    expect(screen.getByLabelText("Delete images/arch.png")).toBeTruthy();
+  });
 });
