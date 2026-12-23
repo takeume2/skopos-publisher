@@ -2222,7 +2222,9 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
       .doc-cover.has-cover-image .cover-top {
         min-height: 14mm;
         display: flex;
+        justify-content: space-between;
         align-items: flex-start;
+        gap: 6mm;
       }
       .doc-cover.has-cover-image .cover-center {
         display: flex;
@@ -2268,6 +2270,11 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
       .doc-cover.has-cover-image.cover-overlay-light-fade .cover-meta {
         border-top: 0.5pt solid rgba(15, 23, 42, 0.16);
       }
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-confidential {
+        color: #0f172a;
+        border-color: rgba(15, 23, 42, 0.55);
+        background-color: rgba(255, 255, 255, 0.82);
+      }
       .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-title,
       .doc-cover.has-cover-image.cover-overlay-none .cover-title {
         color: #ffffff;
@@ -2288,6 +2295,13 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
       .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-meta,
       .doc-cover.has-cover-image.cover-overlay-none .cover-meta {
         border-top: 0.5pt solid rgba(255, 255, 255, 0.26);
+      }
+      .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-confidential,
+      .doc-cover.has-cover-image.cover-overlay-none .cover-confidential {
+        color: #ffffff;
+        border-color: rgba(255, 255, 255, 0.72);
+        background-color: rgba(15, 23, 42, 0.52);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.30);
       }
     `;
 
@@ -2318,6 +2332,28 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
       display: flex;
       flex-direction: column;
       gap: 10mm;
+    }
+
+    .cover-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 6mm;
+    }
+
+    .cover-confidential {
+      margin-left: auto;
+      font-family: var(--doc-font-heading);
+      font-size: 8.5pt;
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: 0.08em;
+      padding: 1.2mm 3.5mm;
+      color: var(--doc-cover-text);
+      border: 0.75pt solid currentColor;
+      border-radius: 1.5mm;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
 
     .cover-center {

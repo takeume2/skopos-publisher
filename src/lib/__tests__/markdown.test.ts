@@ -1400,4 +1400,92 @@ Body text[^1].
       /<h2[^>]*id="user-content-footnote-label"[^>]*>Footnotes<\/h2>/
     );
   });
+
+  it("renders confidential label in cover-top for standard/strict modes, omits it for none, falls back to CONFIDENTIAL, and escapes HTML without variable expansion (#270)", async () => {
+    const safePng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+    const standardCompiled = await compileMarkdownToHtml(`---
+title: "機密レポート"
+cover: true
+toc: false
+back_cover: false
+confidential_mode: "standard"
+confidential_label: "社外秘"
+logo: "${safePng}"
+logo_position: "cover-only"
+---
+
+# 本文
+`);
+    const standardTopMatch = standardCompiled.html.match(
+      /<div class="cover-top">([\s\S]*?)<\/div>\s*<div class="cover-center">/
+    );
+    expect(standardTopMatch).not.toBeNull();
+    expect(standardTopMatch![1]).toContain('<div class="cover-logo">');
+    expect(standardTopMatch![1]).toContain(
+      '<div class="cover-confidential">社外秘</div>'
+    );
+
+    const strictCompiled = await compileMarkdownToHtml(`---
+title: "極秘レポート"
+cover: true
+toc: false
+back_cover: false
+confidential_mode: "strict"
+confidential_label: "INTERNAL ONLY"
+---
+
+# 本文
+`);
+    expect(strictCompiled.html).toContain(
+      '<div class="cover-confidential">INTERNAL ONLY</div>'
+    );
+
+    const blankFallbackCompiled = await compileMarkdownToHtml(`---
+title: "空白ラベルテスト"
+cover: true
+toc: false
+back_cover: false
+confidential_mode: "standard"
+confidential_label: "   "
+---
+
+# 本文
+`);
+    expect(blankFallbackCompiled.html).toContain(
+      '<div class="cover-confidential">CONFIDENTIAL</div>'
+    );
+
+    const noneCompiled = await compileMarkdownToHtml(`---
+title: "公開レポート"
+cover: true
+toc: false
+back_cover: false
+confidential_mode: "none"
+confidential_label: "極秘ラベル"
+---
+
+# 本文
+`);
+    expect(noneCompiled.html).not.toContain("cover-confidential");
+    expect(noneCompiled.html).not.toContain("極秘ラベル");
+
+    const xssCompiled = await compileMarkdownToHtml(`---
+title: "秘密タイトル"
+cover: true
+toc: false
+back_cover: false
+confidential_mode: "strict"
+confidential_label: '<script>alert(1)</script> & {title}'
+---
+
+# 本文
+`);
+    expect(xssCompiled.html).not.toContain("<script>alert(1)</script>");
+    expect(xssCompiled.html).toContain(
+      '<div class="cover-confidential">&lt;script&gt;alert(1)&lt;/script&gt; &amp; {title}</div>'
+    );
+    expect(xssCompiled.html).not.toContain("秘密タイトル</div>");
+  });
 });
