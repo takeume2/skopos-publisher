@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { inflateRawSync } from "node:zlib";
 import { exportMarkdownToDocxBuffer } from "@/lib/docx/export-docx";
+import { buildDocxCoverSection } from "@/lib/docx/cover";
 import { resolveConfidentialLabel } from "@/lib/docx/header-footer";
 import { buildDocxTocBlocks, resolveDocxTocDepth } from "@/lib/docx/toc";
 import { resolveDocxTheme } from "@/lib/docx/theme";
@@ -672,6 +673,126 @@ footer_left: "{author}"
       expect(strictHeaders[4]).not.toContain("CONF_LABEL");
       expect(strictFooters[2]).toContain("作成者A | CONF_LABEL");
       expect(strictFooters[3]).toContain("作成者A | CONF_LABEL");
+    });
+  });
+
+  describe("cover confidential label (#270)", () => {
+    const safePng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+    it("outputs right-aligned confidential label on cover for standard/strict modes, falls back to CONFIDENTIAL, and omits it when mode is none", async () => {
+      const stdMd = `---
+title: "表紙機密標準テスト"
+author: "作成者"
+cover: true
+back_cover: false
+toc: false
+confidential_mode: "standard"
+confidential_label: "社外秘"
+---
+
+# 本文
+`;
+      const stdDocXml = getZipText(
+        readZipEntries(await exportMarkdownToDocxBuffer(stdMd, {}, { locale: "ja" })),
+        "word/document.xml"
+      );
+      assertWellFormedXml(stdDocXml, "standard cover document.xml");
+      const stdCoverXml = stdDocXml.split("<w:sectPr")[0];
+      expect(stdCoverXml).toContain("社外秘");
+      expect(stdCoverXml).toContain('<w:jc w:val="right"/>');
+      expect(stdCoverXml).toContain('<w:spacing w:val="16"/>');
+
+      const strictBlankMd = `---
+title: "表紙機密厳格テスト"
+cover: true
+back_cover: false
+toc: false
+confidential_mode: "strict"
+confidential_label: "   "
+---
+
+# 本文
+`;
+      const strictDocXml = getZipText(
+        readZipEntries(await exportMarkdownToDocxBuffer(strictBlankMd, {}, { locale: "ja" })),
+        "word/document.xml"
+      );
+      assertWellFormedXml(strictDocXml, "strict blank cover document.xml");
+      const strictCoverXml = strictDocXml.split("<w:sectPr")[0];
+      expect(strictCoverXml).toContain("CONFIDENTIAL");
+      expect(strictCoverXml).toContain('<w:jc w:val="right"/>');
+
+      const noneMd = `---
+title: "公開表紙テスト"
+cover: true
+back_cover: false
+toc: false
+confidential_mode: "none"
+confidential_label: "極秘ラベル"
+---
+
+# 本文
+`;
+      const noneDocXml = getZipText(
+        readZipEntries(await exportMarkdownToDocxBuffer(noneMd, {}, { locale: "ja" })),
+        "word/document.xml"
+      );
+      assertWellFormedXml(noneDocXml, "none cover document.xml");
+      const noneCoverXml = noneDocXml.split("<w:sectPr")[0];
+      expect(noneCoverXml).not.toContain("極秘ラベル");
+      expect(noneCoverXml).not.toContain("CONFIDENTIAL");
+    });
+
+    it("renders a 2-column borderless table when both cover logo and confidential label exist, and escapes XML without expanding placeholders", async () => {
+      const logoMd = `---
+title: "秘密の件名"
+cover: true
+back_cover: false
+toc: false
+logo: "${safePng}"
+logo_position: "cover-only"
+confidential_mode: "standard"
+confidential_label: "社外秘 <A&B> {title}"
+---
+
+# 本文
+`;
+      const entries = readZipEntries(await exportMarkdownToDocxBuffer(logoMd, {}, { locale: "ja" }));
+      const docXml = getZipText(entries, "word/document.xml");
+      assertWellFormedXml(docXml, "logo + confidential cover document.xml");
+      const coverXml = docXml.split("<w:sectPr")[0];
+
+      // Nested 2-column borderless table inside the outer 1x1 cover frame table
+      const tblCount = (coverXml.match(/<w:tbl>/g) ?? []).length;
+      expect(tblCount).toBe(2);
+      expect(coverXml).toContain("社外秘 &lt;A&amp;B&gt; {title}");
+      expect(coverXml).not.toContain("社外秘 &lt;A&amp;B&gt; 秘密の件名");
+      expect(coverXml).toContain('<w:jc w:val="right"/>');
+      expect(coverXml).toContain('descr="Logo"');
+
+      // Direct unit check on buildDocxCoverSection for standard vs none
+      const theme = resolveDocxTheme(DEFAULT_FRONTMATTER, "ja");
+      const sectionWithLabel = buildDocxCoverSection(
+        {
+          ...DEFAULT_FRONTMATTER,
+          cover: true,
+          confidential_mode: "standard",
+          confidential_label: "CONFIDENTIAL",
+        },
+        theme
+      );
+      const sectionWithoutLabel = buildDocxCoverSection(
+        {
+          ...DEFAULT_FRONTMATTER,
+          cover: true,
+          confidential_mode: "none",
+          confidential_label: "CONFIDENTIAL",
+        },
+        theme
+      );
+      expect(sectionWithLabel.children.length).toBeGreaterThan(0);
+      expect(sectionWithoutLabel.children.length).toBeGreaterThan(0);
     });
   });
 });

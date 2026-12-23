@@ -7,7 +7,7 @@ import {
 } from "docx";
 import type { CoverOverlayMode, DocumentFrontmatter } from "@/types/document";
 import { decodeDocxRasterDataUrl, resolveDocxAssetDataUrl, scaleImageDimensions, type DecodedDocxImage } from "./assets";
-import { buildUnnumberedCoverSectionProperties, normalizeSingleLineTitle } from "./header-footer";
+import { buildUnnumberedCoverSectionProperties, normalizeSingleLineTitle, resolveConfidentialLabel } from "./header-footer";
 import { normalizeHexColor, type ResolvedDocxTheme } from "./theme";
 
 export type RgbaPixel = readonly [number, number, number, number];
@@ -285,6 +285,12 @@ function buildCoverFrameTable(
   verticalAlign: typeof VerticalAlign.CENTER | typeof VerticalAlign.BOTTOM
 ): Table {
   const w = theme.pageLayout.contentWidthTwips;
+  const safeChildren: readonly (Paragraph | Table)[] =
+    cellChildren.length === 0
+      ? [new Paragraph({ children: [] })]
+      : cellChildren[cellChildren.length - 1] instanceof Table
+        ? [...cellChildren, new Paragraph({ children: [] })]
+        : cellChildren;
   return new Table({
     width: { size: 100, type: WidthType.PERCENTAGE },
     columnWidths: [w],
@@ -298,7 +304,7 @@ function buildCoverFrameTable(
         verticalAlign,
         margins: { top: 0, bottom: 0, left: 0, right: 0 },
         borders: { top: NONE_CELL_BORDER, bottom: NONE_CELL_BORDER, left: NONE_CELL_BORDER, right: NONE_CELL_BORDER },
-        children: cellChildren.length > 0 ? cellChildren : [new Paragraph({ children: [] })],
+        children: safeChildren,
       })],
     })],
   });
@@ -371,6 +377,78 @@ export function resolveBackCoverPalette(fm: DocumentFrontmatter, theme: Resolved
   return { bgColor: hasBackCoverImage ? null : theme.colors.bgSubtle, titleColor: theme.colors.primary, dividerColor: theme.colors.accent, textColor: theme.colors.muted, metaColor: theme.colors.muted, borderColor: theme.colors.border, overlayMode };
 }
 
+function buildCoverConfidentialParagraph(
+  label: string,
+  theme: ResolvedDocxTheme,
+  color: string,
+  afterSpacing: number
+): Paragraph {
+  return new Paragraph({
+    alignment: AlignmentType.RIGHT,
+    spacing: { before: 0, after: afterSpacing },
+    children: [
+      new TextRun({
+        text: label,
+        font: theme.fonts.heading,
+        bold: true,
+        size: 17,
+        color,
+        characterSpacing: 16,
+      }),
+    ],
+  });
+}
+
+function buildCoverTopBlock(
+  logoImg: DecodedDocxImage | null,
+  confidentialLabel: string | null,
+  theme: ResolvedDocxTheme,
+  color: string
+): Paragraph | Table | null {
+  if (logoImg && confidentialLabel) {
+    const contentWidth = theme.pageLayout.contentWidthTwips;
+    const leftWidth = Math.round(contentWidth * 0.6);
+    const rightWidth = contentWidth - leftWidth;
+    const logoPara = new Paragraph({
+      spacing: { before: 0, after: 480 },
+      children: [new ImageRun({ type: logoImg.type, data: logoImg.data, transformation: scaleImageDimensions(logoImg.widthPx, logoImg.heightPx, 227, 68), altText: { name: "Logo", title: "Logo", description: "Logo" } })],
+    });
+    const labelPara = buildCoverConfidentialParagraph(confidentialLabel, theme, color, 480);
+    return new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      columnWidths: [leftWidth, rightWidth],
+      layout: TableLayoutType.FIXED,
+      borders: TableBorders.NONE,
+      rows: [new TableRow({
+        cantSplit: true,
+        children: [
+          new TableCell({
+            width: { size: leftWidth, type: WidthType.DXA },
+            verticalAlign: VerticalAlign.TOP,
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            borders: { top: NONE_CELL_BORDER, bottom: NONE_CELL_BORDER, left: NONE_CELL_BORDER, right: NONE_CELL_BORDER },
+            children: [logoPara],
+          }),
+          new TableCell({
+            width: { size: rightWidth, type: WidthType.DXA },
+            verticalAlign: VerticalAlign.TOP,
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            borders: { top: NONE_CELL_BORDER, bottom: NONE_CELL_BORDER, left: NONE_CELL_BORDER, right: NONE_CELL_BORDER },
+            children: [labelPara],
+          }),
+        ],
+      })],
+    });
+  }
+  if (logoImg) {
+    return new Paragraph({ spacing: { before: 0, after: 480 }, children: [new ImageRun({ type: logoImg.type, data: logoImg.data, transformation: scaleImageDimensions(logoImg.widthPx, logoImg.heightPx, 227, 68), altText: { name: "Logo", title: "Logo", description: "Logo" } })] });
+  }
+  if (confidentialLabel) {
+    return buildCoverConfidentialParagraph(confidentialLabel, theme, color, 360);
+  }
+  return null;
+}
+
 export function buildDocxCoverSection(
   fm: DocumentFrontmatter,
   theme: ResolvedDocxTheme,
@@ -384,12 +462,14 @@ export function buildDocxCoverSection(
   const validComposited = normalizeCompositedImage(preCompositedBackground, widthPx, heightPx);
   const useComposited = hasImg && palette.overlayMode !== "none" && validComposited !== undefined;
   const coverImg = useComposited ? validComposited : rawCoverImg;
-  const children: Paragraph[] = [];
+  const children: (Paragraph | Table)[] = [];
   const bgPara = buildBackgroundParagraph(theme, coverImg, palette.overlayMode, { light: LIGHT_FADE_PIXELS, dark: DARK_FADE_PIXELS }, palette.bgColor, palette.leftStripeColor, "Cover", useComposited);
 
   const logoImg = fm.logo_position === "cover-only" || fm.logo_position === "cover-and-header" ? resolveRaster(fm.logo, assets) : null;
-  if (logoImg) {
-    children.push(new Paragraph({ spacing: { before: 0, after: 480 }, children: [new ImageRun({ type: logoImg.type, data: logoImg.data, transformation: scaleImageDimensions(logoImg.widthPx, logoImg.heightPx, 227, 68), altText: { name: "Logo", title: "Logo", description: "Logo" } })] }));
+  const confidentialLabel = resolveConfidentialLabel(fm);
+  const topBlock = buildCoverTopBlock(logoImg, confidentialLabel, theme, palette.recipientColor);
+  if (topBlock) {
+    children.push(topBlock);
   }
   if (!hasImg) children.push(ruleBarParagraph(1360, theme.pageLayout.contentWidthTwips, palette.accentColor, 24, 120, 280));
   if (fm.title.trim()) {

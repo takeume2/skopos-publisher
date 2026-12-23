@@ -1905,6 +1905,16 @@ function buildCoverHtml(
     ? `<div class="cover-logo"><img src="${escapeHtml(logoSrc)}" alt="Logo" /></div>`
     : "";
 
+  const isConfidential =
+    fm.confidential_mode === "standard" || fm.confidential_mode === "strict";
+  const confidentialLabel = (fm.confidential_label ?? "").trim() || "CONFIDENTIAL";
+  const confidentialHtml = isConfidential
+    ? `<div class="cover-confidential">${escapeHtml(confidentialLabel)}</div>`
+    : "";
+  const coverTopHtml = [logoHtml, confidentialHtml]
+    .filter(Boolean)
+    .join("\n          ");
+
   const subtitleHtml = fm.subtitle
     ? `<p class="cover-subtitle">${escapeHtml(fm.subtitle)}</p>`
     : "";
@@ -1961,7 +1971,7 @@ function buildCoverHtml(
       ${bgHtml}
       <div class="cover-inner"${innerStyle}>
         <div class="cover-top">
-          ${logoHtml}
+          ${coverTopHtml}
         </div>
         <div class="cover-center">
           <div class="cover-accent-bar"></div>
