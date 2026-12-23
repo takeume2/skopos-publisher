@@ -5,8 +5,10 @@ import {
   formatLocalIsoDate,
   parsePendingDocumentBackup,
   PENDING_DOC_BACKUP_STORAGE_KEY,
+  replaceAssetIdReferencesInMarkdown,
   shouldApplyPendingDocumentBackup,
   useIndexedDbStorage,
+  validateDocAssetRename,
 } from "@/hooks/useIndexedDbStorage";
 
 describe("useIndexedDbStorage", () => {
@@ -726,5 +728,170 @@ describe("useIndexedDbStorage", () => {
     expect(persistedPrefs && "filenameTemplate" in persistedPrefs).toBe(false);
     expect(persistedPrefs && "enablePreflightCheck" in persistedPrefs).toBe(false);
     expect(persistedPrefs && "preflightNgWords" in persistedPrefs).toBe(false);
+  });
+
+  it("renames a document asset safely in IndexedDB and rejects empty, duplicate, and invalid names (#274)", async () => {
+    const { result } = renderHook(() => useIndexedDbStorage());
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+
+    const docId = result.current.activeDocId;
+    await act(async () => {
+      await result.current.saveAssetsBatch({
+        "asset:img.png": "data:image/png;base64,IMG_DATA",
+        "asset:existing.png": "data:image/png;base64,EXISTING_DATA",
+        "rel:images/pic.png": "data:image/png;base64,REL_DATA",
+      });
+    });
+
+    // Empty / whitespace / prefix-only are rejected
+    expect(await result.current.renameAsset("asset:img.png", "")).toEqual({
+      ok: false,
+      error: "empty",
+    });
+    expect(await result.current.renameAsset("asset:img.png", "   ")).toEqual({
+      ok: false,
+      error: "empty",
+    });
+    expect(await result.current.renameAsset("asset:img.png", "asset:")).toEqual({
+      ok: false,
+      error: "empty",
+    });
+
+    // Duplicate names are rejected
+    expect(await result.current.renameAsset("asset:img.png", "existing.png")).toEqual({
+      ok: false,
+      error: "duplicate",
+    });
+    expect(await result.current.renameAsset("asset:img.png", "asset:existing.png")).toEqual({
+      ok: false,
+      error: "duplicate",
+    });
+
+    // Invalid characters and reserved shared prefixes are rejected
+    expect(validateDocAssetRename("asset:img.png", "bad name.png", ["asset:img.png"])).toEqual({
+      ok: false,
+      error: "invalid",
+    });
+    expect(validateDocAssetRename("asset:img.png", "a)b.png", ["asset:img.png"])).toEqual({
+      ok: false,
+      error: "invalid",
+    });
+    expect(validateDocAssetRename("asset:img.png", "shared_logo", ["asset:img.png"])).toEqual({
+      ok: false,
+      error: "invalid",
+    });
+    expect(validateDocAssetRename("rel:images/pic.png", "../secret.png", ["rel:images/pic.png"])).toEqual({
+      ok: false,
+      error: "invalid",
+    });
+
+    // Valid rename saves under new key and deletes old key
+    let renameRes: Awaited<ReturnType<typeof result.current.renameAsset>> | undefined;
+    await act(async () => {
+      renameRes = await result.current.renameAsset("asset:img.png", "diagram.png");
+    });
+    expect(renameRes).toEqual({
+      ok: true,
+      oldAssetId: "asset:img.png",
+      newAssetId: "asset:diagram.png",
+    });
+
+    expect(await get(`mdpub:doc_asset:${docId}:asset:img.png`)).toBeUndefined();
+    expect(await get(`mdpub:doc_asset:${docId}:asset:diagram.png`)).toBe(
+      "data:image/png;base64,IMG_DATA"
+    );
+    expect(result.current.assets["asset:img.png"]).toBeUndefined();
+    expect(result.current.assets["asset:diagram.png"]).toBe(
+      "data:image/png;base64,IMG_DATA"
+    );
+    expect(
+      result.current.docAssetList.some(
+        (a) => a.assetId === "asset:diagram.png" && a.label === "diagram.png"
+      )
+    ).toBe(true);
+
+    // Valid rel: rename preserves prefix and subpath
+    let relRes: Awaited<ReturnType<typeof result.current.renameAsset>> | undefined;
+    await act(async () => {
+      relRes = await result.current.renameAsset("rel:images/pic.png", "images/hero.png");
+    });
+    expect(relRes).toEqual({
+      ok: true,
+      oldAssetId: "rel:images/pic.png",
+      newAssetId: "rel:images/hero.png",
+    });
+    expect(await get(`mdpub:doc_asset:${docId}:rel:images/pic.png`)).toBeUndefined();
+    expect(await get(`mdpub:doc_asset:${docId}:rel:images/hero.png`)).toBe(
+      "data:image/png;base64,REL_DATA"
+    );
+  });
+
+  it("replaces exact assetId references in Markdown body and YAML frontmatter without partial-match corruption (#274)", () => {
+    const source = [
+      "---",
+      'title: "asset:img.png"',
+      'logo: "asset:img.png"',
+      "cover_image: 'asset:img.png'",
+      "back_cover_image: asset:img.png # bg",
+      "---",
+      "",
+      "![図1](asset:img.png)",
+      '![図2](asset:img.png "タイトル")',
+      "![図3](<asset:img.png>)",
+      "[リンク](asset:img.png)",
+      "![バックアップ](asset:img.png.bak)",
+      "![別名](asset:img.png_2)",
+      "![asset:img.png](asset:other.png)",
+      "本文中の生文字列 asset:img.png は置換しない",
+      "",
+      "[ref-exact]: asset:img.png",
+      "[ref-bak]: asset:img.png.bak",
+    ].join("\n");
+
+    const replaced = replaceAssetIdReferencesInMarkdown(
+      source,
+      "asset:img.png",
+      "asset:renamed.png"
+    );
+
+    // Frontmatter exact keys replaced, title untouched
+    expect(replaced).toContain('title: "asset:img.png"');
+    expect(replaced).toContain('logo: "asset:renamed.png"');
+    expect(replaced).toContain("cover_image: 'asset:renamed.png'");
+    expect(replaced).toContain("back_cover_image: asset:renamed.png # bg");
+
+    // Body exact link/image references replaced
+    expect(replaced).toContain("![図1](asset:renamed.png)");
+    expect(replaced).toContain('![図2](asset:renamed.png "タイトル")');
+    expect(replaced).toContain("![図3](<asset:renamed.png>)");
+    expect(replaced).toContain("[リンク](asset:renamed.png)");
+    expect(replaced).toContain("[ref-exact]: asset:renamed.png");
+
+    // Partial-match lookalikes and non-link contexts are untouched
+    expect(replaced).toContain("![バックアップ](asset:img.png.bak)");
+    expect(replaced).toContain("![別名](asset:img.png_2)");
+    expect(replaced).toContain("![asset:img.png](asset:other.png)");
+    expect(replaced).toContain("本文中の生文字列 asset:img.png は置換しない");
+    expect(replaced).toContain("[ref-bak]: asset:img.png.bak");
+
+    // Frontmatter partial-match lookalike is not corrupted
+    const fmPartial = '---\nlogo: "asset:img.png.bak"\n---\n\nbody';
+    expect(
+      replaceAssetIdReferencesInMarkdown(fmPartial, "asset:img.png", "asset:renamed.png")
+    ).toBe(fmPartial);
+
+    // rel: asset references (prefixed, relative, ./relative) replace without partial match
+    const relSource =
+      "---\ncover_image: \"rel:images/a.png\"\n---\n\n![1](rel:images/a.png)\n![2](images/a.png)\n![3](./images/a.png)\n![4](images/a.png.bak)\n";
+    const relReplaced = replaceAssetIdReferencesInMarkdown(
+      relSource,
+      "rel:images/a.png",
+      "rel:images/b.png"
+    );
+    expect(relReplaced).toContain('cover_image: "rel:images/b.png"');
+    expect(relReplaced).toContain("![1](rel:images/b.png)");
+    expect(relReplaced).toContain("![2](images/b.png)");
+    expect(relReplaced).toContain("![3](./images/b.png)");
+    expect(relReplaced).toContain("![4](images/a.png.bak)");
   });
 });

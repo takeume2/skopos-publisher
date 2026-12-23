@@ -103,6 +103,15 @@ export interface LocaleDictionary {
     docAssetHint: string;
     docAssetEmpty: string;
     docAssetsTotal: string;
+    insertDocAsset: string;
+    insertDocAssetTitle: string;
+    insertDocAssetAria: string;
+    renameDocAsset: string;
+    renameDocAssetTitle: string;
+    renameDocAssetAria: string;
+    deleteDocAsset: string;
+    deleteDocAssetTitle: string;
+    deleteDocAssetAria: string;
     openDocAssetsTitle: string;
     openDocAssetsAria: string;
     previewAssetTitle: string;
@@ -456,6 +465,18 @@ export interface LocaleDictionary {
     deleteAllSharedAssetsBody: string;
     deleteAllSharedAssetsNote: string;
     deleteAllConfirm: string;
+    renameDocAssetTitle: string;
+    renameDocAssetBody: string;
+    renameDocAssetLabel: string;
+    renameDocAssetNote: string;
+    renameDocAssetConfirm: string;
+    renameDocAssetErrorEmpty: string;
+    renameDocAssetErrorDuplicate: string;
+    renameDocAssetErrorInvalid: string;
+    renameDocAssetErrorFailed: string;
+    deleteDocAssetTitle: string;
+    deleteDocAssetBody: string;
+    deleteDocAssetNote: string;
   };
   storage: {
     quotaExceededError: string;

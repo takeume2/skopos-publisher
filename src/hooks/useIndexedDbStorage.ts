@@ -32,6 +32,64 @@ export const SHARED_ASSET_IDS = new Set([
   "asset:back_cover_bg_1",
 ]);
 
+export type RenameAssetError = "empty" | "invalid" | "duplicate" | "unchanged" | "not-found" | "storage";
+export type RenameAssetResult = { ok: true; oldAssetId: string; newAssetId: string } | { ok: false; error: RenameAssetError };
+const INVALID_DOC_ASSET_NAME_RE = /[\s\u0000-\u001f\u007f()[\]<>"'`\\:*?|#&;]/;
+
+export function validateDocAssetRename(oldAssetId: string, rawInput: string, existingAssetIds: Iterable<string>): { ok: true; newAssetId: string } | { ok: false; error: RenameAssetError } {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return { ok: false, error: "empty" };
+  const prefix = oldAssetId.startsWith("asset:") ? "asset:" : oldAssetId.startsWith("rel:") ? "rel:" : "";
+  const stripped = prefix && trimmed.startsWith(prefix) ? trimmed.slice(prefix.length) : trimmed;
+  if (!stripped) return { ok: false, error: "empty" };
+  const badPath = prefix === "rel:"
+    ? stripped.startsWith("/") || stripped.endsWith("/") || stripped.includes("//") || stripped.split("/").some((s) => s === "." || s === "..")
+    : stripped.includes("/") || stripped === "." || stripped === "..";
+  if (INVALID_DOC_ASSET_NAME_RE.test(stripped) || badPath) return { ok: false, error: "invalid" };
+  const newAssetId = `${prefix}${stripped}`;
+  if (isSharedAssetId(newAssetId)) return { ok: false, error: "invalid" };
+  if (newAssetId === oldAssetId) return { ok: false, error: "unchanged" };
+  for (const id of existingAssetIds) if (id === newAssetId) return { ok: false, error: "duplicate" };
+  return { ok: true, newAssetId };
+}
+
+function mapAssetRefTarget(dest: string, oldAssetId: string, newAssetId: string): string | null {
+  if (dest === oldAssetId) return newAssetId;
+  if (oldAssetId.startsWith("rel:") && newAssetId.startsWith("rel:")) {
+    const oldRel = oldAssetId.slice(4), newRel = newAssetId.slice(4);
+    if (dest === oldRel) return newRel;
+    if (dest === `./${oldRel}`) return `./${newRel}`;
+  }
+  return null;
+}
+
+export function replaceAssetIdReferencesInMarkdown(markdown: string, oldAssetId: string, newAssetId: string): string {
+  if (!markdown || !oldAssetId || !newAssetId || oldAssetId === newAssetId) return markdown;
+  let frontmatterPart = "", bodyPart = markdown;
+  const fmMatch = /^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/.exec(markdown);
+  if (fmMatch && /^[A-Za-z0-9_-]+[ \t]*:/m.test(fmMatch[2])) {
+    const updatedFm = fmMatch[2].replace(
+      /^([ \t]*(?:logo|cover_image|back_cover_image)[ \t]*:[ \t]*)(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^#\r\n]+?))([ \t]*(?:#[^\r\n]*)?)(?=\r?$)/gm,
+      (m, p: string, dq?: string, sq?: string, raw?: string, s?: string) => {
+        const mapped = mapAssetRefTarget(dq ?? sq ?? raw?.trim() ?? "", oldAssetId, newAssetId);
+        if (mapped === null) return m;
+        if (dq !== undefined) return `${p}"${mapped}"${s ?? ""}`;
+        if (sq !== undefined) return `${p}'${mapped}'${s ?? ""}`;
+        return `${p}${mapped}${(raw ?? "").slice((raw ?? "").trim().length)}${s ?? ""}`;
+      }
+    );
+    frontmatterPart = `${fmMatch[1]}${updatedFm}${fmMatch[3]}`;
+    bodyPart = markdown.slice(fmMatch[0].length);
+  }
+  const replaceDest = (m: string, p: string, angle?: string, bare?: string) => {
+    const mapped = mapAssetRefTarget(angle ?? bare ?? "", oldAssetId, newAssetId);
+    return mapped === null ? m : angle !== undefined ? `${p}<${mapped}>` : `${p}${mapped}`;
+  };
+  return frontmatterPart + bodyPart
+    .replace(/(\]\([ \t]*)(?:<([^>\r\n]+)>|([^\s)\r\n]+))(?=[ \t)])/g, replaceDest)
+    .replace(/^([ \t]{0,3}\[[^\]\r\n]+\]:[ \t]*)(?:<([^>\r\n]+)>|([^\s\r\n]+))(?=[ \t]*(?:\r?$|["'(]))/gm, replaceDest);
+}
+
 export function isSharedAssetId(assetId: string): boolean {
   return SHARED_ASSET_IDS.has(assetId) || assetId.startsWith("asset:shared_");
 }
@@ -1127,6 +1185,34 @@ export function useIndexedDbStorage() {
     [activeDocId, commitDocuments, handleStorageError, removeSharedAsset]
   );
 
+  const renameAsset = useCallback(async (oldAssetId: string, newNameOrId: string): Promise<RenameAssetResult> => {
+    if (!activeDocId || isSharedAssetId(oldAssetId) || !Object.prototype.hasOwnProperty.call(activeDocAssets, oldAssetId)) return { ok: false, error: "not-found" };
+    const validation = validateDocAssetRename(oldAssetId, newNameOrId, [...Object.keys(activeDocAssets), ...Object.keys(sharedAssets)]);
+    if (!validation.ok) return validation;
+    const { newAssetId } = validation;
+    const dataUrl = activeDocAssets[oldAssetId];
+    try {
+      await set(`${KEY_PREFIX_DOC_ASSET}${activeDocId}:${newAssetId}`, dataUrl);
+      await delMany([`${KEY_PREFIX_DOC_ASSET}${activeDocId}:${oldAssetId}`]);
+      setActiveDocAssets((prev) => { const next = { ...prev }; delete next[oldAssetId]; next[newAssetId] = dataUrl; return next; });
+      const current = documentsRef.current[activeDocId];
+      if (current) {
+        const nextSizes = { ...current.assetSizes };
+        const size = nextSizes[oldAssetId] ?? getByteSize(dataUrl);
+        delete nextSizes[oldAssetId];
+        nextSizes[newAssetId] = size;
+        const updated: StoredDocument = { ...current, updatedAt: Date.now(), assetSizes: nextSizes };
+        if (pendingSaveRef.current?.docId === activeDocId) pendingSaveRef.current = { docId: activeDocId, doc: updated };
+        commitDocuments({ ...documentsRef.current, [activeDocId]: updated });
+        void set(`${KEY_PREFIX_DOC}${activeDocId}`, updated).catch((err) => handleStorageError(err, "Failed to update assetSizes"));
+      }
+      return { ok: true, oldAssetId, newAssetId };
+    } catch (err) {
+      handleStorageError(err, "Failed to rename document asset");
+      return { ok: false, error: "storage" };
+    }
+  }, [activeDocAssets, activeDocId, commitDocuments, handleStorageError, sharedAssets]);
+
   const deleteDocument = useCallback(
     async (targetDocId: string) => {
       if (pendingSaveRef.current?.docId === targetDocId) {
@@ -1315,6 +1401,7 @@ export function useIndexedDbStorage() {
     assets,
     saveAsset,
     saveAssetsBatch: saveDocAssetsBatch,
+    renameAsset,
     removeAsset,
     clearSharedAssets,
     switchDocument,

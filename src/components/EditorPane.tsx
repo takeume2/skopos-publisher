@@ -36,8 +36,9 @@ export interface EditorChangeSpec {
 
 export interface EditorTransformRequest {
   requestId: number;
-  computeChanges: (docText: string) => EditorChangeSpec[] | null;
+  computeChanges: (docText: string, selection?: { from: number; to: number }) => EditorChangeSpec[] | null;
   userEvent?: string;
+  placeCaretAfterInsert?: boolean;
 }
 
 export interface ExtractBase64ActionResult { replacements: Base64AssetReplacement[]; nextMarkdown: string; notice?: string; }
@@ -263,7 +264,9 @@ export const EditorPane = React.memo(function EditorPane({
         typeof doc?.toString === "function" &&
         doc.toString !== Object.prototype.toString;
       const docText = hasCustomToString ? doc.toString() : valueRef.current;
-      const changes = request.computeChanges(docText);
+      const mainSel = view.state?.selection?.main;
+      const selection = mainSel && Number.isInteger(mainSel.from) && Number.isInteger(mainSel.to) ? { from: mainSel.from, to: mainSel.to } : undefined;
+      const changes = request.computeChanges(docText, selection);
       if (!changes || changes.length === 0) return;
 
       const docLength =
@@ -282,11 +285,12 @@ export const EditorPane = React.memo(function EditorPane({
         }
       }
 
-      view.dispatch(
-        request.userEvent
-          ? { changes, userEvent: request.userEvent }
-          : { changes }
-      );
+      const nextCaret = request.placeCaretAfterInsert && changes.length === 1 ? changes[0].from + changes[0].insert.length : undefined;
+      view.dispatch({
+        changes,
+        ...(nextCaret !== undefined ? { selection: { anchor: nextCaret, head: nextCaret }, scrollIntoView: true } : {}),
+        ...(request.userEvent ? { userEvent: request.userEvent } : {}),
+      });
       view.focus?.();
     },
     []
