@@ -4,6 +4,8 @@
 
 Markdown と YAML フロントマターから、Paged.js（CSS Paged Media）を用いてビジネス・技術・セキュリティ報告書品質の PDF や Word（.docx）を生成するクライアント完結型パブリッシング Web アプリケーションです。
 
+**公式サイト（LP）**: https://publisher.skopos-project.workers.dev/ ｜ **デモ**: https://takeume2.github.io/skopos-publisher/
+
 ![overview](docs/overview.png)
 
 ## なぜ有用か（特徴とベネフィット）
@@ -40,9 +42,10 @@ Markdown と YAML フロントマターから、Paged.js（CSS Paged Media）を
   * **組版プレビュー**: Paged.js によるリアルタイム組版、ズーム・幅に合わせる・全体表示・単ページ／見開き表示・ページジャンプ・余白ガイド・自動更新切替／再描画・スクロール位置保持、別ウィンドウ分離（ポップアウト）、未解決画像のプレースホルダー表示＆D&D 復元、ページをまたぐテーブルの列幅保持
 * **右設定ドロワー**: 基本・用紙設定、機密表示・透かし設定（3 段階）、**出力ファイル名・印刷前チェック（デフォルト形式に固定の自動生成・コピー対応、ヘッダー／フッター無効化注意喚起の切替、基本プリフライトは常時有効）**、デザインテーマ＆カラー・タイポグラフィ調整、ページ構成（表紙・目次・裏表紙・ロゴ設定、YAML フロントマターと双方向同期。ヘッダー／フッターおよびゾーン別ページ番号は YAML フロントマターで制御）
 
-## Demo
+## 公式サイト・デモ
 
-https://takeume2.github.io/skopos-publisher/
+* **公式サイト（LP）**: https://publisher.skopos-project.workers.dev/
+* **デモ（GitHub Pages）**: https://takeume2.github.io/skopos-publisher/
 
 ## ドキュメント
 
