@@ -31,6 +31,8 @@ export const EN_DICTIONARY: LocaleDictionary = {
     importFolder: "Folder",
     importMd: "Load .md",
     exportMd: "Save .md",
+    exportZip: "Save ZIP",
+    exportZipTitle: "Save ZIP (.md + images)",
     settings: "Settings",
     preparingPrint: "Preparing...",
     printPdf: "PDF / Print",
