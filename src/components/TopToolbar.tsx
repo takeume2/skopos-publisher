@@ -2,6 +2,7 @@
 
 import React, { useRef } from "react";
 import {
+  Archive,
   CheckCircle2,
   Columns2,
   Download,
@@ -35,6 +36,7 @@ interface TopToolbarProps {
   onImportMarkdown: (content: string, filename?: string) => void;
   onImportFolder: (files: FileList) => void;
   onExportMarkdown: () => void;
+  onExportZip?: () => void;
   onExportDocx?: () => void;
   isExportingDocx?: boolean;
   onPrint: () => void;
@@ -96,6 +98,7 @@ export const TopToolbar = React.memo(function TopToolbar({
   onImportMarkdown,
   onImportFolder,
   onExportMarkdown,
+  onExportZip,
   onExportDocx,
   isExportingDocx = false,
   onPrint,
@@ -316,6 +319,18 @@ export const TopToolbar = React.memo(function TopToolbar({
           <Download className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">{tb.exportMd}</span>
         </button>
+
+        {onExportZip && (
+          <button
+            type="button"
+            onClick={onExportZip}
+            title={tb.exportZipTitle}
+            className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 ${FOCUS_RING}`}
+          >
+            <Archive className="h-3.5 w-3.5 text-sky-400" />
+            <span className="hidden sm:inline">{tb.exportZip}</span>
+          </button>
+        )}
 
         {onLocaleChange && (
           <div

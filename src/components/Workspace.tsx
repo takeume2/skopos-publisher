@@ -24,6 +24,7 @@ import {
   buildExportFilenameBasename,
   DEFAULT_FILENAME_TEMPLATE,
 } from "@/lib/export-filename";
+import { createMarkdownZipBlob } from "@/lib/zip-export";
 import {
   formatImageLimitMb,
   MAX_FOLDER_TOTAL_IMAGE_BYTES,
@@ -1395,6 +1396,13 @@ export function Workspace() {
     }
   }, [activeDocId, handleExportDocumentById]);
 
+  const handleExportZip = useCallback(() => {
+    const currentMarkdown = markdownRef.current;
+    const filename = buildExportFilename(currentMarkdown, "zip", { template: DEFAULT_FILENAME_TEMPLATE, fallbackFilename: importedFilename });
+    const { blob } = createMarkdownZipBlob(currentMarkdown, assetsRef.current, { basename: filename.replace(/\.zip$/i, "") });
+    downloadBlobFile(filename, blob);
+  }, [importedFilename]);
+
   const handleAddSharedAsset = useCallback(
     async (file: File) => {
       try {
@@ -1838,6 +1846,7 @@ export function Workspace() {
           onImportMarkdown={handleImportMarkdown}
           onImportFolder={handleImportFolder}
           onExportMarkdown={handleExportMarkdown}
+          onExportZip={handleExportZip}
           onExportDocx={handleExportDocx}
           isExportingDocx={isExportingDocx}
           onPrint={handlePrint}

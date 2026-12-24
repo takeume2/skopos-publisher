@@ -31,6 +31,8 @@ export interface LocaleDictionary {
     importFolder: string;
     importMd: string;
     exportMd: string;
+    exportZip: string;
+    exportZipTitle: string;
     settings: string;
     preparingPrint: string;
     printPdf: string;

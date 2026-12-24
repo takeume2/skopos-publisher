@@ -31,6 +31,8 @@ export const JA_DICTIONARY: LocaleDictionary = {
     importFolder: "フォルダ読込",
     importMd: ".md読込",
     exportMd: ".md保存",
+    exportZip: "ZIP保存",
+    exportZipTitle: "ZIP保存（.md＋画像）",
     settings: "設定",
     preparingPrint: "組版準備中...",
     printPdf: "PDF出力 / 印刷",
