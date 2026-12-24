@@ -253,7 +253,7 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
     const { container } = render(<Workspace />);
 
     const fileInput = container.querySelector(
-      'input[type="file"][accept=".md,.markdown,.txt"]'
+      'input[type="file"][accept=".md,.markdown,.txt,.zip"]'
     ) as HTMLInputElement;
 
     const importedFile = new File(["見出しのないメモ本文のみ"], "quarterly-memo.md", {

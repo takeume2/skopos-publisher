@@ -30,6 +30,7 @@ export interface LocaleDictionary {
     importFolderTitle: string;
     importFolder: string;
     importMd: string;
+    importMdTitle: string;
     exportMd: string;
     exportZip: string;
     exportZipTitle: string;
@@ -437,6 +438,17 @@ export interface LocaleDictionary {
     folderImagesOnlyTitle: string;
     folderImagesOnlyMessage: string;
     folderImagesSkippedNote: string;
+    zipImportErrorTitle: string;
+    zipErrorNestedZip: string;
+    zipErrorNoMarkdown: string;
+    zipErrorMultipleMarkdown: string;
+    zipErrorEncrypted: string;
+    zipErrorLimitExceeded: string;
+    zipErrorCorrupted: string;
+    zipErrorInvalid: string;
+    zipErrorUnsupportedEnv: string;
+    zipPartialSkippedTitle: string;
+    zipPartialSkippedMessage: string;
     sharedAssetErrorTitle: string;
     printErrorTitle: string;
     printErrorFallback: string;

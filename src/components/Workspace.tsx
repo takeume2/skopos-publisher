@@ -25,6 +25,7 @@ import {
   DEFAULT_FILENAME_TEMPLATE,
 } from "@/lib/export-filename";
 import { createMarkdownZipBlob } from "@/lib/zip-export";
+import { extractZipPackageFromFile, type ZipImportError } from "@/lib/zip-import";
 import {
   formatImageLimitMb,
   MAX_FOLDER_TOTAL_IMAGE_BYTES,
@@ -875,8 +876,21 @@ export function Workspace() {
     setViewMode(previousViewModeRef.current);
   }, [postPreviewMessage]);
 
+  const activeDocIdRef = useRef<string>(activeDocId);
+  activeDocIdRef.current = activeDocId;
+  const saveAssetsBatchRef = useRef(saveAssetsBatch);
+  saveAssetsBatchRef.current = saveAssetsBatch;
+  const pendingZipImportRef = useRef<{ docId: string | null; fromDocId: string; filename: string; assets: Record<string, string> } | null>(null);
+
   useEffect(() => {
-    setImportedFilename(null);
+    const pending = pendingZipImportRef.current;
+    if (pending && ((pending.docId !== null && pending.docId === activeDocId) || (pending.docId === null && activeDocId !== pending.fromDocId))) {
+      pendingZipImportRef.current = null;
+      setImportedFilename(pending.filename);
+      if (Object.keys(pending.assets).length > 0) void saveAssetsBatchRef.current(pending.assets);
+    } else {
+      setImportedFilename(null);
+    }
     cursorLineRef.current = 1; bumpOutlineCursor((n) => n + 1);
     setJumpRequest(null);
     setEditRequest(null);
@@ -1676,6 +1690,66 @@ export function Workspace() {
     [setMarkdown]
   );
 
+  const handleImportZip = useCallback(
+    async (file: File) => {
+      const errorMessages: Record<ZipImportError["code"], (err: ZipImportError) => string> = {
+        nested_zip: () => md.zipErrorNestedZip,
+        no_markdown: () => md.zipErrorNoMarkdown,
+        multiple_markdown: (err) => formatMessage(md.zipErrorMultipleMarkdown, { count: err.markdownPaths?.length ?? 2 }),
+        encrypted: () => md.zipErrorEncrypted,
+        limit_exceeded: () => md.zipErrorLimitExceeded,
+        corrupted_data: () => md.zipErrorCorrupted,
+        unsupported_environment: () => md.zipErrorUnsupportedEnv,
+        invalid_zip: () => md.zipErrorInvalid,
+      };
+      try {
+        const result = await extractZipPackageFromFile(file);
+        if (!result.ok) {
+          setModalState({ kind: "notice", title: md.zipImportErrorTitle, message: errorMessages[result.error.code](result.error) });
+          return;
+        }
+        const newAssets: Record<string, string> = {};
+        const skippedReasons = result.skippedEntries.map((entry) => formatMessage(md.unsupportedFileFormat, { name: entry.path }));
+        let totalAcceptedBytes = 0;
+        for (const img of result.images) {
+          try {
+            const processed = await processUploadedImageFile(img.file, "inline", { locale: activeLocale });
+            if (totalAcceptedBytes + processed.finalBytes > MAX_FOLDER_TOTAL_IMAGE_BYTES) {
+              skippedReasons.push(formatMessage(md.folderSizeLimitSkipped, { name: img.relativePath, limit: formatImageLimitMb(MAX_FOLDER_TOTAL_IMAGE_BYTES) }));
+              continue;
+            }
+            newAssets[img.assetKey] = processed.dataUrl;
+            totalAcceptedBytes += processed.finalBytes;
+          } catch (err) {
+            skippedReasons.push(err instanceof Error ? err.message : formatMessage(md.fileReadFailed, { name: img.relativePath }));
+          }
+        }
+        pendingZipImportRef.current = { docId: null, fromDocId: activeDocIdRef.current, filename: result.markdownFilename, assets: newAssets };
+        const newDocId = await createDocument(result.markdown);
+        if (!newDocId) { pendingZipImportRef.current = null; return; }
+        if (pendingZipImportRef.current) pendingZipImportRef.current.docId = newDocId;
+        if (skippedReasons.length > 0) {
+          setModalState({
+            kind: "notice",
+            title: md.zipPartialSkippedTitle,
+            message: formatMessage(md.zipPartialSkippedMessage, {
+              imported: Object.keys(newAssets).length,
+              skipped: skippedReasons.length,
+              reasons: skippedReasons.slice(0, 3).join(" / "),
+            }),
+          });
+        }
+      } catch (err) {
+        setModalState({
+          kind: "notice",
+          title: md.zipImportErrorTitle,
+          message: err instanceof Error ? err.message : formatMessage(md.fileReadFailed, { name: file.name }),
+        });
+      }
+    },
+    [activeLocale, createDocument, md]
+  );
+
   const handleToggleSidebar = useCallback(() => {
     void updatePrefsRef.current({ isSidebarOpen: !isSidebarOpenRef.current });
   }, []);
@@ -1844,6 +1918,7 @@ export function Workspace() {
           onFocusPopoutPreview={handleFocusPopoutPreview}
           onDockPopoutPreview={handleDockPopoutPreview}
           onImportMarkdown={handleImportMarkdown}
+          onImportZip={handleImportZip}
           onImportFolder={handleImportFolder}
           onExportMarkdown={handleExportMarkdown}
           onExportZip={handleExportZip}
