@@ -372,3 +372,211 @@ export function buildUnresolvedImagePlaceholder(
     ],
   });
 }
+
+const CONVERTIBLE_DATA_URL_HEADER_REGEX = /^data:image\/(svg\+xml|webp)(;[^,]*)?$/i;
+const SVG_DATA_URL_PREFIX_REGEX = /^data:image\/svg\+xml(?:;[^,]*)?,/i;
+const PNG_BASE64_DATA_URL_REGEX = /^data:image\/png;base64,\S/i;
+
+const MAX_RASTERIZE_SCALE = 2;
+const MAX_RASTERIZE_DIMENSION_PX = 4096;
+const MAX_RASTERIZE_PIXELS = 4096 * 4096;
+
+const SVG_LENGTH_UNIT_FACTORS: Record<string, number> = {
+  px: 1,
+  pt: 96 / 72,
+  pc: 16,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+};
+
+/**
+ * Returns true when `dataUrl` is a client-side `data:image/svg+xml` or `data:image/webp`
+ * data URL that should be rasterized to PNG before embedding into a `.docx` file.
+ */
+export function isConvertibleDocxImageDataUrl(dataUrl: string): boolean {
+  if (typeof dataUrl !== "string") return false;
+  const trimmed = dataUrl.trim();
+  const commaIdx = trimmed.indexOf(",");
+  if (commaIdx === -1) return false;
+  return CONVERTIBLE_DATA_URL_HEADER_REGEX.test(trimmed.slice(0, commaIdx).trim());
+}
+
+function decodeSvgDataUrlText(dataUrl: string): string | null {
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return null;
+  const header = dataUrl.slice(0, commaIdx).trim();
+  const payload = dataUrl.slice(commaIdx + 1);
+  if (!payload) return null;
+
+  const isBase64 = header
+    .split(";")
+    .slice(1)
+    .some((part) => part.trim().toLowerCase() === "base64");
+
+  if (isBase64) {
+    const bytes = decodeBase64ToBytes(payload);
+    if (!bytes || bytes.length === 0) return null;
+    try {
+      if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(bytes);
+      if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("utf8");
+      return Array.from(bytes, (b) => String.fromCharCode(b)).join("");
+    } catch {
+      return null;
+    }
+  }
+
+  try {
+    return decodeURIComponent(payload);
+  } catch {
+    return payload;
+  }
+}
+
+function parseSvgLengthPx(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const match = raw.trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(px|pt|pc|in|cm|mm)?$/i);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const px = value * (SVG_LENGTH_UNIT_FACTORS[(match[2] ?? "px").toLowerCase()] ?? 1);
+  return Number.isFinite(px) && px > 0 ? px : null;
+}
+
+function parseSvgDimensionsFromDataUrl(
+  dataUrl: string
+): { width: number; height: number } | null {
+  const svgText = decodeSvgDataUrlText(dataUrl);
+  const svgTagMatch = svgText?.match(/<svg\b([^>]*)>/i);
+  if (!svgTagMatch) return null;
+  const attrs = svgTagMatch[1];
+
+  const widthMatch = attrs.match(/(?:^|\s)width\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  const heightMatch = attrs.match(/(?:^|\s)height\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  const viewBoxMatch = attrs.match(/(?:^|\s)viewBox\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+
+  const widthPx = parseSvgLengthPx(widthMatch?.[1] ?? widthMatch?.[2]);
+  const heightPx = parseSvgLengthPx(heightMatch?.[1] ?? heightMatch?.[2]);
+
+  let viewBox: { width: number; height: number } | null = null;
+  const rawViewBox = viewBoxMatch?.[1] ?? viewBoxMatch?.[2];
+  if (rawViewBox) {
+    const parts = rawViewBox.trim().split(/[\s,]+/);
+    if (parts.length === 4) {
+      const vbW = Number(parts[2]);
+      const vbH = Number(parts[3]);
+      if (Number.isFinite(vbW) && Number.isFinite(vbH) && vbW > 0 && vbH > 0) {
+        viewBox = { width: vbW, height: vbH };
+      }
+    }
+  }
+
+  if (widthPx !== null && heightPx !== null) return { width: widthPx, height: heightPx };
+  if (widthPx !== null && viewBox) return { width: widthPx, height: widthPx * (viewBox.height / viewBox.width) };
+  if (heightPx !== null && viewBox) return { width: heightPx * (viewBox.width / viewBox.height), height: heightPx };
+  if (viewBox) return viewBox;
+  if (widthPx !== null || heightPx !== null) {
+    return { width: widthPx ?? DEFAULT_IMAGE_WIDTH_PX, height: heightPx ?? DEFAULT_IMAGE_HEIGHT_PX };
+  }
+  return null;
+}
+
+function computeRasterizedCanvasSize(
+  naturalWidth: number,
+  naturalHeight: number
+): { width: number; height: number } {
+  const safeW = Number.isFinite(naturalWidth) && naturalWidth > 0 ? naturalWidth : DEFAULT_IMAGE_WIDTH_PX;
+  const safeH = Number.isFinite(naturalHeight) && naturalHeight > 0 ? naturalHeight : DEFAULT_IMAGE_HEIGHT_PX;
+  const maxScaleByDim = Math.min(MAX_RASTERIZE_DIMENSION_PX / safeW, MAX_RASTERIZE_DIMENSION_PX / safeH);
+  const maxScaleByArea = Math.sqrt(MAX_RASTERIZE_PIXELS / (safeW * safeH));
+  const scale = Math.min(MAX_RASTERIZE_SCALE, maxScaleByDim, maxScaleByArea);
+  return {
+    width: Math.max(1, Math.min(MAX_RASTERIZE_DIMENSION_PX, Math.floor(safeW * scale))),
+    height: Math.max(1, Math.min(MAX_RASTERIZE_DIMENSION_PX, Math.floor(safeH * scale))),
+  };
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    try {
+      const img = new Image();
+      let settled = false;
+      const finish = (result: HTMLImageElement | null) => {
+        if (settled) return;
+        settled = true;
+        img.onload = null;
+        img.onerror = null;
+        resolve(result);
+      };
+      img.onload = () => finish(img);
+      img.onerror = () => finish(null);
+      img.src = src;
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * Rasterizes a `data:image/svg+xml` or `data:image/webp` data URL into a high-resolution
+ * PNG data URL (`data:image/png;base64,...`) using an offscreen browser `<canvas>`.
+ * Returns `null` safely when unsupported, in non-DOM environments, or on decode/taint error.
+ */
+export async function rasterizeAssetToPngDataUrl(
+  dataUrl: string,
+  customRasterizer?: (dataUrl: string) => Promise<string | null>
+): Promise<string | null> {
+  if (typeof dataUrl !== "string") return null;
+  const trimmed = dataUrl.trim();
+  if (!isConvertibleDocxImageDataUrl(trimmed)) return null;
+
+  if (customRasterizer) {
+    try {
+      const result = await customRasterizer(trimmed);
+      if (typeof result !== "string") return null;
+      const normalized = result.trim();
+      return PNG_BASE64_DATA_URL_REGEX.test(normalized) ? normalized : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (
+    typeof document === "undefined" ||
+    typeof document.createElement !== "function" ||
+    typeof Image === "undefined"
+  ) {
+    return null;
+  }
+
+  const img = await loadImageElement(trimmed);
+  if (!img) return null;
+
+  const baseDims = SVG_DATA_URL_PREFIX_REGEX.test(trimmed)
+    ? (parseSvgDimensionsFromDataUrl(trimmed) ?? {
+        width: DEFAULT_IMAGE_WIDTH_PX,
+        height: DEFAULT_IMAGE_HEIGHT_PX,
+      })
+    : {
+        width: img.naturalWidth || img.width || DEFAULT_IMAGE_WIDTH_PX,
+        height: img.naturalHeight || img.height || DEFAULT_IMAGE_HEIGHT_PX,
+      };
+
+  const target = computeRasterizedCanvasSize(baseDims.width, baseDims.height);
+
+  try {
+    const canvas = document.createElement("canvas");
+    if (!canvas || typeof canvas.getContext !== "function") return null;
+    canvas.width = target.width;
+    canvas.height = target.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, target.width, target.height);
+    const pngDataUrl = canvas.toDataURL("image/png");
+    return typeof pngDataUrl === "string" && PNG_BASE64_DATA_URL_REGEX.test(pngDataUrl)
+      ? pngDataUrl
+      : null;
+  } catch {
+    return null;
+  }
+}
