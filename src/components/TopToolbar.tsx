@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { SaveStatus } from "@/hooks/useIndexedDbStorage";
 import type { Locale } from "@/lib/i18n";
+import { isZipFile } from "@/lib/zip-import";
 import skoposLogo from "@/assets/skopos-logo.svg";
 import { useI18n } from "./I18nProvider";
 
@@ -34,6 +35,7 @@ interface TopToolbarProps {
   onFocusPopoutPreview?: () => void;
   onDockPopoutPreview?: () => void;
   onImportMarkdown: (content: string, filename?: string) => void;
+  onImportZip?: (file: File) => void;
   onImportFolder: (files: FileList) => void;
   onExportMarkdown: () => void;
   onExportZip?: () => void;
@@ -96,6 +98,7 @@ export const TopToolbar = React.memo(function TopToolbar({
   onFocusPopoutPreview,
   onDockPopoutPreview,
   onImportMarkdown,
+  onImportZip,
   onImportFolder,
   onExportMarkdown,
   onExportZip,
@@ -120,9 +123,13 @@ export const TopToolbar = React.memo(function TopToolbar({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = "";
+    if (isZipFile(file) && onImportZip) {
+      onImportZip(file);
+      return;
+    }
     const text = await file.text();
     onImportMarkdown(text, file.name);
-    e.target.value = "";
   };
 
   const handleFolderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -275,7 +282,7 @@ export const TopToolbar = React.memo(function TopToolbar({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".md,.markdown,.txt"
+          accept=".md,.markdown,.txt,.zip"
           className="hidden"
           onChange={handleFileChange}
         />
@@ -305,6 +312,7 @@ export const TopToolbar = React.memo(function TopToolbar({
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
+          title={tb.importMdTitle}
           className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 ${FOCUS_RING}`}
         >
           <Upload className="h-3.5 w-3.5" />
