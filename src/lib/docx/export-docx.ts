@@ -33,6 +33,10 @@ import {
   type CoverBackgroundCompositor,
   type PreRenderedCoverBackgrounds,
 } from "./cover";
+import {
+  isConvertibleDocxImageDataUrl,
+  rasterizeAssetToPngDataUrl,
+} from "./assets";
 import { preRenderChartFallbacks, type SvgPngRasterizer } from "./convert-charts";
 import { resolveDocxTheme } from "./theme";
 import { buildDocxTocBlocks, buildDocxTocSection } from "./toc";
@@ -43,9 +47,21 @@ export interface ExportDocxOptions {
   svgToPng?: SvgPngRasterizer;
   coverBackgrounds?: PreRenderedCoverBackgrounds;
   compositeCoverBackground?: CoverBackgroundCompositor;
+  rasterizeImageToPng?: (dataUrl: string) => Promise<string | null>;
+}
+
+interface PreparedDocxExport {
+  markdown: string;
+  assets: Record<string, string>;
+  options: ExportDocxOptions;
 }
 
 const HAS_CHART_COMMENT_REGEX = /<!--\s*(?:colorbar|pie|donut)\b/i;
+const HAS_INLINE_CONVERTIBLE_DATA_URL_REGEX =
+  /data:image\/(?:svg\+xml|webp)(?:;[^,\s"'<>()]*)?,/i;
+const HTML_IMG_SRC_REGEX =
+  /<img\b[^<>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+const ANGLE_BRACKET_DATA_URL_REGEX = /<(data:image\/[^>]*)>/i;
 
 function buildFootnoteDefinitionStubs(
   footnoteDefinitions: DocxBodyConversionContext["footnoteDefinitions"]
@@ -266,19 +282,174 @@ export function buildDocxDocument(
   });
 }
 
+function collectInlineConvertibleDataUrls(
+  markdown: string,
+  parsed: ReturnType<typeof parseMarkdownDocument>
+): string[] {
+  const urls = new Set<string>();
+  const addCandidate = (raw: string | undefined, rawNodeSlice?: string) => {
+    if (typeof raw !== "string") return;
+    const trimmed = raw.trim();
+    if (!isConvertibleDocxImageDataUrl(trimmed)) return;
+    if (markdown.includes(trimmed)) {
+      urls.add(trimmed);
+      return;
+    }
+    if (rawNodeSlice) {
+      const angleMatch = rawNodeSlice.match(ANGLE_BRACKET_DATA_URL_REGEX);
+      const rawUrl = angleMatch?.[1]?.trim();
+      if (rawUrl && isConvertibleDocxImageDataUrl(rawUrl) && markdown.includes(rawUrl)) {
+        urls.add(rawUrl);
+      }
+    }
+  };
+
+  for (const value of [
+    parsed.frontmatter.cover_image,
+    parsed.frontmatter.back_cover_image,
+    parsed.frontmatter.logo,
+  ]) {
+    addCandidate(value);
+  }
+
+  const mdast = parseMarkdownToMdast(parsed.body);
+  const visit = (node: unknown) => {
+    if (!node || typeof node !== "object") return;
+    const record = node as {
+      type?: unknown;
+      url?: unknown;
+      value?: unknown;
+      children?: unknown[];
+      position?: { start?: { offset?: number }; end?: { offset?: number } };
+    };
+
+    if (record.type === "image" || record.type === "definition") {
+      if (typeof record.url === "string") {
+        const start = record.position?.start?.offset;
+        const end = record.position?.end?.offset;
+        const rawSlice =
+          typeof start === "number" && typeof end === "number"
+            ? parsed.body.slice(start, end)
+            : undefined;
+        addCandidate(record.url, rawSlice);
+      }
+    } else if (record.type === "html" && typeof record.value === "string") {
+      HTML_IMG_SRC_REGEX.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = HTML_IMG_SRC_REGEX.exec(record.value)) !== null) {
+        addCandidate(match[1] ?? match[2] ?? match[3]);
+      }
+    }
+
+    if (Array.isArray(record.children)) {
+      for (const child of record.children) {
+        visit(child);
+      }
+    }
+  };
+
+  visit(mdast);
+  return Array.from(urls);
+}
+
+async function preRasterizeConvertibleImages(
+  markdown: string,
+  assets: Record<string, string>,
+  rasterizeImageToPng?: ExportDocxOptions["rasterizeImageToPng"]
+): Promise<{
+  markdown: string;
+  assets: Record<string, string>;
+  parsed: ReturnType<typeof parseMarkdownDocument> | null;
+}> {
+  const convertibleAssetEntries = Object.entries(assets).filter(
+    ([, value]) => typeof value === "string" && isConvertibleDocxImageDataUrl(value)
+  );
+  const hasInlineCandidate = HAS_INLINE_CONVERTIBLE_DATA_URL_REGEX.test(markdown);
+
+  if (convertibleAssetEntries.length === 0 && !hasInlineCandidate) {
+    return { markdown, assets, parsed: null };
+  }
+
+  const parsed = hasInlineCandidate ? parseMarkdownDocument(markdown) : null;
+  const inlineUrls = parsed ? collectInlineConvertibleDataUrls(markdown, parsed) : [];
+
+  if (convertibleAssetEntries.length === 0 && inlineUrls.length === 0) {
+    return { markdown, assets, parsed };
+  }
+
+  const rasterizeCache = new Map<string, Promise<string | null>>();
+  const rasterizeCached = (dataUrl: string): Promise<string | null> => {
+    const key = dataUrl.trim();
+    let pending = rasterizeCache.get(key);
+    if (!pending) {
+      pending = rasterizeAssetToPngDataUrl(key, rasterizeImageToPng);
+      rasterizeCache.set(key, pending);
+    }
+    return pending;
+  };
+
+  const [convertedAssetResults, convertedInlineResults] = await Promise.all([
+    Promise.all(
+      convertibleAssetEntries.map(async ([key, value]) => ({
+        key,
+        converted: await rasterizeCached(value),
+      }))
+    ),
+    Promise.all(
+      inlineUrls.map(async (url) => ({
+        url,
+        converted: await rasterizeCached(url),
+      }))
+    ),
+  ]);
+
+  const nextAssets: Record<string, string> =
+    convertibleAssetEntries.length > 0 ? { ...assets } : assets;
+  for (const { key, converted } of convertedAssetResults) {
+    if (converted !== null) {
+      nextAssets[key] = converted;
+    }
+  }
+
+  let nextMarkdown = markdown;
+  const inlineReplacements = convertedInlineResults
+    .filter((item): item is { url: string; converted: string } => item.converted !== null)
+    .sort((a, b) => b.url.length - a.url.length);
+  for (const { url, converted } of inlineReplacements) {
+    nextMarkdown = nextMarkdown.split(url).join(converted);
+  }
+
+  return {
+    markdown: nextMarkdown,
+    assets: nextAssets,
+    parsed: nextMarkdown === markdown ? parsed : null,
+  };
+}
+
 async function prepareExportOptions(
   markdown: string,
   assets: Record<string, string>,
   options: ExportDocxOptions
-): Promise<ExportDocxOptions> {
-  const needsCharts = !options.chartPngFallbacks && HAS_CHART_COMMENT_REGEX.test(markdown);
+): Promise<PreparedDocxExport> {
+  const {
+    markdown: preparedMarkdown,
+    assets: preparedAssets,
+    parsed: preParsed,
+  } = await preRasterizeConvertibleImages(
+    markdown,
+    assets,
+    options.rasterizeImageToPng
+  );
+
+  const needsCharts =
+    !options.chartPngFallbacks && HAS_CHART_COMMENT_REGEX.test(preparedMarkdown);
   const needsCoverBg = !options.coverBackgrounds;
   if (!needsCharts && !needsCoverBg) {
-    return options;
+    return { markdown: preparedMarkdown, assets: preparedAssets, options };
   }
 
   const locale = options.locale ?? "ja";
-  const parsed = parseMarkdownDocument(markdown);
+  const parsed = preParsed ?? parseMarkdownDocument(preparedMarkdown);
   const fm = parsed.frontmatter;
   const hasCoverImageToComposite =
     needsCoverBg &&
@@ -287,7 +458,7 @@ async function prepareExportOptions(
       (fm.back_cover && fm.back_cover_image.trim().length > 0));
 
   if (!needsCharts && !hasCoverImageToComposite) {
-    return options;
+    return { markdown: preparedMarkdown, assets: preparedAssets, options };
   }
 
   const theme = resolveDocxTheme(fm, locale);
@@ -296,11 +467,20 @@ async function prepareExportOptions(
       ? preRenderChartFallbacks(parseMarkdownToMdast(parsed.body), theme, options.svgToPng)
       : Promise.resolve(options.chartPngFallbacks),
     hasCoverImageToComposite
-      ? preRenderCoverBackgrounds(fm, theme, assets, options.compositeCoverBackground)
+      ? preRenderCoverBackgrounds(
+          fm,
+          theme,
+          preparedAssets,
+          options.compositeCoverBackground
+        )
       : Promise.resolve(options.coverBackgrounds),
   ]);
 
-  return { ...options, chartPngFallbacks, coverBackgrounds };
+  return {
+    markdown: preparedMarkdown,
+    assets: preparedAssets,
+    options: { ...options, chartPngFallbacks, coverBackgrounds },
+  };
 }
 
 export async function exportMarkdownToDocxBlob(
@@ -309,7 +489,11 @@ export async function exportMarkdownToDocxBlob(
   options: ExportDocxOptions = {}
 ): Promise<Blob> {
   const prepared = await prepareExportOptions(markdown, assets, options);
-  const doc = buildDocxDocument(markdown, assets, prepared);
+  const doc = buildDocxDocument(
+    prepared.markdown,
+    prepared.assets,
+    prepared.options
+  );
   return Packer.toBlob(doc);
 }
 
@@ -319,6 +503,10 @@ export async function exportMarkdownToDocxBuffer(
   options: ExportDocxOptions = {}
 ): Promise<Buffer> {
   const prepared = await prepareExportOptions(markdown, assets, options);
-  const doc = buildDocxDocument(markdown, assets, prepared);
+  const doc = buildDocxDocument(
+    prepared.markdown,
+    prepared.assets,
+    prepared.options
+  );
   return Packer.toBuffer(doc);
 }

@@ -549,6 +549,17 @@ export async function rasterizeAssetToPngDataUrl(
     return null;
   }
 
+  let canvas: HTMLCanvasElement | null = null;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    canvas = document.createElement("canvas");
+    if (!canvas || typeof canvas.getContext !== "function") return null;
+    ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+  } catch {
+    return null;
+  }
+
   const img = await loadImageElement(trimmed);
   if (!img) return null;
 
@@ -565,12 +576,8 @@ export async function rasterizeAssetToPngDataUrl(
   const target = computeRasterizedCanvasSize(baseDims.width, baseDims.height);
 
   try {
-    const canvas = document.createElement("canvas");
-    if (!canvas || typeof canvas.getContext !== "function") return null;
     canvas.width = target.width;
     canvas.height = target.height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
     ctx.drawImage(img, 0, 0, target.width, target.height);
     const pngDataUrl = canvas.toDataURL("image/png");
     return typeof pngDataUrl === "string" && PNG_BASE64_DATA_URL_REGEX.test(pngDataUrl)
