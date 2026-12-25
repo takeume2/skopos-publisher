@@ -391,7 +391,7 @@ function buildCoverConfidentialParagraph(
         text: label,
         font: theme.fonts.heading,
         bold: true,
-        size: 17,
+        size: 22,
         color,
         characterSpacing: 16,
       }),

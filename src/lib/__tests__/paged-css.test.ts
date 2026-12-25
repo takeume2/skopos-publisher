@@ -998,10 +998,11 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
     expect(confidentialMatch).not.toBeNull();
     const confidentialRule = confidentialMatch![0];
     expect(confidentialRule).toContain("margin-left: auto;");
-    expect(confidentialRule).toContain("font-size: 8.5pt;");
+    expect(confidentialRule).toContain("font-size: 11pt;");
     expect(confidentialRule).toContain("font-weight: 700;");
     expect(confidentialRule).toContain("letter-spacing: 0.08em;");
-    expect(confidentialRule).toContain("border: 0.75pt solid currentColor;");
+    expect(confidentialRule).toContain("padding: 1.8mm 4.5mm;");
+    expect(confidentialRule).toContain("border: 1pt solid currentColor;");
     expect(confidentialRule).toContain("white-space: nowrap;");
     expect(confidentialRule).toContain("flex-shrink: 0;");
 
@@ -1119,9 +1120,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47520,
+        expectedLength: 47516,
         expectedSha256:
-          "a55c8759edcb23cc69debd07441502cd25c925fc50f3c7361e0cd0b114194d6a",
+          "04c0292538e8456731aa345b969aca4ec3f76959710333d656e4b1dc0f2a66da",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -1136,9 +1137,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47528,
+        expectedLength: 47524,
         expectedSha256:
-          "62214b8a892973cdea0955994b6db7685e2ec1db6eb8226a1c98f05738fc1084",
+          "37d8601a3b9847b1a42461b8552952c198610ece794f0ab82b2251733eabd336",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -1155,9 +1156,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 47741,
+        expectedLength: 47737,
         expectedSha256:
-          "b2eac6688f07a7a0e42f4bb1a619e78ad85de970f8834bc78568486fb22eeaa8",
+          "9c42732804e2c20f16b9383c6e2d824e2e0c036218c451a1939ddf10f58bd4ca",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1173,9 +1174,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47548,
+        expectedLength: 47544,
         expectedSha256:
-          "6cabdc82a2010dc30e40e69be88b54c51e3421e001f2ad1603ff43f30ab9f019",
+          "b4caa4c3ca745509044c958a2c261b741888e0b47cb37e23caa9f3ffac540d80",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1188,9 +1189,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 47539,
+        expectedLength: 47535,
         expectedSha256:
-          "bbe7cbd9a907cd13e5c420d06a0f067309d2125e25625cbf7a5cd1d19cebe76a",
+          "1a73843957da96dc75df42fa3a17c2dd465cccefb492543f9282376ac52ccd04",
       },
     ];
 

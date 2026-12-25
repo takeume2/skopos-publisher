@@ -698,6 +698,10 @@ confidential_label: "社外秘"
       expect(stdCoverXml).toContain("社外秘");
       expect(stdCoverXml).toContain('<w:jc w:val="right"/>');
       expect(stdCoverXml).toContain('<w:spacing w:val="16"/>');
+      expect(stdCoverXml).toContain('<w:sz w:val="22"/>');
+      const stdConfRun = stdCoverXml.match(/<w:r>(?:(?!<w:r>)[\s\S])*?社外秘[\s\S]*?<\/w:r>/);
+      expect(stdConfRun).not.toBeNull();
+      expect(stdConfRun![0]).toContain('<w:sz w:val="22"/>');
 
       const strictBlankMd = `---
 title: "表紙機密厳格テスト"
@@ -718,6 +722,7 @@ confidential_label: "   "
       const strictCoverXml = strictDocXml.split("<w:sectPr")[0];
       expect(strictCoverXml).toContain("CONFIDENTIAL");
       expect(strictCoverXml).toContain('<w:jc w:val="right"/>');
+      expect(strictCoverXml).toContain('<w:sz w:val="22"/>');
 
       const noneMd = `---
 title: "公開表紙テスト"
@@ -765,6 +770,7 @@ confidential_label: "社外秘 <A&B> {title}"
       expect(coverXml).toContain("社外秘 &lt;A&amp;B&gt; {title}");
       expect(coverXml).not.toContain("社外秘 &lt;A&amp;B&gt; 秘密の件名");
       expect(coverXml).toContain('<w:jc w:val="right"/>');
+      expect(coverXml).toContain('<w:sz w:val="22"/>');
       expect(coverXml).toContain('descr="Logo"');
 
       // Direct unit check on buildDocxCoverSection for standard vs none
