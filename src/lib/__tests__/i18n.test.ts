@@ -129,4 +129,9 @@ describe("i18n dictionaries, locale detection, and localized libraries (#71)", (
     expect(compiledSample.frontmatter.title).toContain("Next-Gen Cloud Platform");
     expect(compiledSample.html).toContain("Table of Contents");
   });
+
+  it("displays .md/ZIP in the top toolbar import button label (#296)", () => {
+    expect(JA_DICTIONARY.toolbar.importMd).toBe(".md/ZIP読込");
+    expect(EN_DICTIONARY.toolbar.importMd).toBe("Load .md/ZIP");
+  });
 });

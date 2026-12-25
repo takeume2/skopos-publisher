@@ -29,7 +29,7 @@ export const EN_DICTIONARY: LocaleDictionary = {
     openPopoutAria: "Open preview in new window",
     importFolderTitle: "Import document folder (.md + images)",
     importFolder: "Folder",
-    importMd: "Load .md",
+    importMd: "Load .md/ZIP",
     importMdTitle: "Import Markdown (.md) or ZIP (.zip) package",
     exportMd: "Save .md",
     exportZip: "Save ZIP",

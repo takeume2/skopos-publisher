@@ -29,7 +29,7 @@ export const JA_DICTIONARY: LocaleDictionary = {
     openPopoutAria: "プレビューを別ウィンドウで開く",
     importFolderTitle: "原稿フォルダ（.md＋画像一式）を読み込む",
     importFolder: "フォルダ読込",
-    importMd: ".md読込",
+    importMd: ".md/ZIP読込",
     importMdTitle: "Markdown (.md) または ZIP (.zip) ファイルを読み込む",
     exportMd: ".md保存",
     exportZip: "ZIP保存",
