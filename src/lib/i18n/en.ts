@@ -198,6 +198,7 @@ export const EN_DICTIONARY: LocaleDictionary = {
     coverOverlayLight: "Light fade (dark text)",
     coverOverlayDark: "Dark fade (white text)",
     coverOverlayNone: "No overlay (white text)",
+    coverOverlayNoneDark: "No overlay (dark text)",
     enableToc: "Generate Table of Contents",
     tocDepth: "Heading Depth",
     tocDepth1: "Up to H1",

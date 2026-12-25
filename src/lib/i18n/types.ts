@@ -191,6 +191,7 @@ export interface LocaleDictionary {
     coverOverlayLight: string;
     coverOverlayDark: string;
     coverOverlayNone: string;
+    coverOverlayNoneDark: string;
     enableToc: string;
     tocDepth: string;
     tocDepth1: string;

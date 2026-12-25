@@ -931,6 +931,9 @@ export const DocumentSettingsDrawer = React.memo(
                         </option>
                         <option value="dark-fade">{st.coverOverlayDark}</option>
                         <option value="none">{st.coverOverlayNone}</option>
+                        <option value="none-dark">
+                          {st.coverOverlayNoneDark}
+                        </option>
                       </select>
                     </div>
                   )}

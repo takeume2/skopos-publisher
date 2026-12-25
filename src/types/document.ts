@@ -9,7 +9,7 @@ export type FontFamilyOption = "theme" | "sans" | "serif";
 export type LogoPosition = "cover-only" | "header-only" | "cover-and-header";
 export type TocDepth = 1 | 2 | 3;
 export type ConfidentialMode = "none" | "standard" | "strict";
-export type CoverOverlayMode = "light-fade" | "dark-fade" | "none";
+export type CoverOverlayMode = "light-fade" | "dark-fade" | "none" | "none-dark";
 export type HeadingHighlightMode = "none" | "tinted" | "solid";
 export type HeadingNumberingMode =
   | "none"

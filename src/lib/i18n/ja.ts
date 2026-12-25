@@ -197,6 +197,7 @@ export const JA_DICTIONARY: LocaleDictionary = {
     coverOverlayLight: "明背景用（白フェード＋濃色文字）",
     coverOverlayDark: "暗背景用（黒フェード＋白文字）",
     coverOverlayNone: "オーバーレイなし（白文字）",
+    coverOverlayNoneDark: "オーバーレイなし（濃色文字）",
     enableToc: "目次を自動生成",
     tocDepth: "見出しの深さ",
     tocDepth1: "H1 まで",
