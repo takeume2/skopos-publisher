@@ -2389,6 +2389,9 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
     }
 
     .cover-logo img {
+      display: block;
+      height: 18mm;
+      width: auto;
       max-height: 18mm;
       max-width: 60mm;
       object-fit: contain;
