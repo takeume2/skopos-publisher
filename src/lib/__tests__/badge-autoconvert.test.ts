@@ -214,6 +214,189 @@ describe("detectBadgeCandidates", () => {
     });
   });
 
+  describe("判定条件: bracket（角括弧・墨付き括弧）", () => {
+    const allOfficial = [
+      "Critical",
+      "緊急",
+      "High",
+      "高",
+      "Medium",
+      "中",
+      "Low",
+      "低",
+      "Info",
+      "参考",
+      "Scoping",
+      "Active",
+      "Draft",
+      "Final",
+      "Closed",
+      "Open",
+      "未対応",
+      "In Progress",
+      "対応中",
+      "Awaiting Retest",
+      "再テスト待ち",
+      "Fixed",
+      "修正済み",
+      "Partially Fixed",
+      "部分的に修正",
+      "Risk Accepted",
+      "リスク受容",
+      "Not Retested",
+      "再テスト未実施",
+    ];
+
+    it("[...] 内の公式バッジ29語（高・中・低 含む）を bracket として検出し括弧ごと置換する", () => {
+      const md = allOfficial.map((kw) => `- [${kw}] 確認項目`).join("\n");
+      const candidates = detectBadgeCandidates(md);
+
+      expect(candidates).toHaveLength(allOfficial.length);
+      expect(candidates.map((c) => c.keyword)).toEqual(allOfficial);
+      expect(candidates.map((c) => c.replacement)).toEqual(
+        allOfficial.map((kw) => `:${kw}:`),
+      );
+      expect(candidates.every((c) => c.reason === "bracket")).toBe(true);
+      expect(applyCandidates(md, candidates)).toBe(
+        allOfficial.map((kw) => `- :${kw}: 確認項目`).join("\n"),
+      );
+    });
+
+    it("【...】 内の公式バッジ29語（高・中・低 含む）を bracket として検出し括弧ごと置換する", () => {
+      const md = allOfficial.map((kw) => `【${kw}】確認項目`).join("\n");
+      const candidates = detectBadgeCandidates(md);
+
+      expect(candidates).toHaveLength(allOfficial.length);
+      expect(candidates.map((c) => c.keyword)).toEqual(allOfficial);
+      expect(candidates.map((c) => c.replacement)).toEqual(
+        allOfficial.map((kw) => `:${kw}:`),
+      );
+      expect(candidates.every((c) => c.reason === "bracket")).toBe(true);
+      expect(applyCandidates(md, candidates)).toBe(
+        allOfficial.map((kw) => `:${kw}:確認項目`).join("\n"),
+      );
+    });
+
+    it("大文字表記の英語正規化・連続墨付き括弧・括弧後ろの注記・CRLFオフセットを正しく処理する", () => {
+      const md = [
+        "[CRITICAL] (CVSS 9.8) / [IN PROGRESS]（対応中）",
+        "【高】【未対応】認証バイパス",
+        "【PARTIALLY FIXED】および [Risk Accepted] [Low]",
+        "エスケープされたバックスラッシュ直後の \\\\[High]",
+      ].join("\r\n");
+
+      const candidates = detectBadgeCandidates(md);
+      expect(candidates.map((c) => [c.keyword, c.replacement, c.reason])).toEqual([
+        ["CRITICAL", ":Critical:", "bracket"],
+        ["IN PROGRESS", ":In Progress:", "bracket"],
+        ["高", ":高:", "bracket"],
+        ["未対応", ":未対応:", "bracket"],
+        ["PARTIALLY FIXED", ":Partially Fixed:", "bracket"],
+        ["Risk Accepted", ":Risk Accepted:", "bracket"],
+        ["Low", ":Low:", "bracket"],
+        ["High", ":High:", "bracket"],
+      ]);
+
+      expect(applyCandidates(md, candidates)).toBe(
+        [
+          ":Critical: (CVSS 9.8) / :In Progress:（対応中）",
+          ":高::未対応:認証バイパス",
+          ":Partially Fixed:および :Risk Accepted: :Low:",
+          "エスケープされたバックスラッシュ直後の \\\\:High:",
+        ].join("\r\n"),
+      );
+    });
+
+    it("リンク・画像・参照リンク・参照定義・二重括弧・エスケープ・小文字始まり・非公式語を誤検出しない", () => {
+      const md = [
+        "[Critical](https://example.com)",
+        "![Critical](img.png)",
+        "![High][ref]",
+        "![Low]",
+        "[Critical][ref]",
+        "[Critical][]",
+        "[詳細][Critical]",
+        "[Critical]: https://example.com",
+        "  [High]: https://example.com",
+        "[[Critical]]",
+        "[[高]]",
+        "【【Critical】】",
+        "【【高】】",
+        "\\[Critical\\]",
+        "\\[High]",
+        "\\【高】",
+        "[open] [critical] [in progress] 【open】 【high】",
+        "[Custom] 【任意語】 [Critical issue] 【高リスク】 [Critical】 【Critical]",
+      ].join("\n");
+
+      expect(detectBadgeCandidates(md)).toEqual([]);
+    });
+
+    it("既存の除外範囲（フロントマター・コード・HTMLコメント・URL・既存バッジ）内の括弧表記を誤検出しない", () => {
+      const md = [
+        "---",
+        'title: "[Critical] 【高】"',
+        "---",
+        "",
+        "```markdown",
+        "[Critical] 【未対応】",
+        "```",
+        "",
+        "~~~",
+        "[High] 【中】",
+        "~~~",
+        "",
+        "インラインコード `[Critical]` と `【高】`",
+        "<!-- [Critical] 【未対応】 -->",
+        "素URL https://example.com/[Critical] とリンク [詳細](https://example.com/【高】)",
+        "既存バッジ [:Critical:] 【:高:】 ::[Critical]:: ::【未対応】::",
+        "本文の [High] と 【修正済み】 のみ検出。",
+      ].join("\n");
+
+      const candidates = detectBadgeCandidates(md);
+      expect(candidates.map((c) => [c.keyword, c.replacement, c.reason])).toEqual([
+        ["High", ":High:", "bracket"],
+        ["修正済み", ":修正済み:", "bracket"],
+      ]);
+
+      const applied = applyCandidates(md, candidates);
+      expect(applied).toContain("本文の :High: と :修正済み: のみ検出。");
+      expect(detectBadgeCandidates(applied)).toEqual([]);
+    });
+
+    it("既存4種別（cell/label/bold/quote）と bracket が混在する文書で共存し再検出時に冪等である", () => {
+      const md = [
+        "| F-01 | Critical | [高] | 【未対応】 |",
+        "Severity: High / Status: [In Progress] / 状況：【対応中】",
+        "**Fixed** と「緊急」と [Low] と 【参考】",
+      ].join("\n");
+
+      const candidates = detectBadgeCandidates(md);
+      expect(candidates.map((c) => [c.keyword, c.replacement, c.reason])).toEqual([
+        ["Critical", ":Critical:", "cell"],
+        ["高", ":高:", "bracket"],
+        ["未対応", ":未対応:", "bracket"],
+        ["High", ":High:", "label"],
+        ["In Progress", ":In Progress:", "bracket"],
+        ["対応中", ":対応中:", "bracket"],
+        ["Fixed", ":Fixed:", "bold"],
+        ["緊急", ":緊急:", "quote"],
+        ["Low", ":Low:", "bracket"],
+        ["参考", ":参考:", "bracket"],
+      ]);
+
+      const applied = applyCandidates(md, candidates);
+      expect(applied).toBe(
+        [
+          "| F-01 | :Critical: | :高: | :未対応: |",
+          "Severity: :High: / Status: :In Progress: / 状況：:対応中:",
+          ":Fixed: と:緊急:と :Low: と :参考:",
+        ].join("\n"),
+      );
+      expect(detectBadgeCandidates(applied)).toEqual([]);
+    });
+  });
+
   describe("日本語「高」「中」「低」の制限ルール", () => {
     it("表セル単独とラベル後のみ候補になり、太字・カギ括弧では候補にならない", () => {
       const md = [
