@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
+  parseMarkdownDocument,
+  serializeFrontmatter,
+} from "@/lib/frontmatter";
+import {
   compileMarkdownToHtml,
   resolveAssetSrc,
   sanitizeImageUrl,
@@ -1481,5 +1485,74 @@ confidential_label: '<script>alert(1)</script> & {title}'
       '<div class="cover-confidential">&lt;script&gt;alert(1)&lt;/script&gt; &amp; {title}</div>'
     );
     expect(xssCompiled.html).not.toContain("秘密タイトル</div>");
+  });
+
+  it("supports cover_overlay: none-dark without overlay elements on cover/backcover while preserving none, light-fade, and dark-fade (#292)", async () => {
+    const safePng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const buildMd = (overlayLine: string) => `---
+title: "表紙オーバーレイ検証"
+cover: true
+toc: false
+back_cover: true
+cover_image: "${safePng}"
+back_cover_image: "${safePng}"
+${overlayLine}
+---
+
+# 本文
+`;
+
+    // none-dark: パース・シリアライズ維持、オーバーレイ非出力、none-dark クラス付与
+    const noneDarkMd = buildMd('cover_overlay: "none-dark"');
+    const parsedNoneDark = parseMarkdownDocument(noneDarkMd);
+    expect(parsedNoneDark.frontmatter.cover_overlay).toBe("none-dark");
+    const serialized = serializeFrontmatter(parsedNoneDark.frontmatter);
+    expect(serialized).toContain("cover_overlay: none-dark");
+    expect(parseMarkdownDocument(serialized).frontmatter.cover_overlay).toBe(
+      "none-dark"
+    );
+
+    const noneDark = await compileMarkdownToHtml(noneDarkMd);
+    expect(noneDark.frontmatter.cover_overlay).toBe("none-dark");
+    expect(noneDark.html).toContain(
+      'class="doc-cover has-cover-image cover-overlay-none-dark"'
+    );
+    expect(noneDark.html).toContain(
+      'class="doc-backcover has-backcover-image backcover-overlay-none-dark"'
+    );
+    expect(noneDark.html).toContain('class="cover-bg-img"');
+    expect(noneDark.html).toContain('class="backcover-bg-img"');
+    expect(noneDark.html).not.toContain("cover-bg-overlay");
+    expect(noneDark.html).not.toContain("backcover-bg-overlay");
+
+    // 既存 none（白文字）の互換維持
+    const noneCompiled = await compileMarkdownToHtml(
+      buildMd('cover_overlay: "none"')
+    );
+    expect(noneCompiled.html).toContain(
+      'class="doc-cover has-cover-image cover-overlay-none"'
+    );
+    expect(noneCompiled.html).toContain(
+      'class="doc-backcover has-backcover-image backcover-overlay-none"'
+    );
+    expect(noneCompiled.html).not.toContain("cover-bg-overlay");
+    expect(noneCompiled.html).not.toContain("backcover-bg-overlay");
+
+    // デフォルト（light-fade）および dark-fade の互換維持
+    const defaultCompiled = await compileMarkdownToHtml(buildMd(""));
+    expect(defaultCompiled.frontmatter.cover_overlay).toBe("light-fade");
+    expect(defaultCompiled.html).toContain("cover-overlay-light-fade");
+    expect(defaultCompiled.html).toContain("backcover-overlay-light-fade");
+    expect(defaultCompiled.html).toContain("cover-bg-overlay");
+    expect(defaultCompiled.html).toContain("backcover-bg-overlay");
+
+    const darkCompiled = await compileMarkdownToHtml(
+      buildMd('cover_overlay: "dark-fade"')
+    );
+    expect(darkCompiled.html).toContain("cover-overlay-dark-fade");
+    expect(darkCompiled.html).toContain("backcover-overlay-dark-fade");
+    expect(darkCompiled.html).toContain("cover-bg-overlay");
+    expect(darkCompiled.html).toContain("backcover-bg-overlay");
   });
 });

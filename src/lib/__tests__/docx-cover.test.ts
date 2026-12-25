@@ -804,4 +804,112 @@ cover_overlay: "light-fade"
     }
     expect(srcSpy).not.toHaveBeenCalled();
   });
+
+  it("supports cover_overlay: none-dark with dark text palette and skipped overlay compositing (#292)", async () => {
+    const businessTheme = resolveDocxTheme(
+      { ...DEFAULT_FRONTMATTER, theme: "business", primary_color: "#112233", accent_color: "#445566" },
+      "ja"
+    );
+
+    const lightCover = resolveCoverPalette(
+      { ...DEFAULT_FRONTMATTER, cover_overlay: "light-fade" },
+      businessTheme,
+      true
+    );
+    const noneDarkCover = resolveCoverPalette(
+      { ...DEFAULT_FRONTMATTER, cover_overlay: "none-dark" },
+      businessTheme,
+      true
+    );
+    expect(noneDarkCover).toEqual({ ...lightCover, overlayMode: "none-dark" });
+    expect(noneDarkCover.titleColor).toBe("112233");
+    expect(noneDarkCover.subtitleColor).toBe("334155");
+    expect(noneDarkCover.recipientColor).toBe("0F172A");
+
+    const noneCover = resolveCoverPalette(
+      { ...DEFAULT_FRONTMATTER, cover_overlay: "none" },
+      businessTheme,
+      true
+    );
+    expect(noneCover.titleColor).toBe("FFFFFF");
+
+    const lightBack = resolveBackCoverPalette(
+      { ...DEFAULT_FRONTMATTER, cover_overlay: "light-fade" },
+      businessTheme,
+      true
+    );
+    const noneDarkBack = resolveBackCoverPalette(
+      { ...DEFAULT_FRONTMATTER, cover_overlay: "none-dark" },
+      businessTheme,
+      true
+    );
+    expect(noneDarkBack).toEqual({ ...lightBack, overlayMode: "none-dark" });
+    expect(noneDarkBack.titleColor).toBe("112233");
+    expect(noneDarkBack.bgColor).toBeNull();
+
+    const noneBack = resolveBackCoverPalette(
+      { ...DEFAULT_FRONTMATTER, cover_overlay: "none" },
+      businessTheme,
+      true
+    );
+    expect(noneBack.titleColor).toBe("FFFFFF");
+
+    // preRenderCoverBackgrounds skips compositor on none-dark
+    const preRenderCompositor = vi.fn(async () => COMPOSITED_COVER_PNG);
+    const preRendered = await preRenderCoverBackgrounds(
+      {
+        ...DEFAULT_FRONTMATTER,
+        cover: true,
+        back_cover: true,
+        cover_image: "asset:hero.png",
+        back_cover_image: "asset:back.png",
+        cover_overlay: "none-dark",
+      },
+      businessTheme,
+      {
+        "asset:hero.png": SAMPLE_PNG_DATA_URL,
+        "asset:back.png": SAMPLE_LOGO_PNG_DATA_URL,
+      },
+      preRenderCompositor
+    );
+    expect(preRenderCompositor).not.toHaveBeenCalled();
+    expect(preRendered).toEqual({});
+
+    // End-to-end export skips compositor, omits overlay layers, and applies dark primary title color
+    const md = `---
+title: "濃色オーバーレイなし検証"
+subtitle: "サブタイトル"
+cover: true
+back_cover: true
+toc: false
+cover_image: "asset:hero.png"
+back_cover_image: "asset:back.png"
+cover_overlay: "none-dark"
+back_cover_text: "裏表紙テスト"
+---
+
+本文です。
+`;
+    const exportCompositor = vi.fn(async () => COMPOSITED_COVER_PNG);
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      {
+        "asset:hero.png": SAMPLE_PNG_DATA_URL,
+        "asset:back.png": SAMPLE_LOGO_PNG_DATA_URL,
+      },
+      { locale: "ja", compositeCoverBackground: exportCompositor }
+    );
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+    const mediaKeys = Array.from(entries.keys()).filter((k) => k.startsWith("word/media/"));
+
+    expect(exportCompositor).not.toHaveBeenCalled();
+    expect(mediaKeys).toHaveLength(2); // original cover + original back cover only (no overlays)
+    expect(docXml).toContain('name="Cover Background"');
+    expect(docXml).toContain('name="Back Cover Background"');
+    expect(docXml).not.toContain('name="Cover Overlay"');
+    expect(docXml).not.toContain('name="Back Cover Overlay"');
+    expect(docXml).toContain('w:val="1E3A5F"');
+    expect(docXml).not.toContain('w:val="FFFFFF"');
+  });
 });

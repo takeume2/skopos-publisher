@@ -174,7 +174,7 @@ export async function preRenderCoverBackgrounds(
   compositor: CoverBackgroundCompositor = compositeCoverBackgroundInBrowser
 ): Promise<PreRenderedCoverBackgrounds> {
   const overlayMode = resolveOverlay(fm.cover_overlay);
-  if (overlayMode === "none") return {};
+  if (overlayMode === "none" || overlayMode === "none-dark") return {};
 
   const { widthPx, heightPx } = resolvePagePx(theme);
   const result: PreRenderedCoverBackgrounds = {};
@@ -251,7 +251,7 @@ function hexPixel(hex: string): RgbaPixel {
   return [parseInt(c.slice(0, 2), 16), parseInt(c.slice(2, 4), 16), parseInt(c.slice(4, 6), 16), 255];
 }
 const resolveOverlay = (mode: CoverOverlayMode | undefined): CoverOverlayMode =>
-  mode === "dark-fade" || mode === "none" ? mode : "light-fade";
+  mode === "dark-fade" || mode === "none" || mode === "none-dark" ? mode : "light-fade";
 const resolveRaster = (src: string, assets: Record<string, string>): DecodedDocxImage | null => {
   if (!src.trim()) return null;
   const { dataUrl } = resolveDocxAssetDataUrl(src, assets);
@@ -358,7 +358,7 @@ export function resolveCoverPalette(fm: DocumentFrontmatter, theme: ResolvedDocx
   const defaultAccent = fm.theme === "technical" ? "38BDF8" : fm.theme === "minimal" ? "18181B" : "60A5FA";
   const accentColor = normalizeHexColor(fm.accent_color) ?? defaultAccent;
   if (hasCoverImage) {
-    return overlayMode === "light-fade"
+    return overlayMode === "light-fade" || overlayMode === "none-dark"
       ? { bgColor: null, leftStripeColor: null, accentColor, titleColor: theme.colors.primary, subtitleColor: "334155", recipientColor: "0F172A", authorColor: "1E293B", dateColor: "475569", metaBorderColor: "CBD5E1", overlayMode }
       : { bgColor: null, leftStripeColor: null, accentColor, titleColor: "FFFFFF", subtitleColor: "F8FAFC", recipientColor: "F8FAFC", authorColor: "F8FAFC", dateColor: "F8FAFC", metaBorderColor: "94A3B8", overlayMode };
   }
@@ -371,7 +371,7 @@ export function resolveCoverPalette(fm: DocumentFrontmatter, theme: ResolvedDocx
 
 export function resolveBackCoverPalette(fm: DocumentFrontmatter, theme: ResolvedDocxTheme, hasBackCoverImage: boolean): BackCoverPalette {
   const overlayMode = resolveOverlay(fm.cover_overlay);
-  if (hasBackCoverImage && overlayMode !== "light-fade") {
+  if (hasBackCoverImage && overlayMode !== "light-fade" && overlayMode !== "none-dark") {
     return { bgColor: null, titleColor: "FFFFFF", dividerColor: "E2E8F0", textColor: "F8FAFC", metaColor: "F8FAFC", borderColor: "94A3B8", overlayMode };
   }
   return { bgColor: hasBackCoverImage ? null : theme.colors.bgSubtle, titleColor: theme.colors.primary, dividerColor: theme.colors.accent, textColor: theme.colors.muted, metaColor: theme.colors.muted, borderColor: theme.colors.border, overlayMode };
@@ -460,7 +460,7 @@ export function buildDocxCoverSection(
   const palette = resolveCoverPalette(fm, theme, hasImg);
   const { widthPx, heightPx } = resolvePagePx(theme);
   const validComposited = normalizeCompositedImage(preCompositedBackground, widthPx, heightPx);
-  const useComposited = hasImg && palette.overlayMode !== "none" && validComposited !== undefined;
+  const useComposited = hasImg && palette.overlayMode !== "none" && palette.overlayMode !== "none-dark" && validComposited !== undefined;
   const coverImg = useComposited ? validComposited : rawCoverImg;
   const children: (Paragraph | Table)[] = [];
   const bgPara = buildBackgroundParagraph(theme, coverImg, palette.overlayMode, { light: LIGHT_FADE_PIXELS, dark: DARK_FADE_PIXELS }, palette.bgColor, palette.leftStripeColor, "Cover", useComposited);
@@ -504,7 +504,7 @@ export function buildDocxBackCoverSection(
   const palette = resolveBackCoverPalette(fm, theme, hasImg);
   const { widthPx, heightPx } = resolvePagePx(theme);
   const validComposited = normalizeCompositedImage(preCompositedBackground, widthPx, heightPx);
-  const useComposited = hasImg && palette.overlayMode !== "none" && validComposited !== undefined;
+  const useComposited = hasImg && palette.overlayMode !== "none" && palette.overlayMode !== "none-dark" && validComposited !== undefined;
   const bgImg = useComposited ? validComposited : rawBgImg;
   const children: Paragraph[] = [];
   const bgPara = buildBackgroundParagraph(theme, bgImg, palette.overlayMode, { light: [[255, 255, 255, 209]], dark: [[15, 23, 42, 209]] }, palette.bgColor, null, "Back Cover", useComposited);

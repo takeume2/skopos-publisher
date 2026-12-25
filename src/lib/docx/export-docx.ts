@@ -454,6 +454,7 @@ async function prepareExportOptions(
   const hasCoverImageToComposite =
     needsCoverBg &&
     fm.cover_overlay !== "none" &&
+    fm.cover_overlay !== "none-dark" &&
     ((fm.cover && fm.cover_image.trim().length > 0) ||
       (fm.back_cover && fm.back_cover_image.trim().length > 0));
 

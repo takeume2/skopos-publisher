@@ -54,6 +54,7 @@ const VALID_COVER_OVERLAY_MODES: CoverOverlayMode[] = [
   "light-fade",
   "dark-fade",
   "none",
+  "none-dark",
 ];
 const VALID_CONFIDENTIAL_MODES: ConfidentialMode[] = [
   "none",

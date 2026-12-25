@@ -748,12 +748,31 @@ export function buildPagedMediaCss(
       .doc-backcover.has-backcover-image.backcover-overlay-dark-fade .backcover-bg-overlay {
         background-color: rgba(15, 23, 42, 0.82);
       }
-      .doc-backcover.has-backcover-image.backcover-overlay-none .backcover-bg-overlay {
+      .doc-backcover.has-backcover-image.backcover-overlay-none .backcover-bg-overlay,
+      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-bg-overlay {
         display: none;
       }
       .doc-backcover.has-backcover-image .backcover-inner {
         position: absolute;
         z-index: 2;
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-inner,
+      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-inner {
+        border-top: 1pt solid var(--doc-border);
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-title,
+      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-title {
+        color: var(--doc-primary);
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-divider,
+      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-divider {
+        background-color: var(--doc-accent);
+      }
+      .doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-text,
+      .doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-meta,
+      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-text,
+      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-meta {
+        color: var(--doc-muted);
       }
       .doc-backcover.has-backcover-image.backcover-overlay-dark-fade .backcover-inner,
       .doc-backcover.has-backcover-image.backcover-overlay-none .backcover-inner {
@@ -2248,29 +2267,36 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
         padding-top: 5mm;
         max-width: 65%;
       }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-title {
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-title,
+      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-title {
         color: var(--doc-primary);
       }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-subtitle {
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-subtitle,
+      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-subtitle {
         color: #334155;
         opacity: 1;
       }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-recipient {
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-recipient,
+      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-recipient {
         color: #0f172a;
         opacity: 1;
       }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-author {
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-author,
+      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-author {
         color: #1e293b;
         opacity: 1;
       }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-date {
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-date,
+      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-date {
         color: #475569;
         opacity: 1;
       }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-meta {
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-meta,
+      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-meta {
         border-top: 0.5pt solid rgba(15, 23, 42, 0.16);
       }
-      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-confidential {
+      .doc-cover.has-cover-image.cover-overlay-light-fade .cover-confidential,
+      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-confidential {
         color: #0f172a;
         border-color: rgba(15, 23, 42, 0.55);
         background-color: rgba(255, 255, 255, 0.82);

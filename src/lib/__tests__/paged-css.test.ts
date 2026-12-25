@@ -1006,7 +1006,7 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
     expect(confidentialRule).toContain("flex-shrink: 0;");
 
     const lightFadeMatch = css.match(
-      /\.doc-cover\.has-cover-image\.cover-overlay-light-fade \.cover-confidential \{[\s\S]*?\n      \}/
+      /\.doc-cover\.has-cover-image\.cover-overlay-light-fade \.cover-confidential,\s*\.doc-cover\.has-cover-image\.cover-overlay-none-dark \.cover-confidential \{[\s\S]*?\n      \}/
     );
     expect(lightFadeMatch).not.toBeNull();
     expect(lightFadeMatch![0]).toContain("color: #0f172a;");
@@ -1020,6 +1020,53 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
     expect(darkAndNoneMatch![0]).toContain("color: #ffffff;");
     expect(darkAndNoneMatch![0]).toContain("border-color:");
     expect(darkAndNoneMatch![0]).toContain("background-color:");
+  });
+
+  it("applies light-fade dark text, border, and badge colors to cover-overlay-none-dark and backcover-overlay-none-dark (#292)", () => {
+    const coverCss = buildCoverCss({
+      fullPageHeight: "calc(var(--pagedjs-pagebox-height, 297mm) - 0.5mm)",
+      coverLineBreak: "strict",
+      coverWordBreak: "auto-phrase",
+    });
+
+    expect(coverCss).toContain(
+      ".doc-cover.has-cover-image.cover-overlay-light-fade .cover-title,\n      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-title {\n        color: var(--doc-primary);\n      }"
+    );
+    expect(coverCss).toContain(
+      ".doc-cover.has-cover-image.cover-overlay-light-fade .cover-subtitle,\n      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-subtitle {"
+    );
+    expect(coverCss).toContain(
+      ".doc-cover.has-cover-image.cover-overlay-light-fade .cover-recipient,\n      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-recipient {"
+    );
+    expect(coverCss).toContain(
+      ".doc-cover.has-cover-image.cover-overlay-light-fade .cover-author,\n      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-author {"
+    );
+    expect(coverCss).toContain(
+      ".doc-cover.has-cover-image.cover-overlay-light-fade .cover-date,\n      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-date {"
+    );
+    expect(coverCss).toContain(
+      ".doc-cover.has-cover-image.cover-overlay-light-fade .cover-meta,\n      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-meta {\n        border-top: 0.5pt solid rgba(15, 23, 42, 0.16);\n      }"
+    );
+    expect(coverCss).toContain(
+      ".doc-cover.has-cover-image.cover-overlay-light-fade .cover-confidential,\n      .doc-cover.has-cover-image.cover-overlay-none-dark .cover-confidential {"
+    );
+
+    const fullCss = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+    expect(fullCss).toContain(
+      ".doc-backcover.has-backcover-image.backcover-overlay-none .backcover-bg-overlay,\n      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-bg-overlay {\n        display: none;\n      }"
+    );
+    expect(fullCss).toContain(
+      ".doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-inner,\n      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-inner {\n        border-top: 1pt solid var(--doc-border);\n      }"
+    );
+    expect(fullCss).toContain(
+      ".doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-title,\n      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-title {\n        color: var(--doc-primary);\n      }"
+    );
+    expect(fullCss).toContain(
+      ".doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-divider,\n      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-divider {\n        background-color: var(--doc-accent);\n      }"
+    );
+    expect(fullCss).toContain(
+      ".doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-text,\n      .doc-backcover.has-backcover-image.backcover-overlay-light-fade .backcover-meta,\n      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-text,\n      .doc-backcover.has-backcover-image.backcover-overlay-none-dark .backcover-meta {\n        color: var(--doc-muted);\n      }"
+    );
   });
 
   it("generates TOC CSS switching named page between toc and zone-front", () => {
@@ -1052,9 +1099,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 45784,
+        expectedLength: 47459,
         expectedSha256:
-          "125f9f8174ccfd9cb119f3d99cf56a95836b5f214c53b99036d50de59ebaeb17",
+          "acecf9abab6511bb5de3aa04dcdc04c8391ffa12cf957e03ca53b7e7db04f3b3",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -1069,9 +1116,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 45792,
+        expectedLength: 47467,
         expectedSha256:
-          "28cd66b41b4c97146b018e43db4ce1e6441052402cf9529697a6c040f3b9d4fb",
+          "f9c9db079bee240bfe0290bd3af90ea70f9edf58876a52c84c9f3478dc146a75",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -1088,9 +1135,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 46005,
+        expectedLength: 47680,
         expectedSha256:
-          "d37d412d9859442eab1ccfa68477fa03b4f51904a6f7209ef77325f7b0c2bfee",
+          "07e0c66f6837b438370db5540f9afa5c92f5a59bc34d4eb94f089a8cec48ee23",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1106,9 +1153,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 45812,
+        expectedLength: 47487,
         expectedSha256:
-          "b08aff86f4fbce1e03809cd6c490bbf17d7487b0d0830619191db4773d64ed53",
+          "252f8ef0d0f2f3424bf2fa024ac7a1dec5389fc077bab817e4bba6db18289522",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1121,9 +1168,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 45803,
+        expectedLength: 47478,
         expectedSha256:
-          "6e73ae668242dd7601c60efde3589984bb540a52fcce6a9aae271cec7917ec5f",
+          "c5a56f442a363db06788707204fb9f3d6a09b7278121e365cf117d2f9b9a04d8",
       },
     ];
 

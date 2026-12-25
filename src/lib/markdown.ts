@@ -1939,7 +1939,12 @@ function buildCoverHtml(
         </div>`
       : "";
 
-  const overlayMode = fm.cover_overlay || "light-fade";
+  const overlayMode: CoverOverlayMode =
+    fm.cover_overlay === "dark-fade" ||
+    fm.cover_overlay === "none" ||
+    fm.cover_overlay === "none-dark"
+      ? fm.cover_overlay
+      : "light-fade";
   const overlayGradient =
     overlayMode === "light-fade"
       ? "linear-gradient(90deg, rgba(255,255,255,0.94) 0%, rgba(255,255,255,0.84) 46%, rgba(255,255,255,0.22) 76%, rgba(255,255,255,0) 100%)"
@@ -2060,7 +2065,9 @@ function buildBackCoverHtml(
     .join("<br />");
 
   const overlayMode: CoverOverlayMode =
-    fm.cover_overlay === "dark-fade" || fm.cover_overlay === "none"
+    fm.cover_overlay === "dark-fade" ||
+    fm.cover_overlay === "none" ||
+    fm.cover_overlay === "none-dark"
       ? fm.cover_overlay
       : "light-fade";
   const overlayColor =
