@@ -15,6 +15,8 @@ export interface ColumnWidthPreset {
   widths: number[];
 }
 
+export type TableColumnAlignment = "left" | "center" | "right";
+
 export interface MarkdownTableContext {
   headers: string[];
   columnCount: number;
@@ -26,6 +28,8 @@ export interface MarkdownTableContext {
   directiveLine: number | null;
   /** Normalized integer percentage widths summing to 100, or null when automatic */
   widths: number[] | null;
+  /** Column text alignments parsed from the GFM delimiter row (default "left") */
+  alignments: TableColumnAlignment[];
 }
 
 export interface TextRangeEdit {
@@ -370,8 +374,10 @@ export function updateSingleColumnWidth(
   return next;
 }
 
+const QUOTE_INDENT_PREFIX_REGEX = /^([ \t]*(?:>[ \t]*)*)/;
+
 function splitMarkdownTableRow(line: string): string[] | null {
-  const trimmed = line.trim();
+  const trimmed = line.replace(QUOTE_INDENT_PREFIX_REGEX, "").trim();
   if (!trimmed || !trimmed.includes("|")) return null;
 
   let body = trimmed;
@@ -399,14 +405,26 @@ function splitMarkdownTableRow(line: string): string[] | null {
   return cells.length > 0 ? cells : null;
 }
 
-function isDelimiterRow(line: string, expectedCols: number): boolean {
+function parseDelimiterAlignments(
+  line: string,
+  expectedCols: number
+): TableColumnAlignment[] | null {
   const cells = splitMarkdownTableRow(line);
-  if (!cells || cells.length !== expectedCols) return false;
-  return cells.every((cell) => DELIMITER_CELL_REGEX.test(cell));
+  if (!cells || cells.length !== expectedCols) return null;
+  const alignments: TableColumnAlignment[] = [];
+  for (const cell of cells) {
+    if (!DELIMITER_CELL_REGEX.test(cell)) return null;
+    const startsColon = cell.startsWith(":");
+    const endsColon = cell.endsWith(":");
+    if (startsColon && endsColon) alignments.push("center");
+    else if (endsColon) alignments.push("right");
+    else alignments.push("left");
+  }
+  return alignments;
 }
 
 function isTableBodyRow(line: string): boolean {
-  const trimmed = line.trim();
+  const trimmed = line.replace(QUOTE_INDENT_PREFIX_REGEX, "").trim();
   if (!trimmed) return false;
   if (FENCE_LINE_REGEX.test(trimmed)) return false;
   if (/^#{1,6}\s/.test(trimmed)) return false;
@@ -505,7 +523,8 @@ export function detectTableAtCursorLine(
     const headerText = slice(header);
     const headerCells = FENCE_LINE_REGEX.test(headerText) ? null : splitMarkdownTableRow(headerText);
     const delim = headerCells && headerCells.length >= 2 ? stepLine(markdown, header, 1) : null;
-    if (!headerCells || !delim || !isDelimiterRow(slice(delim), headerCells.length)) continue;
+    const alignments = headerCells && delim ? parseDelimiterAlignments(slice(delim), headerCells.length) : null;
+    if (!headerCells || !delim || !alignments) continue;
     if (!fm) {
       fm = { endLine: 0, endOffset: 0 };
       const first = getLineRange(markdown, 1);
@@ -525,7 +544,7 @@ export function detectTableAtCursorLine(
     const dirMatch = probe && probe.lineNumber > fm.endLine ? slice(probe).match(COL_WIDTHS_LINE_REGEX) : null;
     if (probe && dirMatch) { directiveLine = probe.lineNumber; widths = resolveTableColumnWidths(dirMatch[1], headerCells.length); }
     if (cursorLine >= (directiveLine ?? tableStartLine) && cursorLine <= tableEndLine) {
-      return { headers: headerCells.map((cell, idx) => cleanHeaderLabel(cell, idx)), columnCount: headerCells.length, tableStartLine, tableEndLine, directiveLine, widths };
+      return { headers: headerCells.map((cell, idx) => cleanHeaderLabel(cell, idx)), columnCount: headerCells.length, tableStartLine, tableEndLine, directiveLine, widths, alignments };
     }
   }
   return null;
@@ -594,5 +613,58 @@ export function computeColWidthsDirectiveEdit(
     from: tableStart.from,
     to: tableStart.from,
     insert: `${directiveText}${eol}`,
+  };
+}
+
+function formatAlignmentDelimiter(alignment: TableColumnAlignment): string {
+  switch (alignment) {
+    case "center":
+      return ":---:";
+    case "right":
+      return "---:";
+    default:
+      return ":---";
+  }
+}
+
+/**
+ * Computes a single atomic `{ from, to, insert }` edit to rewrite the GFM table
+ * delimiter row (`tableStartLine + 1`) with `nextAlignments`, preserving leading
+ * indentation, blockquote prefixes (`> `), and outer pipe presence.
+ */
+export function computeTableAlignmentEdit(
+  markdown: string,
+  context: MarkdownTableContext,
+  nextAlignments: TableColumnAlignment[]
+): TextRangeEdit | null {
+  if (
+    context.columnCount < 1 ||
+    nextAlignments.length !== context.columnCount
+  ) {
+    return null;
+  }
+
+  const lineOffsets = getLineOffsets(markdown);
+  const target = lineOffsets[context.tableStartLine];
+  if (!target) return null;
+
+  const rawLine = markdown.slice(target.from, target.to);
+  if (!parseDelimiterAlignments(rawLine, context.columnCount)) {
+    return null;
+  }
+
+  const prefixMatch = rawLine.match(QUOTE_INDENT_PREFIX_REGEX);
+  const prefix = prefixMatch ? prefixMatch[1] : "";
+  const body = rawLine.slice(prefix.length).trim();
+  const hasLeadingPipe = body.startsWith("|");
+  const hasTrailingPipe = body.endsWith("|") && !body.endsWith("\\|");
+
+  const tokens = nextAlignments.map(formatAlignmentDelimiter).join(" | ");
+  const formattedBody = `${hasLeadingPipe ? "| " : ""}${tokens}${hasTrailingPipe ? " |" : ""}`;
+
+  return {
+    from: target.from,
+    to: target.to,
+    insert: `${prefix}${formattedBody}`,
   };
 }

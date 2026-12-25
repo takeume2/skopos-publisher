@@ -15,8 +15,11 @@ import {
 import { findEmbeddedBase64Images, type Base64AssetReplacement } from "@/lib/extract-base64-images";
 import {
   computeColWidthsDirectiveEdit,
+  computeTableAlignmentEdit,
   detectTableAtCursorLine,
   type MarkdownTableContext,
+  type TableColumnAlignment,
+  type TextRangeEdit,
 } from "@/lib/table-col-widths";
 import { FormatSnippet, FormatToolbar } from "./FormatToolbar";
 import { useI18n } from "./I18nProvider";
@@ -62,9 +65,9 @@ const CursorPositionDisplay = React.memo(function CursorPositionDisplay({ ref }:
 });
 function isTableContextEqual(a: MarkdownTableContext | null, b: MarkdownTableContext | null): boolean {
   if (a === b) return true;
-  if (!a || !b || a.tableStartLine !== b.tableStartLine || a.tableEndLine !== b.tableEndLine || a.directiveLine !== b.directiveLine || a.columnCount !== b.columnCount || a.headers.length !== b.headers.length) return false;
+  if (!a || !b || a.tableStartLine !== b.tableStartLine || a.tableEndLine !== b.tableEndLine || a.directiveLine !== b.directiveLine || a.columnCount !== b.columnCount || a.headers.length !== b.headers.length || a.alignments.length !== b.alignments.length) return false;
   const aw = a.widths, bw = b.widths;
-  return a.headers.every((h, i) => h === b.headers[i]) && (aw === bw || (aw !== null && bw !== null && aw.length === bw.length && aw.every((w, i) => w === bw[i])));
+  return a.headers.every((h, i) => h === b.headers[i]) && a.alignments.every((al, i) => al === b.alignments[i]) && (aw === bw || (aw !== null && bw !== null && aw.length === bw.length && aw.every((w, i) => w === bw[i])));
 }
 
 export const EDITOR_SCAN_DEBOUNCE_MS = 350;
@@ -145,14 +148,16 @@ export const EditorPane = React.memo(function EditorPane({
     }
   }, [activeTableContext, isColWidthsOpen]);
 
-  const applyTableColWidths = useCallback(
-    (nextWidths: number[] | null) => {
-      if (!activeTableContext) return;
-      const edit = computeColWidthsDirectiveEdit(
-        value,
-        activeTableContext,
-        nextWidths
-      );
+  const getCurrentEditorDocText = useCallback(() => {
+    const doc = editorRef.current?.view?.state?.doc;
+    const hasCustomToString =
+      typeof doc?.toString === "function" &&
+      doc.toString !== Object.prototype.toString;
+    return hasCustomToString ? doc.toString() : valueRef.current;
+  }, []);
+
+  const dispatchTableEdit = useCallback(
+    (edit: TextRangeEdit | null) => {
       if (!edit) return;
 
       const view = editorRef.current?.view;
@@ -163,11 +168,39 @@ export const EditorPane = React.memo(function EditorPane({
         return;
       }
 
+      const base = valueRef.current;
       const nextDoc =
-        value.slice(0, edit.from) + edit.insert + value.slice(edit.to);
+        base.slice(0, edit.from) + edit.insert + base.slice(edit.to);
+      valueRef.current = nextDoc;
       onChange(nextDoc);
     },
-    [activeTableContext, onChange, value]
+    [onChange]
+  );
+
+  const applyTableColWidths = useCallback(
+    (nextWidths: number[] | null) => {
+      if (!activeTableContext) return;
+      const edit = computeColWidthsDirectiveEdit(
+        getCurrentEditorDocText(),
+        activeTableContext,
+        nextWidths
+      );
+      dispatchTableEdit(edit);
+    },
+    [activeTableContext, dispatchTableEdit, getCurrentEditorDocText]
+  );
+
+  const applyTableAlignments = useCallback(
+    (nextAlignments: TableColumnAlignment[]) => {
+      if (!activeTableContext) return;
+      const edit = computeTableAlignmentEdit(
+        getCurrentEditorDocText(),
+        activeTableContext,
+        nextAlignments
+      );
+      dispatchTableEdit(edit);
+    },
+    [activeTableContext, dispatchTableEdit, getCurrentEditorDocText]
   );
 
   const handleCloseColWidths = useCallback(() => {
@@ -589,6 +622,7 @@ export const EditorPane = React.memo(function EditorPane({
             <TableColWidthsPopover
               tableContext={activeTableContext}
               onApply={(widths) => applyTableColWidths(widths)}
+              onApplyAlignments={(alignments) => applyTableAlignments(alignments)}
               onResetAuto={() => applyTableColWidths(null)}
               onClose={handleCloseColWidths}
             />
