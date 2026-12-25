@@ -58,6 +58,10 @@ import {
   type DocumentZoneKind,
 } from "./document-zones";
 import { hasExplicitDocumentZones } from "./page-numbering";
+import type {
+  CoverBackgroundCompositeInput,
+  CoverOverlayFadeMode,
+} from "./docx/cover";
 
 type CalloutType =
   | "note"
@@ -1889,10 +1893,104 @@ function formatSingleLineTitle(title: string): string {
     .replace(/\s*(?:\\n|\r?\n|<br\s*\/?>)\s*/gi, "");
 }
 
-function buildCoverHtml(
+export interface CoverHtmlOptions {
+  preCompositedOverlay?: boolean;
+}
+
+export interface PreCompositedCoverImages {
+  cover?: string;
+  backCover?: string;
+}
+
+export type CoverImageDataUrlCompositor = (
+  input: CoverBackgroundCompositeInput
+) => Promise<string | null>;
+
+const COVER_PAGE_DIMENSIONS_PX: Record<string, readonly [number, number]> = {
+  a4: [794, 1123], a3: [1123, 1587], a5: [559, 794],
+  b5: [688, 971], b4: [971, 1376], letter: [816, 1056], legal: [816, 1344],
+};
+
+function resolveCoverPagePx(fm: DocumentFrontmatter): { widthPx: number; heightPx: number } {
+  const [w, h] = COVER_PAGE_DIMENSIONS_PX[String(fm.page_size || "A4").trim().toLowerCase()] ?? [794, 1123];
+  return fm.orientation === "landscape" ? { widthPx: h, heightPx: w } : { widthPx: w, heightPx: h };
+}
+
+function resolvePreCompositedRasterUrl(url: string | null | undefined): string {
+  if (typeof url !== "string") return "";
+  const sanitized = sanitizeImageUrl(url);
+  return sanitized && SAFE_RASTER_DATA_URI_REGEX.test(sanitized) ? sanitized : "";
+}
+
+function encodeBytesToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+async function defaultCoverImageCompositor(
+  input: CoverBackgroundCompositeInput
+): Promise<string | null> {
+  if (typeof document === "undefined" || typeof Image === "undefined") return null;
+  try {
+    const { compositeCoverBackgroundInBrowser } = await import("./docx/cover");
+    const result = await compositeCoverBackgroundInBrowser(input);
+    if (!result || !(result.data instanceof Uint8Array) || result.data.length === 0) return null;
+    const mime = result.type === "jpg" ? "image/jpeg" : "image/png";
+    return `data:${mime};base64,${encodeBytesToBase64(result.data)}`;
+  } catch {
+    return null;
+  }
+}
+
+export async function preCompositeCoverImages(
+  fm: DocumentFrontmatter,
+  assets: Record<string, string> = {},
+  compositor: CoverImageDataUrlCompositor = defaultCoverImageCompositor
+): Promise<PreCompositedCoverImages> {
+  const overlayMode: CoverOverlayMode =
+    fm.cover_overlay === "dark-fade" || fm.cover_overlay === "none" || fm.cover_overlay === "none-dark"
+      ? fm.cover_overlay
+      : "light-fade";
+  if (overlayMode === "none" || overlayMode === "none-dark") return {};
+
+  const fadeMode: CoverOverlayFadeMode = overlayMode;
+  const { widthPx, heightPx } = resolveCoverPagePx(fm);
+  const result: PreCompositedCoverImages = {};
+  const resolveTarget = (enabled: boolean, src: string): string | null =>
+    enabled && src.trim() ? resolvePreCompositedRasterUrl(resolveAssetSrc(src, assets)) || null : null;
+
+  const targets: Array<["cover" | "back-cover", string]> = [];
+  const coverUrl = resolveTarget(fm.cover, fm.cover_image);
+  const backCoverUrl = resolveTarget(fm.back_cover, fm.back_cover_image);
+  if (coverUrl) targets.push(["cover", coverUrl]);
+  if (backCoverUrl) targets.push(["back-cover", backCoverUrl]);
+
+  await Promise.all(
+    targets.map(async ([kind, dataUrl]) => {
+      try {
+        const composited = resolvePreCompositedRasterUrl(
+          await compositor({ kind, dataUrl, overlayMode: fadeMode, widthPx, heightPx })
+        );
+        if (composited) result[kind === "cover" ? "cover" : "backCover"] = composited;
+      } catch {
+        // #293: 合成失敗時は既存の CSS オーバーレイへフォールバックする
+      }
+    })
+  );
+  return result;
+}
+
+export function buildCoverHtml(
   fm: DocumentFrontmatter,
   logoSrc: string,
-  coverImageSrc: string
+  coverImageSrc: string,
+  options: CoverHtmlOptions = {}
 ): string {
   if (!fm.cover) return "";
 
@@ -1953,7 +2051,7 @@ function buildCoverHtml(
         : "";
 
   const overlayHtml =
-    coverImageSrc && overlayGradient
+    coverImageSrc && overlayGradient && !options.preCompositedOverlay
       ? `<div class="cover-bg-overlay" style="position:absolute;top:0;left:0;width:100%;height:100%;background:${overlayGradient};z-index:1;pointer-events:none;"></div>`
       : "";
 
@@ -2053,9 +2151,10 @@ function buildTocHtml(
   `;
 }
 
-function buildBackCoverHtml(
+export function buildBackCoverHtml(
   fm: DocumentFrontmatter,
-  backCoverImageSrc: string
+  backCoverImageSrc: string,
+  options: CoverHtmlOptions = {}
 ): string {
   if (!fm.back_cover) return "";
 
@@ -2078,7 +2177,7 @@ function buildBackCoverHtml(
         : "";
 
   const overlayHtml =
-    backCoverImageSrc && overlayColor
+    backCoverImageSrc && overlayColor && !options.preCompositedOverlay
       ? `<div class="backcover-bg-overlay" style="position:absolute;top:0;left:0;width:100%;height:100%;background-color:${overlayColor};z-index:1;pointer-events:none;"></div>`
       : "";
 
@@ -2985,6 +3084,7 @@ function rehypeTableColWidths() {
 
 export interface CompileMarkdownOptions {
   locale?: Locale;
+  preCompositedCoverImages?: PreCompositedCoverImages;
 }
 
 export async function compileMarkdownToHtml(
@@ -3050,19 +3150,19 @@ export async function compileMarkdownToHtml(
   }
 
   const logoSrc = resolveLogoUrl(frontmatter.logo, assets);
-  const coverImageSrc = frontmatter.cover_image
-    ? resolveAssetSrc(frontmatter.cover_image, assets)
-    : "";
-  const backCoverImageSrc = frontmatter.back_cover_image
-    ? resolveAssetSrc(frontmatter.back_cover_image, assets)
-    : "";
+  const rawCoverSrc = frontmatter.cover_image ? resolveAssetSrc(frontmatter.cover_image, assets) : "";
+  const rawBackCoverSrc = frontmatter.back_cover_image ? resolveAssetSrc(frontmatter.back_cover_image, assets) : "";
+  const isFadeOverlay = frontmatter.cover_overlay !== "none" && frontmatter.cover_overlay !== "none-dark";
+  const preCoverSrc = rawCoverSrc && isFadeOverlay ? resolvePreCompositedRasterUrl(options.preCompositedCoverImages?.cover) : "";
+  const preBackCoverSrc = rawBackCoverSrc && isFadeOverlay ? resolvePreCompositedRasterUrl(options.preCompositedCoverImages?.backCover) : "";
 
-  const coverHtml = buildCoverHtml(frontmatter, logoSrc, coverImageSrc).trim();
+  const coverHtml = buildCoverHtml(frontmatter, logoSrc, preCoverSrc || rawCoverSrc, {
+    preCompositedOverlay: Boolean(preCoverSrc),
+  }).trim();
   const tocHtml = buildTocHtml(frontmatter, tocEntries, docLang, hasZones).trim();
-  const backCoverHtml = buildBackCoverHtml(
-    frontmatter,
-    backCoverImageSrc
-  ).trim();
+  const backCoverHtml = buildBackCoverHtml(frontmatter, preBackCoverSrc || rawBackCoverSrc, {
+    preCompositedOverlay: Boolean(preBackCoverSrc),
+  }).trim();
 
   const fullHtml = `<article lang="${docLang}" class="doc-root theme-${frontmatter.theme} heading-hl-${frontmatter.heading_highlight} heading-num-${frontmatter.heading_numbering}">${coverHtml}${tocHtml}<main class="doc-body">${bodyHtml}</main>${backCoverHtml}</article>`;
 

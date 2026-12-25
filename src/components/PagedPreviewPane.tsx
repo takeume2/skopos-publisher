@@ -25,7 +25,13 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { isFileDragEvent } from "@/lib/editor-drop";
-import { compileMarkdownToHtml, resolveAssetSrc } from "@/lib/markdown";
+import { parseMarkdownDocument } from "@/lib/frontmatter";
+import {
+  compileMarkdownToHtml,
+  preCompositeCoverImages,
+  resolveAssetSrc,
+  type PreCompositedCoverImages,
+} from "@/lib/markdown";
 import {
   buildPagedMediaCss,
   buildPreviewPageVisibilityCss,
@@ -1067,6 +1073,56 @@ function extractDroppedFiles(dataTransfer: DataTransfer | null): File[] {
   return [];
 }
 
+interface CachedCoverComposite {
+  src: string;
+  overlayMode: string;
+  pageSize: string;
+  orientation: string;
+  dataUrl: string;
+}
+
+interface CoverCompositeCache {
+  cover: CachedCoverComposite | null;
+  backCover: CachedCoverComposite | null;
+}
+
+async function resolvePreviewCoverComposites(
+  fm: DocumentFrontmatter,
+  assets: Record<string, string>,
+  cache: CoverCompositeCache
+): Promise<PreCompositedCoverImages> {
+  const overlayMode =
+    fm.cover_overlay === "dark-fade" || fm.cover_overlay === "none" || fm.cover_overlay === "none-dark"
+      ? fm.cover_overlay
+      : "light-fade";
+  if (overlayMode === "none" || overlayMode === "none-dark") return {};
+
+  const pageSize = String(fm.page_size || "A4");
+  const orientation = String(fm.orientation || "portrait");
+  const coverSrc = fm.cover && fm.cover_image.trim() ? resolveAssetSrc(fm.cover_image, assets) : "";
+  const backCoverSrc = fm.back_cover && fm.back_cover_image.trim() ? resolveAssetSrc(fm.back_cover_image, assets) : "";
+  const hit = (entry: CachedCoverComposite | null, src: string) =>
+    Boolean(entry && src && entry.src === src && entry.overlayMode === overlayMode && entry.pageSize === pageSize && entry.orientation === orientation);
+
+  const result: PreCompositedCoverImages = {};
+  const needCover = Boolean(coverSrc) && !hit(cache.cover, coverSrc);
+  const needBackCover = Boolean(backCoverSrc) && !hit(cache.backCover, backCoverSrc);
+  if (coverSrc && !needCover && cache.cover) result.cover = cache.cover.dataUrl;
+  if (backCoverSrc && !needBackCover && cache.backCover) result.backCover = cache.backCover.dataUrl;
+  if (!needCover && !needBackCover) return result;
+
+  const rendered = await preCompositeCoverImages({ ...fm, cover: needCover, back_cover: needBackCover }, assets);
+  if (needCover && rendered.cover) {
+    cache.cover = { src: coverSrc, overlayMode, pageSize, orientation, dataUrl: rendered.cover };
+    result.cover = rendered.cover;
+  }
+  if (needBackCover && rendered.backCover) {
+    cache.backCover = { src: backCoverSrc, overlayMode, pageSize, orientation, dataUrl: rendered.backCover };
+    result.backCover = rendered.backCover;
+  }
+  return result;
+}
+
 export const PagedPreviewPane = React.memo(function PagedPreviewPane({
   ref,
   documentId,
@@ -1121,6 +1177,10 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
   };
   const dragDepthRef = useRef<number>(0);
   const activeDropTargetRef = useRef<HTMLElement | null>(null);
+  const coverCompositeCacheRef = useRef<CoverCompositeCache>({
+    cover: null,
+    backCover: null,
+  });
   const renderIdRef = useRef(0);
 
   useEffect(() => {
@@ -1183,6 +1243,7 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
   const cleanupPagedStyles = useCallback(() => {
     committedSnapshotRef.current = null;
     inFlightRenderRef.current = null;
+    coverCompositeCacheRef.current = { cover: null, backCover: null };
     lastRenderDurationMsRef.current = 0;
     activeOverrideStyleRef.current?.remove();
     activeOverrideStyleRef.current = null;
@@ -1275,8 +1336,22 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
 
           const renderStartMs = performance.now();
 
+          const { frontmatter: parsedFm } = parseMarkdownDocument(
+            sourceMarkdown,
+            { fallbackLang: locale }
+          );
+          const preCompositedCoverImages = await resolvePreviewCoverComposites(
+            parsedFm,
+            assets,
+            coverCompositeCacheRef.current
+          );
+          if (currentRenderId !== renderIdRef.current) {
+            return { ok: false, cancelled: true };
+          }
+
           const compiled = await compileMarkdownToHtml(sourceMarkdown, assets, {
             locale,
+            preCompositedCoverImages,
           });
           await yieldToMain();
 
@@ -1286,12 +1361,14 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
 
           const fm = compiled.frontmatter;
           const resolvedLogo = fm.logo ? resolveAssetSrc(fm.logo, assets) : "";
-          const resolvedCover = fm.cover_image
-            ? resolveAssetSrc(fm.cover_image, assets)
-            : "";
-          const resolvedBackCover = fm.back_cover_image
-            ? resolveAssetSrc(fm.back_cover_image, assets)
-            : "";
+          const resolvedCover =
+            preCompositedCoverImages.cover ||
+            (fm.cover_image ? resolveAssetSrc(fm.cover_image, assets) : "");
+          const resolvedBackCover =
+            preCompositedCoverImages.backCover ||
+            (fm.back_cover_image
+              ? resolveAssetSrc(fm.back_cover_image, assets)
+              : "");
 
           const cssText = buildPagedMediaCss(fm, {
             logoUrl: resolvedLogo || undefined,
@@ -1553,6 +1630,7 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
     frontmatter.confidential_label,
     frontmatter.recipient,
     frontmatter.cover_image,
+    frontmatter.cover_overlay,
     frontmatter.back_cover_image,
     frontmatter.frontmatter_page_number,
     frontmatter.page_number_mode,

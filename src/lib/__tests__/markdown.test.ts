@@ -4,7 +4,10 @@ import {
   serializeFrontmatter,
 } from "@/lib/frontmatter";
 import {
+  buildBackCoverHtml,
+  buildCoverHtml,
   compileMarkdownToHtml,
+  preCompositeCoverImages,
   resolveAssetSrc,
   sanitizeImageUrl,
 } from "@/lib/markdown";
@@ -1554,5 +1557,255 @@ ${overlayLine}
     expect(darkCompiled.html).toContain("backcover-overlay-dark-fade");
     expect(darkCompiled.html).toContain("cover-bg-overlay");
     expect(darkCompiled.html).toContain("backcover-bg-overlay");
+  });
+
+  it("omits CSS gradient overlay elements while keeping overlay theme classes when pre-composited cover/back-cover images are provided (#293)", async () => {
+    const rawPng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const compositedCoverPng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const compositedBackPng =
+      "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+
+    const buildMd = (overlay: string) => `---
+title: "事前合成オーバーレイ検証"
+cover: true
+toc: false
+back_cover: true
+cover_image: "asset:cover.png"
+back_cover_image: "asset:back.png"
+cover_overlay: "${overlay}"
+---
+
+# 本文
+`;
+
+    // buildCoverHtml / buildBackCoverHtml 直接検証（light-fade / dark-fade）
+    const lightFm = parseMarkdownDocument(buildMd("light-fade")).frontmatter;
+    const coverPre = buildCoverHtml(lightFm, "", compositedCoverPng, {
+      preCompositedOverlay: true,
+    });
+    expect(coverPre).toContain(
+      'class="doc-cover has-cover-image cover-overlay-light-fade"'
+    );
+    expect(coverPre).toContain(
+      `<img class="cover-bg-img" src="${compositedCoverPng}"`
+    );
+    expect(coverPre).not.toContain("cover-bg-overlay");
+    expect(coverPre).not.toContain("linear-gradient");
+
+    const backPre = buildBackCoverHtml(lightFm, compositedBackPng, {
+      preCompositedOverlay: true,
+    });
+    expect(backPre).toContain(
+      'class="doc-backcover has-backcover-image backcover-overlay-light-fade"'
+    );
+    expect(backPre).toContain(
+      `<img class="backcover-bg-img" src="${compositedBackPng}"`
+    );
+    expect(backPre).not.toContain("backcover-bg-overlay");
+
+    // 事前合成未指定時は既存の CSS linear-gradient オーバーレイを維持
+    const coverDefault = buildCoverHtml(lightFm, "", rawPng);
+    expect(coverDefault).toContain("cover-bg-overlay");
+    expect(coverDefault).toContain("linear-gradient(90deg, rgba(255,255,255,0.94)");
+    const backDefault = buildBackCoverHtml(lightFm, rawPng);
+    expect(backDefault).toContain("backcover-bg-overlay");
+    expect(backDefault).toContain("rgba(255,255,255,0.82)");
+
+    // dark-fade でも配色クラス維持 + overlay 省略
+    const darkFm = parseMarkdownDocument(buildMd("dark-fade")).frontmatter;
+    const darkCoverPre = buildCoverHtml(darkFm, "", compositedCoverPng, {
+      preCompositedOverlay: true,
+    });
+    expect(darkCoverPre).toContain(
+      'class="doc-cover has-cover-image cover-overlay-dark-fade"'
+    );
+    expect(darkCoverPre).not.toContain("cover-bg-overlay");
+    expect(darkCoverPre).not.toContain("linear-gradient");
+
+    // compileMarkdownToHtml 経由: assets 非破壊 & overlay 省略 & クラス維持
+    const assets: Record<string, string> = {
+      "asset:cover.png": rawPng,
+      "asset:back.png": rawPng,
+    };
+    const assetsBefore = { ...assets };
+    const compiledPre = await compileMarkdownToHtml(buildMd("light-fade"), assets, {
+      preCompositedCoverImages: {
+        cover: compositedCoverPng,
+        backCover: compositedBackPng,
+      },
+    });
+    expect(assets).toEqual(assetsBefore);
+    expect(compiledPre.html).toContain("cover-overlay-light-fade");
+    expect(compiledPre.html).toContain("backcover-overlay-light-fade");
+    expect(compiledPre.html).toContain(`src="${compositedCoverPng}"`);
+    expect(compiledPre.html).toContain(`src="${compositedBackPng}"`);
+    expect(compiledPre.html).not.toContain("cover-bg-overlay");
+    expect(compiledPre.html).not.toContain("backcover-bg-overlay");
+    expect(compiledPre.html).not.toContain("linear-gradient");
+
+    // 不正な URL が渡された場合は既存画像 + CSS オーバーレイへ安全フォールバック
+    const compiledInvalid = await compileMarkdownToHtml(
+      buildMd("light-fade"),
+      assets,
+      {
+        preCompositedCoverImages: {
+          cover: "javascript:alert(1)",
+          backCover: "https://evil.example/cover.png",
+        },
+      }
+    );
+    expect(compiledInvalid.html).toContain(`src="${rawPng}"`);
+    expect(compiledInvalid.html).toContain("cover-bg-overlay");
+    expect(compiledInvalid.html).toContain("backcover-bg-overlay");
+    expect(compiledInvalid.html).toContain("linear-gradient");
+    expect(compiledInvalid.html).not.toContain("javascript:");
+    expect(compiledInvalid.html).not.toContain("evil.example");
+
+    // none / none-dark のときは preCompositedCoverImages を無視して元画像を維持
+    for (const skipMode of ["none", "none-dark"] as const) {
+      const compiledSkip = await compileMarkdownToHtml(
+        buildMd(skipMode),
+        assets,
+        {
+          preCompositedCoverImages: {
+            cover: compositedCoverPng,
+            backCover: compositedBackPng,
+          },
+        }
+      );
+      expect(compiledSkip.html).toContain(`src="${rawPng}"`);
+      expect(compiledSkip.html).not.toContain(compositedCoverPng);
+      expect(compiledSkip.html).not.toContain(compositedBackPng);
+      expect(compiledSkip.html).not.toContain("cover-bg-overlay");
+      expect(compiledSkip.html).not.toContain("backcover-bg-overlay");
+    }
+  });
+
+  it("preCompositeCoverImages skips none/none-dark and external URLs, preserves assets, and falls back safely on failure or Node environment (#293)", async () => {
+    const rawPng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const compositedPng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    const assets: Record<string, string> = {
+      "asset:cover.png": rawPng,
+      "asset:back.png": rawPng,
+    };
+    const assetsSnapshot = { ...assets };
+
+    const makeFm = (extra: string) =>
+      parseMarkdownDocument(`---
+title: "合成ヘルパー検証"
+cover: true
+back_cover: true
+cover_image: "asset:cover.png"
+back_cover_image: "asset:back.png"
+${extra}
+---
+`).frontmatter;
+
+    // light-fade + landscape: compositor が表紙・裏表紙それぞれ呼ばれ、assets は非破壊
+    const calls: Array<{
+      kind: string;
+      overlayMode: string;
+      widthPx: number;
+      heightPx: number;
+    }> = [];
+    const okResult = await preCompositeCoverImages(
+      makeFm('cover_overlay: "light-fade"\npage_size: "A4"\norientation: "landscape"'),
+      assets,
+      async (input) => {
+        calls.push({
+          kind: input.kind,
+          overlayMode: input.overlayMode,
+          widthPx: input.widthPx,
+          heightPx: input.heightPx,
+        });
+        return compositedPng;
+      }
+    );
+    expect(okResult).toEqual({
+      cover: compositedPng,
+      backCover: compositedPng,
+    });
+    expect(calls).toEqual([
+      { kind: "cover", overlayMode: "light-fade", widthPx: 1123, heightPx: 794 },
+      { kind: "back-cover", overlayMode: "light-fade", widthPx: 1123, heightPx: 794 },
+    ]);
+    expect(assets).toEqual(assetsSnapshot);
+
+    // none / none-dark は事前合成をスキップ
+    let skippedCalls = 0;
+    for (const mode of ["none", "none-dark"] as const) {
+      const res = await preCompositeCoverImages(
+        makeFm(`cover_overlay: "${mode}"`),
+        assets,
+        async () => {
+          skippedCalls += 1;
+          return compositedPng;
+        }
+      );
+      expect(res).toEqual({});
+    }
+    expect(skippedCalls).toBe(0);
+
+    // 外部 URL は Canvas taint 回避のためスキップ
+    let externalCalls = 0;
+    const externalFm = parseMarkdownDocument(`---
+title: "外部URL"
+cover: true
+back_cover: false
+cover_image: "https://example.com/cover.png"
+cover_overlay: "light-fade"
+---
+`).frontmatter;
+    const externalRes = await preCompositeCoverImages(
+      externalFm,
+      {},
+      async () => {
+        externalCalls += 1;
+        return compositedPng;
+      }
+    );
+    expect(externalRes).toEqual({});
+    expect(externalCalls).toBe(0);
+
+    // 合成失敗（例外・null・Node 非 Canvas 環境）時は空オブジェクトを返し CSS フォールバックを維持
+    const thrownRes = await preCompositeCoverImages(
+      makeFm('cover_overlay: "dark-fade"'),
+      assets,
+      async () => {
+        throw new Error("canvas tainted");
+      }
+    );
+    expect(thrownRes).toEqual({});
+
+    const nodeDefaultRes = await preCompositeCoverImages(
+      makeFm('cover_overlay: "light-fade"'),
+      assets
+    );
+    expect(nodeDefaultRes).toEqual({});
+
+    const fallbackCompiled = await compileMarkdownToHtml(
+      `---
+title: "フォールバック検証"
+cover: true
+back_cover: true
+cover_image: "asset:cover.png"
+back_cover_image: "asset:back.png"
+cover_overlay: "dark-fade"
+---
+
+# 本文
+`,
+      assets,
+      { preCompositedCoverImages: thrownRes }
+    );
+    expect(fallbackCompiled.html).toContain("cover-bg-overlay");
+    expect(fallbackCompiled.html).toContain("backcover-bg-overlay");
+    expect(fallbackCompiled.html).toContain("linear-gradient");
+    expect(fallbackCompiled.html).toContain(`src="${rawPng}"`);
   });
 });
