@@ -1,4 +1,4 @@
-export type BadgeCandidateReason = "cell" | "label" | "bold" | "quote";
+export type BadgeCandidateReason = "cell" | "label" | "bold" | "quote" | "bracket";
 
 export interface BadgeCandidate {
   start: number;
@@ -23,7 +23,7 @@ const OFFICIAL_BADGE_LABELS: readonly string[] = [
 
 const CANONICAL_BADGE_MAP = new Map(OFFICIAL_BADGE_LABELS.map((l) => [l.toLowerCase(), l]));
 const AMBIGUOUS_JA_KEYWORDS = new Set(["高", "中", "低"]);
-const REASON_PRIORITY: Record<BadgeCandidateReason, number> = { cell: 0, label: 1, bold: 2, quote: 3 };
+const REASON_PRIORITY: Record<BadgeCandidateReason, number> = { cell: 0, label: 1, bold: 2, quote: 3, bracket: 4 };
 const MAX_SNIPPET_RADIUS = 40;
 
 const SORTED_KEYWORDS_PATTERN = [...OFFICIAL_BADGE_LABELS]
@@ -41,6 +41,7 @@ const LABEL_REGEX = new RegExp(
 );
 const BOLD_REGEX = new RegExp(`(?<!\\*)\\*\\*(${SORTED_KEYWORDS_PATTERN})\\*\\*(?!\\*)`, "gi");
 const QUOTE_REGEX = new RegExp(`「(${SORTED_KEYWORDS_PATTERN})」`, "gi");
+const BRACKET_REGEX = new RegExp(`\\[(${SORTED_KEYWORDS_PATTERN})\\]|【(${SORTED_KEYWORDS_PATTERN})】`, "gi");
 const TABLE_DELIMITER_REGEX =
   /^[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*)*\|?|:?-{1,}:?[ \t]*(?:\|[ \t]*:?-{1,}:?[ \t]*)+\|?)[ \t]*$/;
 const EN_WORD_CONT_REGEX = /[A-Za-z0-9_-]/;
@@ -309,25 +310,46 @@ function detectTableCellCandidates(lines: LineInfo[], blockExcluded: TextRange[]
   return results;
 }
 
+function isExcludedBracketMatch(lineText: string, start: number, end: number): boolean {
+  if (isEscaped(lineText, start)) return true;
+  const prevChar = start > 0 ? lineText[start - 1] : "";
+  const nextChar = end < lineText.length ? lineText[end] : "";
+  if (lineText[start] === "[") {
+    return (
+      prevChar === "[" ||
+      prevChar === "!" ||
+      prevChar === "]" ||
+      nextChar === "]" ||
+      nextChar === "(" ||
+      nextChar === "[" ||
+      nextChar === ":"
+    );
+  }
+  return prevChar === "【" || nextChar === "】";
+}
+
 function detectRegexCandidates(
   lines: LineInfo[],
   excluded: TextRange[],
   regex: RegExp,
-  reason: "label" | "bold" | "quote",
+  reason: "label" | "bold" | "quote" | "bracket",
 ): RawCandidate[] {
   const results: RawCandidate[] = [];
   const isLabel = reason === "label";
+  const allowAmbiguousJa = isLabel || reason === "bracket";
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     regex.lastIndex = 0;
     for (let m: RegExpExecArray | null; (m = regex.exec(line.text)) !== null; ) {
-      const rawKw = m[1];
-      const canonical = resolveOfficialKeyword(rawKw, isLabel);
+      const rawKw = m[1] ?? m[2];
+      if (!rawKw) continue;
+      const canonical = resolveOfficialKeyword(rawKw, allowAmbiguousJa);
       if (!canonical) continue;
       if (isLabel) {
         const nextChar = line.text[m.index + m[0].length] ?? "";
         if (nextChar && (/[A-Za-z]/.test(rawKw) ? EN_WORD_CONT_REGEX : JA_WORD_CONT_REGEX).test(nextChar)) continue;
       }
+      if (reason === "bracket" && isExcludedBracketMatch(line.text, m.index, m.index + m[0].length)) continue;
       const absStart = line.start + (isLabel ? m.index + m[0].length - rawKw.length : m.index);
       const absEnd = line.start + m.index + m[0].length;
       if (!overlapsRange(absStart, absEnd, excluded)) {
@@ -355,6 +377,7 @@ export function detectBadgeCandidates(markdown: string): BadgeCandidate[] {
     ...detectRegexCandidates(lines, excluded, LABEL_REGEX, "label"),
     ...detectRegexCandidates(lines, excluded, BOLD_REGEX, "bold"),
     ...detectRegexCandidates(lines, excluded, QUOTE_REGEX, "quote"),
+    ...detectRegexCandidates(lines, excluded, BRACKET_REGEX, "bracket"),
   ];
   raw.sort((a, b) => REASON_PRIORITY[a.reason] - REASON_PRIORITY[b.reason] || a.start - b.start);
   const accepted: RawCandidate[] = [];
