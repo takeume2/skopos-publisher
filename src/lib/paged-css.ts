@@ -2370,13 +2370,13 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
     .cover-confidential {
       margin-left: auto;
       font-family: var(--doc-font-heading);
-      font-size: 8.5pt;
+      font-size: 11pt;
       font-weight: 700;
       line-height: 1.2;
       letter-spacing: 0.08em;
-      padding: 1.2mm 3.5mm;
+      padding: 1.8mm 4.5mm;
       color: var(--doc-cover-text);
-      border: 0.75pt solid currentColor;
+      border: 1pt solid currentColor;
       border-radius: 1.5mm;
       white-space: nowrap;
       flex-shrink: 0;
