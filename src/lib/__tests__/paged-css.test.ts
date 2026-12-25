@@ -1069,6 +1069,26 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
     );
   });
 
+  it("sets explicit height and auto width on .cover-logo img so viewBox-only SVGs render reliably (#291)", () => {
+    const coverCss = buildCoverCss({
+      fullPageHeight: "calc(var(--pagedjs-pagebox-height, 297mm) - 0.5mm)",
+      coverLineBreak: "strict",
+      coverWordBreak: "auto-phrase",
+    });
+
+    const logoImgMatch = coverCss.match(
+      /\n    \.cover-logo img \{[\s\S]*?\n    \}/
+    );
+    expect(logoImgMatch).not.toBeNull();
+    const logoImgRule = logoImgMatch![0];
+    expect(logoImgRule).toContain("display: block;");
+    expect(logoImgRule).toContain("height: 18mm;");
+    expect(logoImgRule).toContain("width: auto;");
+    expect(logoImgRule).toContain("max-height: 18mm;");
+    expect(logoImgRule).toContain("max-width: 60mm;");
+    expect(logoImgRule).toContain("object-fit: contain;");
+  });
+
   it("generates TOC CSS switching named page between toc and zone-front", () => {
     const defaultTocCss = buildTocCss(false);
     expect(defaultTocCss).toContain(".doc-toc {\n      page: toc;");
@@ -1099,9 +1119,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47459,
+        expectedLength: 47520,
         expectedSha256:
-          "acecf9abab6511bb5de3aa04dcdc04c8391ffa12cf957e03ca53b7e7db04f3b3",
+          "a55c8759edcb23cc69debd07441502cd25c925fc50f3c7361e0cd0b114194d6a",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -1116,9 +1136,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47467,
+        expectedLength: 47528,
         expectedSha256:
-          "f9c9db079bee240bfe0290bd3af90ea70f9edf58876a52c84c9f3478dc146a75",
+          "62214b8a892973cdea0955994b6db7685e2ec1db6eb8226a1c98f05738fc1084",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -1135,9 +1155,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 47680,
+        expectedLength: 47741,
         expectedSha256:
-          "07e0c66f6837b438370db5540f9afa5c92f5a59bc34d4eb94f089a8cec48ee23",
+          "b2eac6688f07a7a0e42f4bb1a619e78ad85de970f8834bc78568486fb22eeaa8",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1153,9 +1173,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47487,
+        expectedLength: 47548,
         expectedSha256:
-          "252f8ef0d0f2f3424bf2fa024ac7a1dec5389fc077bab817e4bba6db18289522",
+          "6cabdc82a2010dc30e40e69be88b54c51e3421e001f2ad1603ff43f30ab9f019",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1168,9 +1188,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 47478,
+        expectedLength: 47539,
         expectedSha256:
-          "c5a56f442a363db06788707204fb9f3d6a09b7278121e365cf117d2f9b9a04d8",
+          "bbe7cbd9a907cd13e5c420d06a0f067309d2125e25625cbf7a5cd1d19cebe76a",
       },
     ];
 
