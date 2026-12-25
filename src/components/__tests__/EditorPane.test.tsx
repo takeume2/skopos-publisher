@@ -606,9 +606,131 @@ describe("EditorPane file drop restriction (#30) & drop position (#40)", () => {
     });
     expect(screen.getByRole("dialog", { name: "テーブル列幅の調整" })).toBeTruthy();
 
-    // 「完了」ボタンで閉じ、エディタへフォーカスを戻す
+    // 「完了」ボタンは撤去されており、右上 × ボタンで閉じてエディタへフォーカスを戻す (#297)
+    expect(screen.queryByRole("button", { name: "完了" })).toBeNull();
     mockFocus.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "完了" }));
+    fireEvent.click(screen.getByRole("button", { name: "列幅調整を閉じる" }));
+    expect(screen.queryByRole("dialog", { name: "テーブル列幅の調整" })).toBeNull();
+    expect(mockFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("edits column alignments live even in auto-width mode, keeps alignments on reset-auto, reverts both widths and alignments, and closes via Escape (#297)", () => {
+    const initialLines = [
+      "# レポート",
+      "",
+      "| ID | 項目名 | 説明 |",
+      "| --- | :---: | ---: |",
+      "| 1 | 認証 | 詳細 |",
+    ];
+    mockDocLines = initialLines;
+
+    const { rerender } = render(
+      <EditorPane
+        value={initialLines.join("\n")}
+        onChange={vi.fn()}
+        jumpRequest={{ line: 4, requestId: 1 }}
+      />
+    );
+    mockDispatch.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: "列幅" }));
+    expect(screen.getByRole("dialog", { name: "テーブル列幅の調整" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "完了" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "元に戻す" })).toBeNull();
+
+    // 初期の選択状態（aria-pressed）を確認
+    expect(
+      screen.getByRole("button", { name: "IDを左揃え" }).getAttribute("aria-pressed")
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "項目名を中央揃え" }).getAttribute("aria-pressed")
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "説明を右揃え" }).getAttribute("aria-pressed")
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "IDを右揃え" }).getAttribute("aria-pressed")
+    ).toBe("false");
+
+    // 列幅「自動」のまま ID 列を右揃えへ変更 → 区切り行のみ原子的に更新される
+    fireEvent.click(screen.getByRole("button", { name: "IDを右揃え" }));
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    const delimOffset = "# レポート\n\n| ID | 項目名 | 説明 |\n".length;
+    expect(mockDispatch.mock.calls[0][0].changes).toEqual({
+      from: delimOffset,
+      to: delimOffset + "| --- | :---: | ---: |".length,
+      insert: "| ---: | :---: | ---: |",
+    });
+
+    // アライメントのみ変更された状態で「元に戻す」が有効化される
+    const alignedOnlyLines = [
+      "# レポート",
+      "",
+      "| ID | 項目名 | 説明 |",
+      "| ---: | :---: | ---: |",
+      "| 1 | 認証 | 詳細 |",
+    ];
+    mockDocLines = alignedOnlyLines;
+    rerender(
+      <EditorPane
+        value={alignedOnlyLines.join("\n")}
+        onChange={vi.fn()}
+        jumpRequest={{ line: 4, requestId: 1 }}
+      />
+    );
+    expect(screen.getByRole("button", { name: "元に戻す" })).toBeTruthy();
+
+    // 列幅も変更した状態から「自動に戻す」を押すと列幅ディレクティブのみ削除されアライメントは維持される
+    const bothModifiedLines = [
+      "# レポート",
+      "",
+      "<!-- col-widths: 15, 30, 55 -->",
+      "| ID | 項目名 | 説明 |",
+      "| ---: | :---: | ---: |",
+      "| 1 | 認証 | 詳細 |",
+    ];
+    mockDocLines = bothModifiedLines;
+    rerender(
+      <EditorPane
+        value={bothModifiedLines.join("\n")}
+        onChange={vi.fn()}
+        jumpRequest={{ line: 4, requestId: 1 }}
+      />
+    );
+
+    mockDispatch.mockClear();
+    const tableStartOffset = "# レポート\n\n".length;
+    fireEvent.click(screen.getByRole("button", { name: "自動に戻す" }));
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(mockDispatch.mock.calls[0][0].changes).toEqual({
+      from: tableStartOffset,
+      to: tableStartOffset + "<!-- col-widths: 15, 30, 55 -->\n".length,
+      insert: "",
+    });
+    expect(
+      screen.getByRole("button", { name: "IDを右揃え" }).getAttribute("aria-pressed")
+    ).toBe("true");
+
+    // 「元に戻す」で列幅・アライメントの双方を初期状態へ戻す
+    mockDispatch.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "元に戻す" }));
+    expect(mockDispatch).toHaveBeenCalledTimes(2);
+    const modDelimOffset =
+      "# レポート\n\n<!-- col-widths: 15, 30, 55 -->\n| ID | 項目名 | 説明 |\n".length;
+    expect(mockDispatch.mock.calls[0][0].changes).toEqual({
+      from: modDelimOffset,
+      to: modDelimOffset + "| ---: | :---: | ---: |".length,
+      insert: "| :--- | :---: | ---: |",
+    });
+    expect(mockDispatch.mock.calls[1][0].changes).toEqual({
+      from: tableStartOffset,
+      to: tableStartOffset + "<!-- col-widths: 15, 30, 55 -->\n".length,
+      insert: "",
+    });
+
+    // Escape キーで閉じ、エディタへフォーカスを戻す
+    mockFocus.mockClear();
+    fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "テーブル列幅の調整" })).toBeNull();
     expect(mockFocus).toHaveBeenCalledTimes(1);
   });

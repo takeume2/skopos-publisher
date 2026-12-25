@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RotateCcw, Undo2, X } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, RotateCcw, Undo2, X } from "lucide-react";
 import {
   adjustAdjacentColumnWidths,
   buildColumnWidthPresets,
@@ -10,12 +10,14 @@ import {
   MIN_COLUMN_WIDTH_PERCENT,
   updateSingleColumnWidth,
   type MarkdownTableContext,
+  type TableColumnAlignment,
 } from "@/lib/table-col-widths";
 import { useI18n } from "./I18nProvider";
 
 interface TableColWidthsPopoverProps {
   tableContext: MarkdownTableContext;
   onApply: (widths: number[]) => void;
+  onApplyAlignments: (alignments: TableColumnAlignment[]) => void;
   onResetAuto: () => void;
   onClose: () => void;
 }
@@ -23,15 +25,30 @@ interface TableColWidthsPopoverProps {
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
 
+const ALIGNMENT_OPTIONS: ReadonlyArray<{
+  value: TableColumnAlignment;
+  Icon: typeof AlignLeft;
+  labelKey: "alignLeft" | "alignCenter" | "alignRight";
+}> = [
+  { value: "left", Icon: AlignLeft, labelKey: "alignLeft" },
+  { value: "center", Icon: AlignCenter, labelKey: "alignCenter" },
+  { value: "right", Icon: AlignRight, labelKey: "alignRight" },
+];
+
 function areWidthsEqual(a: number[] | null, b: number[] | null): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
   return a.every((v, i) => v === b[i]);
 }
 
+function areAlignmentsEqual(a: TableColumnAlignment[], b: TableColumnAlignment[]): boolean {
+  return a === b || (a.length === b.length && a.every((v, i) => v === b[i]));
+}
+
 export function TableColWidthsPopover({
   tableContext,
   onApply,
+  onApplyAlignments,
   onResetAuto,
   onClose,
 }: TableColWidthsPopoverProps) {
@@ -48,9 +65,14 @@ export function TableColWidthsPopover({
   const draftWidthsRef = useRef<number[]>(draftWidths);
   draftWidthsRef.current = draftWidths;
 
+  const [draftAlignments, setDraftAlignments] = useState<TableColumnAlignment[]>(() => [...tableContext.alignments]);
+  const draftAlignmentsRef = useRef<TableColumnAlignment[]>(draftAlignments);
+  draftAlignmentsRef.current = draftAlignments;
+
   const initialSnapshotRef = useRef<number[] | null>(
     tableContext.widths ? [...tableContext.widths] : null
   );
+  const initialAlignmentsSnapshotRef = useRef<TableColumnAlignment[]>([...tableContext.alignments]);
   const barRef = useRef<HTMLDivElement>(null);
   const inputDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
@@ -65,6 +87,10 @@ export function TableColWidthsPopover({
   useEffect(() => {
     setDraftWidths(initialWidths);
   }, [initialWidths]);
+
+  useEffect(() => {
+    setDraftAlignments([...tableContext.alignments]);
+  }, [tableContext.alignments]);
 
   useEffect(() => {
     return () => {
@@ -95,6 +121,19 @@ export function TableColWidthsPopover({
     [cancelPendingInputCommit, onApply]
   );
 
+  const handleAlignmentChange = useCallback(
+    (colIndex: number, alignment: TableColumnAlignment) => {
+      const current = draftAlignmentsRef.current;
+      if (colIndex < 0 || colIndex >= current.length) return;
+      const next = [...current];
+      next[colIndex] = alignment;
+      setDraftAlignments(next);
+      draftAlignmentsRef.current = next;
+      onApplyAlignments(next);
+    },
+    [onApplyAlignments]
+  );
+
   const handleResetToAuto = useCallback(() => {
     cancelPendingInputCommit();
     const equal = buildEqualColumnWidths(tableContext.columnCount);
@@ -104,13 +143,18 @@ export function TableColWidthsPopover({
   }, [cancelPendingInputCommit, onResetAuto, tableContext.columnCount]);
 
   const handleRevertInitial = useCallback(() => {
-    const snapshot = initialSnapshotRef.current;
-    if (snapshot === null) {
-      handleResetToAuto();
-    } else {
-      commitWidths([...snapshot]);
+    if (!areAlignmentsEqual(tableContext.alignments, initialAlignmentsSnapshotRef.current)) {
+      const initialAlignments = [...initialAlignmentsSnapshotRef.current];
+      setDraftAlignments(initialAlignments);
+      draftAlignmentsRef.current = initialAlignments;
+      onApplyAlignments(initialAlignments);
     }
-  }, [commitWidths, handleResetToAuto]);
+    if (!areWidthsEqual(tableContext.widths, initialSnapshotRef.current)) {
+      const snapshot = initialSnapshotRef.current;
+      if (snapshot === null) handleResetToAuto();
+      else commitWidths([...snapshot]);
+    }
+  }, [commitWidths, handleResetToAuto, onApplyAlignments, tableContext.alignments, tableContext.widths]);
 
   const presets = useMemo(
     () => buildColumnWidthPresets(tableContext.columnCount, locale),
@@ -224,10 +268,12 @@ export function TableColWidthsPopover({
   }, [onApply]);
 
   const directivePreview = formatColWidthsDirective(draftWidths);
-  const canRevertInitial = !areWidthsEqual(
-    tableContext.widths,
-    initialSnapshotRef.current
-  );
+  const canRevertInitial =
+    !areWidthsEqual(tableContext.widths, initialSnapshotRef.current) ||
+    !areAlignmentsEqual(
+      tableContext.alignments,
+      initialAlignmentsSnapshotRef.current
+    );
 
   return (
     <div
@@ -345,8 +391,9 @@ export function TableColWidthsPopover({
           const label =
             tableContext.headers[idx] ??
             format(tw.colFallback, { index: idx + 1 });
+          const currentAlignment = draftAlignments[idx] ?? tableContext.alignments[idx] ?? "left";
           return (
-            <label
+            <div
               key={idx}
               className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950/70 px-2 py-1 text-[10px] text-slate-300"
             >
@@ -371,7 +418,30 @@ export function TableColWidthsPopover({
                 className="w-11 rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-right font-mono text-[11px] tabular-nums text-white focus:border-sky-500 focus:outline-none"
               />
               <span className="text-slate-500">%</span>
-            </label>
+              <div
+                role="group"
+                aria-label={format(tw.alignGroupAria, { label })}
+                className="ml-0.5 inline-flex items-center overflow-hidden rounded border border-slate-700 bg-slate-900"
+              >
+                {ALIGNMENT_OPTIONS.map(({ value, Icon, labelKey }) => {
+                  const alignLabel = tw[labelKey];
+                  const isActive = currentAlignment === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-label={format(tw.alignButtonAria, { label, alignment: alignLabel })}
+                      aria-pressed={isActive}
+                      title={alignLabel}
+                      onClick={() => handleAlignmentChange(idx, value)}
+                      className={`p-1 transition ${FOCUS_RING} ${isActive ? "bg-sky-600/80 text-white" : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"}`}
+                    >
+                      <Icon className="h-3 w-3" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           );
         })}
       </div>
@@ -381,8 +451,8 @@ export function TableColWidthsPopover({
         <code className="max-w-full truncate rounded bg-slate-950 px-2 py-1 font-mono text-[10px] text-sky-300">
           {directivePreview}
         </code>
-        <div className="ml-auto flex items-center gap-2">
-          {canRevertInitial && (
+        {canRevertInitial && (
+          <div className="ml-auto flex items-center gap-2">
             <button
               type="button"
               onClick={handleRevertInitial}
@@ -391,15 +461,8 @@ export function TableColWidthsPopover({
               <Undo2 className="h-3 w-3" />
               <span>{tw.revertButton}</span>
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className={`rounded-md bg-sky-600 px-3 py-1 text-xs font-semibold text-white transition hover:bg-sky-500 ${FOCUS_RING}`}
-          >
-            {dict.common.done}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

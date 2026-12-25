@@ -316,6 +316,11 @@ export const EN_DICTIONARY: LocaleDictionary = {
     presetNarrowRight: "Narrow Right",
     presetWideCenter: "Wide Center",
     widthInputAria: "Width of {label} (%)",
+    alignLeft: "Align left",
+    alignCenter: "Align center",
+    alignRight: "Align right",
+    alignGroupAria: "Alignment for {label}",
+    alignButtonAria: "{alignment} {label}",
     revertButton: "Revert",
   },
   preview: {

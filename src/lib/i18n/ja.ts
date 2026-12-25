@@ -314,6 +314,11 @@ export const JA_DICTIONARY: LocaleDictionary = {
     presetNarrowRight: "右を狭く",
     presetWideCenter: "中央を広く",
     widthInputAria: "{label}の幅(%)",
+    alignLeft: "左揃え",
+    alignCenter: "中央揃え",
+    alignRight: "右揃え",
+    alignGroupAria: "{label}の揃え",
+    alignButtonAria: "{label}を{alignment}",
     revertButton: "元に戻す",
   },
   preview: {

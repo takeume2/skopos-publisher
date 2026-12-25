@@ -3,6 +3,7 @@ import {
   adjustAdjacentColumnWidths,
   buildColumnWidthPresets,
   computeColWidthsDirectiveEdit,
+  computeTableAlignmentEdit,
   detectTableAtCursorLine,
   formatColWidthsDirective,
   normalizeColumnWidths,
@@ -95,6 +96,7 @@ describe("table-col-widths utilities (#62)", () => {
       tableEndLine: 14,
       directiveLine: 11,
       widths: [15, 30, 55],
+      alignments: ["left", "left", "left"],
     });
     expect(detectTableAtCursorLine(md, 11)?.tableStartLine).toBe(12);
   });
@@ -137,5 +139,116 @@ describe("table-col-widths utilities (#62)", () => {
       deleteEdit.insert +
       afterUpdate.slice(deleteEdit.to);
     expect(afterDelete).toBe(baseMd);
+  });
+
+  it("extracts column alignments from delimiter rows and treats unspecified dashes as left (#297)", () => {
+    const md = [
+      "| A | B | C | D |",
+      "| --- | :--- | :---: | ---: |",
+      "| 1 | 2 | 3 | 4 |",
+    ].join("\n");
+
+    const ctx = detectTableAtCursorLine(md, 3);
+    expect(ctx?.alignments).toEqual(["left", "left", "center", "right"]);
+
+    const shortMd = [
+      "A | B | C",
+      "- | :-: | -:",
+      "1 | 2 | 3",
+    ].join("\n");
+    expect(detectTableAtCursorLine(shortMd, 1)?.alignments).toEqual([
+      "left",
+      "center",
+      "right",
+    ]);
+
+    const quotedMd = [
+      "> | 項目 | 数値 |",
+      "> | :--- | ---: |",
+      "> | テスト | 100 |",
+    ].join("\n");
+    expect(detectTableAtCursorLine(quotedMd, 2)?.alignments).toEqual([
+      "left",
+      "right",
+    ]);
+  });
+
+  it("computes atomic delimiter alignment edits while preserving indent, blockquote prefix, outer pipes, and EOL (#297)", () => {
+    const standardMd = [
+      "# 表",
+      "",
+      "| ID | 項目 | 数値 |",
+      "| --- | :---: | ---: |",
+      "| 1 | A | 100 |",
+    ].join("\n");
+    const stdCtx = detectTableAtCursorLine(standardMd, 3)!;
+    const stdEdit = computeTableAlignmentEdit(standardMd, stdCtx, [
+      "right",
+      "left",
+      "center",
+    ])!;
+    const afterStd =
+      standardMd.slice(0, stdEdit.from) +
+      stdEdit.insert +
+      standardMd.slice(stdEdit.to);
+    expect(afterStd).toBe(
+      [
+        "# 表",
+        "",
+        "| ID | 項目 | 数値 |",
+        "| ---: | :--- | :---: |",
+        "| 1 | A | 100 |",
+      ].join("\n")
+    );
+
+    // Indented + blockquote prefix
+    const quotedMd = [
+      "  > | 項目 | 数値 |",
+      "  > | --- | --- |",
+      "  > | A | 1 |",
+    ].join("\n");
+    const quotedCtx = detectTableAtCursorLine(quotedMd, 1)!;
+    const quotedEdit = computeTableAlignmentEdit(quotedMd, quotedCtx, [
+      "center",
+      "right",
+    ])!;
+    expect(quotedEdit.insert).toBe("  > | :---: | ---: |");
+
+    // No outer pipes + CRLF
+    const noPipeMd = "A | B | C\r\n--- | --- | ---\r\n1 | 2 | 3";
+    const noPipeCtx = detectTableAtCursorLine(noPipeMd, 1)!;
+    const noPipeEdit = computeTableAlignmentEdit(noPipeMd, noPipeCtx, [
+      "left",
+      "center",
+      "right",
+    ])!;
+    const afterNoPipe =
+      noPipeMd.slice(0, noPipeEdit.from) +
+      noPipeEdit.insert +
+      noPipeMd.slice(noPipeEdit.to);
+    expect(afterNoPipe).toBe("A | B | C\r\n:--- | :---: | ---:\r\n1 | 2 | 3");
+
+    // Partial outer pipes
+    const leftPipeOnly = "| A | B\n| --- | ---\n| 1 | 2";
+    const leftCtx = detectTableAtCursorLine(leftPipeOnly, 1)!;
+    expect(
+      computeTableAlignmentEdit(leftPipeOnly, leftCtx, ["left", "right"])?.insert
+    ).toBe("| :--- | ---:");
+
+    const rightPipeOnly = "A | B |\n--- | --- |\n1 | 2 |";
+    const rightCtx = detectTableAtCursorLine(rightPipeOnly, 1)!;
+    expect(
+      computeTableAlignmentEdit(rightPipeOnly, rightCtx, ["center", "right"])?.insert
+    ).toBe(":---: | ---: |");
+
+    // Mismatched column count or invalid delimiter returns null
+    expect(computeTableAlignmentEdit(standardMd, stdCtx, ["left", "right"])).toBeNull();
+    expect(
+      computeTableAlignmentEdit("not a table\nstill not", stdCtx, [
+        "left",
+        "center",
+        "right",
+      ])
+    ).toBeNull();
   });
 });

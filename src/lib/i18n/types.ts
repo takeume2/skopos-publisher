@@ -305,6 +305,11 @@ export interface LocaleDictionary {
     presetNarrowRight: string;
     presetWideCenter: string;
     widthInputAria: string;
+    alignLeft: string;
+    alignCenter: string;
+    alignRight: string;
+    alignGroupAria: string;
+    alignButtonAria: string;
     revertButton: string;
   };
   preview: {
