@@ -87,6 +87,7 @@ export interface LocaleDictionary {
     outlineZoneMainRemoveLabel: string;
     outlineZoneBackSetLabel: string;
     outlineZoneBackRemoveLabel: string;
+    outlineZoneDragHint: string;
     addSharedAsset: string;
     sharedAssetHint: string;
     sharedAssetEmpty: string;

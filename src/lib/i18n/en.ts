@@ -90,6 +90,7 @@ export const EN_DICTIONARY: LocaleDictionary = {
     outlineZoneMainRemoveLabel: 'Remove main matter boundary before "{text}"',
     outlineZoneBackSetLabel: 'Start back matter before "{text}" (<!-- backmatter -->)',
     outlineZoneBackRemoveLabel: 'Remove back matter boundary before "{text}"',
+    outlineZoneDragHint: "Drag onto a heading to set or move (drop at edge to clear)",
     addSharedAsset: "Add Shared Image",
     sharedAssetHint:
       "Shared images can be reused across all documents. Use the buttons below to apply to the current document.",
