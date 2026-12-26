@@ -280,6 +280,23 @@ dialog.mdpub-dialog::backdrop {
   transition: transform 160ms ease;
 }
 
+.mdpub-settings-details[open] > .mdpub-settings-summary {
+  border-bottom-color: #334155;
+  border-left-color: #38bdf8;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.mdpub-settings-details[open] > .mdpub-settings-summary .mdpub-settings-icon {
+  color: #38bdf8;
+}
+
+.mdpub-settings-details[open][data-confidential-active="true"]
+  > .mdpub-settings-summary
+  .mdpub-settings-icon {
+  color: #fbbf24;
+}
+
 .mdpub-settings-details[open] > .mdpub-settings-summary .mdpub-details-chevron {
   transform: rotate(90deg);
 }

@@ -141,7 +141,9 @@ describe("DocumentSettingsDrawer export section (#10, #263, #264)", () => {
     ]);
 
     const summaries = detailsList.map(
-      (el) => el.querySelector("summary")?.textContent?.trim() ?? ""
+      (el) =>
+        el.querySelector("summary .mdpub-settings-title")?.textContent?.trim() ??
+        ""
     );
     expect(summaries).toEqual([
       "基本・用紙設定",
@@ -173,5 +175,129 @@ describe("DocumentSettingsDrawer export section (#10, #263, #264)", () => {
     expect(
       textareas.every((el) => el.classList.contains("mdpub-auto-textarea"))
     ).toBe(true);
+  });
+
+  it("renders card separation, opaque sticky summaries, scroll-pt-12, current-value badges, and subgroup headings (#307)", () => {
+    const baseProps = {
+      isOpen: true,
+      onClose: vi.fn(),
+      assets: {},
+      skipPrintHeaderFooterNotice: false,
+      onChangeSkipPrintHeaderFooterNotice: vi.fn(),
+      onChangeFrontmatter: vi.fn(),
+      onSaveAsset: vi.fn().mockResolvedValue(undefined),
+      onRemoveAsset: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const { container, rerender } = render(
+      <DocumentSettingsDrawer
+        {...baseProps}
+        frontmatter={DEFAULT_FRONTMATTER}
+      />
+    );
+
+    const scrollContainer = container.querySelector(".overflow-y-auto")!;
+    expect(scrollContainer.classList.contains("bg-slate-950")).toBe(true);
+    expect(scrollContainer.classList.contains("p-2.5")).toBe(true);
+    expect(scrollContainer.classList.contains("space-y-2.5")).toBe(true);
+    expect(scrollContainer.classList.contains("scroll-pt-12")).toBe(true);
+    expect(scrollContainer.classList.contains("divide-y")).toBe(false);
+
+    const detailsList = Array.from(
+      container.querySelectorAll<HTMLDetailsElement>(
+        "details.mdpub-settings-details"
+      )
+    );
+    expect(detailsList).toHaveLength(5);
+
+    for (const details of detailsList) {
+      expect(details.classList.contains("rounded-lg")).toBe(true);
+      expect(details.classList.contains("border-slate-800")).toBe(true);
+      expect(details.classList.contains("bg-slate-900")).toBe(true);
+      expect(details.classList.contains("open:border-slate-700")).toBe(true);
+      expect(details.classList.contains("overflow-hidden")).toBe(false);
+
+      const summary = details.querySelector("summary.mdpub-settings-summary")!;
+      expect(summary.classList.contains("sticky")).toBe(true);
+      expect(summary.classList.contains("top-0")).toBe(true);
+      expect(summary.classList.contains("z-10")).toBe(true);
+      expect(summary.classList.contains("bg-slate-800")).toBe(true);
+      expect(summary.classList.contains("border-b")).toBe(true);
+      expect(summary.classList.contains("border-transparent")).toBe(true);
+      expect(summary.className).not.toMatch(/backdrop-blur/);
+      expect(
+        summary.querySelectorAll("button, a, input, select, textarea")
+      ).toHaveLength(0);
+
+      const icon = summary.querySelector(".mdpub-settings-icon")!;
+      expect(icon.classList.contains("text-slate-400")).toBe(true);
+    }
+
+    // Default current-value mini badges
+    expect(screen.getByTestId("settings-badge-basic").textContent).toBe("A4");
+    expect(
+      screen.getByTestId("settings-badge-pageStructure").textContent
+    ).toBe("表紙・目次・裏表紙");
+    expect(screen.getByTestId("settings-badge-theme").textContent).toBe(
+      "Business"
+    );
+    const confBadge = screen.getByTestId("settings-badge-confidential");
+    expect(confBadge.textContent).toBe("なし");
+    expect(confBadge.classList.contains("text-slate-300")).toBe(true);
+    expect(screen.getByTestId("settings-badge-filename").textContent).toBe(
+      "注意喚起 ON"
+    );
+
+    // Subgroup headings inside sectionTheme and sectionPageStructure
+    const pageStructureSection = detailsList[1];
+    const themeSection = detailsList[2];
+    expect(
+      Array.from(pageStructureSection.querySelectorAll("h4")).map((el) =>
+        el.textContent?.trim()
+      )
+    ).toEqual(["表紙", "目次", "裏表紙", "ロゴ"]);
+    expect(
+      Array.from(themeSection.querySelectorAll("h4")).map((el) =>
+        el.textContent?.trim()
+      )
+    ).toEqual(["テーマ", "配色", "フォント"]);
+
+    // Badges and confidential active marker update reactively
+    rerender(
+      <DocumentSettingsDrawer
+        {...baseProps}
+        skipPrintHeaderFooterNotice={true}
+        frontmatter={{
+          ...DEFAULT_FRONTMATTER,
+          page_size: "B5",
+          orientation: "landscape",
+          theme: "technical",
+          confidential_mode: "strict",
+          cover: true,
+          toc: false,
+          back_cover: true,
+          logo: "asset:shared_logo_1",
+        }}
+      />
+    );
+
+    expect(screen.getByTestId("settings-badge-basic").textContent).toBe(
+      "B5 横"
+    );
+    expect(
+      screen.getByTestId("settings-badge-pageStructure").textContent
+    ).toBe("表紙・裏表紙・ロゴ");
+    expect(screen.getByTestId("settings-badge-theme").textContent).toBe(
+      "Technical"
+    );
+    const activeConfBadge = screen.getByTestId("settings-badge-confidential");
+    expect(activeConfBadge.textContent).toBe("厳格");
+    expect(activeConfBadge.classList.contains("text-amber-300")).toBe(true);
+    expect(
+      activeConfBadge.closest("details")?.getAttribute("data-confidential-active")
+    ).toBe("true");
+    expect(screen.getByTestId("settings-badge-filename").textContent).toBe(
+      "注意スキップ"
+    );
   });
 });

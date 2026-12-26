@@ -69,6 +69,57 @@ const SETTINGS_SECTION_ORDER: readonly SettingsSectionId[] = [
   "filename",
 ];
 
+const DETAILS_CARD_CLASS =
+  "mdpub-settings-details rounded-lg border border-slate-800 bg-slate-900 open:border-slate-700";
+
+const SUMMARY_BAR_CLASS =
+  "mdpub-settings-summary sticky top-0 z-10 flex cursor-pointer select-none items-center justify-between gap-2 rounded-lg border-b border-l-2 border-transparent bg-slate-800 px-3 py-2.5 font-semibold text-slate-100 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400";
+
+const SECTION_ICON_CLASS = "mdpub-settings-icon h-3.5 w-3.5 shrink-0 text-slate-400";
+
+const SUBGROUP_HEADING_CLASS = "text-[11px] font-medium text-slate-400";
+
+const SUBGROUP_DIVIDER_HEADING_CLASS =
+  "border-t border-slate-800 pt-2.5 text-[11px] font-medium text-slate-400";
+
+interface SettingsSectionSummaryProps {
+  icon: React.ReactNode;
+  title: string;
+  badge: string;
+  badgeTone?: "neutral" | "amber";
+  badgeTestId: string;
+}
+
+function SettingsSectionSummary({
+  icon,
+  title,
+  badge,
+  badgeTone = "neutral",
+  badgeTestId,
+}: SettingsSectionSummaryProps) {
+  return (
+    <summary className={SUMMARY_BAR_CLASS}>
+      <span className="flex min-w-0 items-center gap-2">
+        {icon}
+        <span className="mdpub-settings-title truncate">{title}</span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        <span
+          data-testid={badgeTestId}
+          className={`max-w-[110px] truncate rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+            badgeTone === "amber"
+              ? "border-amber-600 bg-amber-950 text-amber-300"
+              : "border-slate-700 bg-slate-900 text-slate-300"
+          }`}
+        >
+          {badge}
+        </span>
+        <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
+      </span>
+    </summary>
+  );
+}
+
 const CONFIDENTIAL_LABEL_PRESETS_JA = [
   "CONFIDENTIAL",
   "社外秘",
@@ -347,6 +398,45 @@ export const DocumentSettingsDrawer = React.memo(
   const displayAccentColor =
     frontmatter.accent_color || activeThemeDefaults.defaultAccent;
 
+  const isJa = locale !== "en";
+  const isConfidentialActive = frontmatter.confidential_mode !== "none";
+  const basicBadge =
+    frontmatter.orientation === "landscape"
+      ? `${frontmatter.page_size} ${isJa ? "横" : "Landscape"}`
+      : frontmatter.page_size;
+  const confidentialBadge =
+    frontmatter.confidential_mode === "strict"
+      ? isJa
+        ? "厳格"
+        : "Strict"
+      : frontmatter.confidential_mode === "standard"
+        ? isJa
+          ? "標準"
+          : "Standard"
+        : isJa
+          ? "なし"
+          : "None";
+  const filenameBadge = skipPrintHeaderFooterNotice
+    ? isJa
+      ? "注意スキップ"
+      : "Notice Off"
+    : isJa
+      ? "注意喚起 ON"
+      : "Notice On";
+  const themeBadge = activeThemeDefaults.name;
+  const pageStructureItems: string[] = [];
+  if (frontmatter.cover) pageStructureItems.push(isJa ? "表紙" : "Cover");
+  if (frontmatter.toc) pageStructureItems.push(isJa ? "目次" : "TOC");
+  if (frontmatter.back_cover)
+    pageStructureItems.push(isJa ? "裏表紙" : "Back");
+  if (frontmatter.logo) pageStructureItems.push(isJa ? "ロゴ" : "Logo");
+  const pageStructureBadge =
+    pageStructureItems.length > 0
+      ? pageStructureItems.join(isJa ? "・" : " / ")
+      : isJa
+        ? "なし"
+        : "None";
+
   return (
     <aside className="no-print flex h-full w-[320px] shrink-0 flex-col border-l border-slate-800 bg-slate-900 text-slate-200">
       <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5">
@@ -364,21 +454,20 @@ export const DocumentSettingsDrawer = React.memo(
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] divide-y divide-slate-800 text-xs">
+      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] space-y-2.5 bg-slate-950 p-2.5 scroll-pt-12 text-xs">
         {(() => {
           const sections: Record<SettingsSectionId, React.ReactNode> = {
             // 1. 基本・用紙設定
             basic: (
-        <details open className="mdpub-settings-details">
-          <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
-            <span className="flex items-center gap-2">
-              <Type className="h-3.5 w-3.5 text-sky-400" />
-              {st.sectionBasic}
-            </span>
-            <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
-          </summary>
+        <details open className={DETAILS_CARD_CLASS}>
+          <SettingsSectionSummary
+            icon={<Type className={SECTION_ICON_CLASS} />}
+            title={st.sectionBasic}
+            badge={basicBadge}
+            badgeTestId="settings-badge-basic"
+          />
 
-          <div className="space-y-3 px-4 pb-4 pt-1">
+          <div className="space-y-3 px-3 pb-3.5 pt-3">
             <div>
               <label className="mb-1 flex items-center justify-between text-[11px] text-slate-400">
                 <span>{st.fieldTitle}</span>
@@ -507,16 +596,19 @@ export const DocumentSettingsDrawer = React.memo(
 
             // 4. 機密表示・透かし設定
             confidential: (
-        <details className="mdpub-settings-details">
-          <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
-            <span className="flex items-center gap-2">
-              <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
-              {st.sectionConfidential}
-            </span>
-            <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
-          </summary>
+        <details
+          className={DETAILS_CARD_CLASS}
+          data-confidential-active={isConfidentialActive ? "true" : undefined}
+        >
+          <SettingsSectionSummary
+            icon={<ShieldAlert className={SECTION_ICON_CLASS} />}
+            title={st.sectionConfidential}
+            badge={confidentialBadge}
+            badgeTone={isConfidentialActive ? "amber" : "neutral"}
+            badgeTestId="settings-badge-confidential"
+          />
 
-          <div className="space-y-3 px-4 pb-4 pt-1">
+          <div className="space-y-3 px-3 pb-3.5 pt-3">
             <div className="space-y-1.5">
               {(
                 [
@@ -607,16 +699,15 @@ export const DocumentSettingsDrawer = React.memo(
 
             // 5. 出力ファイル名規則・ガイド
             filename: (
-        <details className="mdpub-settings-details">
-          <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
-            <span className="flex items-center gap-2">
-              <FileDown className="h-3.5 w-3.5 text-sky-400" />
-              {st.sectionFilename}
-            </span>
-            <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
-          </summary>
+        <details className={DETAILS_CARD_CLASS}>
+          <SettingsSectionSummary
+            icon={<FileDown className={SECTION_ICON_CLASS} />}
+            title={st.sectionFilename}
+            badge={filenameBadge}
+            badgeTestId="settings-badge-filename"
+          />
 
-          <div className="space-y-3 px-4 pb-4 pt-1">
+          <div className="space-y-3 px-3 pb-3.5 pt-3">
             {onChangeSkipPrintHeaderFooterNotice && (
               <div className="space-y-2.5 pt-1">
                 <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-300">
@@ -640,16 +731,18 @@ export const DocumentSettingsDrawer = React.memo(
 
             // 3. デザインテーマ & カスタマイズ
             theme: (
-        <details className="mdpub-settings-details">
-          <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
-            <span className="flex items-center gap-2">
-              <Palette className="h-3.5 w-3.5 text-sky-400" />
-              {st.sectionTheme}
-            </span>
-            <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
-          </summary>
+        <details className={DETAILS_CARD_CLASS}>
+          <SettingsSectionSummary
+            icon={<Palette className={SECTION_ICON_CLASS} />}
+            title={st.sectionTheme}
+            badge={themeBadge}
+            badgeTestId="settings-badge-theme"
+          />
 
-          <div className="space-y-3 px-4 pb-4 pt-1">
+          <div className="space-y-3 px-3 pb-3.5 pt-3">
+            <h4 className={SUBGROUP_HEADING_CLASS}>
+              {isJa ? "テーマ" : "Theme"}
+            </h4>
             <div className="space-y-2">
               {THEME_BASE.map((card) => {
                 const selected = frontmatter.theme === card.id;
@@ -703,6 +796,10 @@ export const DocumentSettingsDrawer = React.memo(
                   <span>{dict.common.resetToDefault}</span>
                 </button>
               </div>
+
+              <h4 className={SUBGROUP_DIVIDER_HEADING_CLASS}>
+                {isJa ? "配色" : "Colors"}
+              </h4>
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -811,6 +908,10 @@ export const DocumentSettingsDrawer = React.memo(
                 </select>
               </div>
 
+              <h4 className={SUBGROUP_DIVIDER_HEADING_CLASS}>
+                {isJa ? "フォント" : "Font"}
+              </h4>
+
               <div>
                 <label className="mb-1 block text-[10px] text-slate-400">
                   {st.bodyFont}
@@ -877,17 +978,19 @@ export const DocumentSettingsDrawer = React.memo(
 
             // 2. ページ構成（表紙・目次・奥付）
             pageStructure: (
-        <details open className="mdpub-settings-details">
-          <summary className="mdpub-settings-summary flex cursor-pointer select-none items-center justify-between px-4 py-2.5 font-semibold text-slate-100 hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
-            <span className="flex items-center gap-2">
-              <LayoutTemplate className="h-3.5 w-3.5 text-sky-400" />
-              {st.sectionPageStructure}
-            </span>
-            <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
-          </summary>
+        <details open className={DETAILS_CARD_CLASS}>
+          <SettingsSectionSummary
+            icon={<LayoutTemplate className={SECTION_ICON_CLASS} />}
+            title={st.sectionPageStructure}
+            badge={pageStructureBadge}
+            badgeTestId="settings-badge-pageStructure"
+          />
 
-          <div className="space-y-3 px-4 pb-4 pt-1">
+          <div className="space-y-3 px-3 pb-3.5 pt-3">
             <div className="space-y-2">
+              <h4 className={SUBGROUP_HEADING_CLASS}>
+                {isJa ? "表紙" : "Cover"}
+              </h4>
               <label className="flex cursor-pointer items-center justify-between">
                 <span>{st.enableCover}</span>
                 <input
@@ -942,6 +1045,9 @@ export const DocumentSettingsDrawer = React.memo(
             </div>
 
             <div className="space-y-2">
+              <h4 className={SUBGROUP_DIVIDER_HEADING_CLASS}>
+                {isJa ? "目次" : "TOC"}
+              </h4>
               <label className="flex cursor-pointer items-center justify-between">
                 <span>{st.enableToc}</span>
                 <input
@@ -976,6 +1082,9 @@ export const DocumentSettingsDrawer = React.memo(
             </div>
 
             <div className="space-y-2">
+              <h4 className={SUBGROUP_DIVIDER_HEADING_CLASS}>
+                {isJa ? "裏表紙" : "Back Cover"}
+              </h4>
               <label className="flex cursor-pointer items-center justify-between">
                 <span>{st.enableBackCover}</span>
                 <input
@@ -1019,7 +1128,10 @@ export const DocumentSettingsDrawer = React.memo(
               )}
             </div>
 
-            <div className="space-y-2 border-t border-slate-800/80 pt-2.5">
+            <div className="space-y-2 border-t border-slate-800 pt-2.5">
+              <h4 className={SUBGROUP_HEADING_CLASS}>
+                {isJa ? "ロゴ" : "Logo"}
+              </h4>
               <ImageDropField
                 label={st.logoImageLabel}
                 value={frontmatter.logo}
