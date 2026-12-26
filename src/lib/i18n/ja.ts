@@ -90,6 +90,7 @@ export const JA_DICTIONARY: LocaleDictionary = {
     outlineZoneMainRemoveLabel: "「{text}」の本文開始 (<!-- mainmatter -->) を解除",
     outlineZoneBackSetLabel: "「{text}」の直前から後付けにする (<!-- backmatter -->)",
     outlineZoneBackRemoveLabel: "「{text}」の後付け開始 (<!-- backmatter -->) を解除",
+    outlineZoneDragHint: "ドラッグで見出しの直前へ移動（端へ戻すと解除）",
     addSharedAsset: "共通画像を追加",
     sharedAssetHint:
       "登録した画像は全文書で使いまわせます。ボタンから編集中の文書へ適用できます。",

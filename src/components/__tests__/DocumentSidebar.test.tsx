@@ -407,21 +407,21 @@ describe("DocumentSidebar", () => {
     expect(screen.getByRole("button", { name: "Delete All Shared Images" })).toBeTruthy();
   });
 
-  it("inserts, moves, and removes mainmatter/backmatter boundaries from outline heading rows without exposing frontmatter (#272)", () => {
+  it("drags and drops mainmatter/backmatter dividers without per-row zone buttons, prevents order reversal, and preserves heading D&D (#302)", () => {
     const onSelectHeading = vi.fn();
+    const onMoveSection = vi.fn();
+    const initialMd = [
+      "# まえがき",
+      "",
+      "# 第1章 概要",
+      "",
+      "# 第2章 詳細",
+      "",
+      "# 付録A",
+    ].join("\n");
 
     function StatefulOutlineHarness() {
-      const [md, setMd] = React.useState(
-        [
-          "# まえがき",
-          "",
-          "# 第1章 概要",
-          "",
-          "# 第2章 詳細",
-          "",
-          "# 付録A",
-        ].join("\n")
-      );
+      const [md, setMd] = React.useState(initialMd);
       const headings = extractOutlineHeadings(md);
       const zoneBoundaryHeadingIds = resolveHeadingZoneBoundaryIds(md, headings);
       return (
@@ -440,6 +440,7 @@ describe("DocumentSidebar", () => {
             headings={headings}
             zoneBoundaryHeadingIds={zoneBoundaryHeadingIds}
             onSelectHeading={onSelectHeading}
+            onMoveSection={onMoveSection}
             onToggleZoneBoundary={(heading, zone) =>
               setMd((prev) => toggleZoneDirectiveAtHeading(prev, heading.line, zone))
             }
@@ -457,7 +458,7 @@ describe("DocumentSidebar", () => {
       );
     }
 
-    render(
+    const { container } = render(
       <I18nProvider locale="ja">
         <StatefulOutlineHarness />
       </I18nProvider>
@@ -465,62 +466,124 @@ describe("DocumentSidebar", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: /見出し/ }));
 
-    // frontmatter 操作ボタンは存在しないこと
+    // 各行の 本文・後付け・frontmatter ボタンは存在しないこと
     expect(screen.queryByRole("button", { name: /frontmatter|前付け/i })).toBeNull();
-
-    // ゾーン境界ボタンが見出しボタンの accessible name と衝突しないこと
+    expect(screen.queryByRole("button", { name: "本文" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "後付け" })).toBeNull();
     expect(screen.getByRole("button", { name: /第1章 概要/ })).toBeTruthy();
 
-    const getZoneButton = (headingText: string, zoneLabel: "本文" | "後付け") =>
-      within(
-        screen.getByRole("group", { name: `「${headingText}」のゾーン境界設定` })
-      ).getByRole("button", { name: zoneLabel });
+    // 初期状態では未設定のデフォルト区切り線が最上部・最下部に表示され、Markdown は変更されないこと
+    const defaultMain = container.querySelector('[data-zone-boundary="main"]') as HTMLElement;
+    const defaultBack = container.querySelector('[data-zone-boundary="back"]') as HTMLElement;
+    expect(defaultMain).toBeTruthy();
+    expect(defaultBack).toBeTruthy();
+    expect(defaultMain.getAttribute("data-zone-boundary-state")).toBe("default");
+    expect(defaultBack.getAttribute("data-zone-boundary-state")).toBe("default");
+    expect(defaultMain.getAttribute("draggable")).toBe("true");
+    expect(defaultBack.getAttribute("draggable")).toBe("true");
+    expect(defaultMain.getAttribute("title")).toBe("ドラッグで見出しの直前へ移動（端へ戻すと解除）");
+    expect(screen.getByTestId("md-output").textContent).toBe(initialMd);
 
-    // 1. 「第1章 概要」の直前に <!-- mainmatter --> を挿入
-    const setCh1Main = getZoneButton("第1章 概要", "本文");
-    expect(setCh1Main.getAttribute("aria-pressed")).toBe("false");
-    expect(setCh1Main.getAttribute("title")).toBe(
-      "「第1章 概要」の直前から本文にする (<!-- mainmatter -->)"
-    );
-    fireEvent.click(setCh1Main);
+    const dragDividerTo = (zone: "main" | "back", target: Element) => {
+      const divider = container.querySelector(`[data-zone-boundary="${zone}"]`) as HTMLElement;
+      const store: Record<string, string> = {};
+      const dataTransfer = {
+        effectAllowed: "all",
+        dropEffect: "none",
+        setData: (type: string, val: string) => {
+          store[type] = val;
+        },
+        getData: (type: string) => store[type] ?? "",
+      };
+      fireEvent.dragStart(divider, { dataTransfer });
+      fireEvent.dragOver(target, { dataTransfer });
+      fireEvent.drop(target, { dataTransfer });
+      fireEvent.dragEnd(divider, { dataTransfer });
+    };
 
+    const getHeadingItem = (text: string) =>
+      screen.getByRole("button", { name: new RegExp(text) }).closest("li") as HTMLElement;
+
+    // 1. main 区切り線を「第1章 概要」へドラッグ＆ドロップで設定
+    dragDividerTo("main", getHeadingItem("第1章 概要"));
     expect(onSelectHeading).not.toHaveBeenCalled();
+    expect(onMoveSection).not.toHaveBeenCalled();
     expect(screen.getByTestId("md-output").textContent).toContain(
       "<!-- mainmatter -->\n# 第1章 概要"
     );
-    const removeCh1Main = getZoneButton("第1章 概要", "本文");
-    expect(removeCh1Main.getAttribute("aria-pressed")).toBe("true");
-    expect(removeCh1Main.getAttribute("title")).toBe(
-      "「第1章 概要」の本文開始 (<!-- mainmatter -->) を解除"
-    );
-    expect(screen.getByText("ここから本文")).toBeTruthy();
+    const activeMainCh1 = within(getHeadingItem("第1章 概要")).getByText("ここから本文")
+      .closest("[data-zone-boundary]") as HTMLElement;
+    expect(activeMainCh1.getAttribute("data-zone-boundary-state")).toBe("set");
 
-    // 2. 「第2章 詳細」へ mainmatter を移動（重複挿入されないこと）
-    fireEvent.click(getZoneButton("第2章 詳細", "本文"));
+    // 2. main 区切り線を「第2章 詳細」へ移動（重複挿入されないこと）
+    dragDividerTo("main", getHeadingItem("第2章 詳細"));
     const movedMd = screen.getByTestId("md-output").textContent ?? "";
     expect(movedMd).not.toContain("<!-- mainmatter -->\n# 第1章 概要");
     expect(movedMd).toContain("<!-- mainmatter -->\n# 第2章 詳細");
     expect(movedMd.match(/<!-- mainmatter -->/g)).toHaveLength(1);
 
-    // 3. 「付録A」の直前に <!-- backmatter --> を挿入
-    fireEvent.click(getZoneButton("付録A", "後付け"));
+    // 3. 順序逆転の防止: main が「第2章 詳細」にあるとき、back を「第2章 詳細」やそれより上へドロップしても無効
+    dragDividerTo("back", getHeadingItem("第2章 詳細"));
+    expect(screen.getByTestId("md-output").textContent).not.toContain("<!-- backmatter -->");
+    dragDividerTo("back", getHeadingItem("第1章 概要"));
+    expect(screen.getByTestId("md-output").textContent).not.toContain("<!-- backmatter -->");
+
+    // 4. back 区切り線を「付録A」へドロップして設定
+    dragDividerTo("back", getHeadingItem("付録A"));
     const withBackMd = screen.getByTestId("md-output").textContent ?? "";
     expect(withBackMd).toContain("<!-- mainmatter -->\n# 第2章 詳細");
     expect(withBackMd).toContain("<!-- backmatter -->\n# 付録A");
-    expect(screen.getByText("ここから後付け")).toBeTruthy();
+    const activeBack = within(getHeadingItem("付録A")).getByText("ここから後付け")
+      .closest("[data-zone-boundary]") as HTMLElement;
+    expect(activeBack.getAttribute("data-zone-boundary-state")).toBe("set");
 
-    // 4. 「付録A」の backmatter を解除し、続けて「第2章 詳細」の mainmatter を解除
-    fireEvent.click(getZoneButton("付録A", "後付け"));
-    expect(screen.getByTestId("md-output").textContent).not.toContain(
-      "<!-- backmatter -->"
-    );
-    expect(screen.queryByText("ここから後付け")).toBeNull();
+    // 5. 順序逆転の防止: back が「付録A」にあるとき、main を「付録A」へドロップしても無効
+    dragDividerTo("main", getHeadingItem("付録A"));
+    expect(screen.getByTestId("md-output").textContent).toContain("<!-- mainmatter -->\n# 第2章 詳細");
+    expect(screen.getByTestId("md-output").textContent).not.toContain("<!-- mainmatter -->\n# 付録A");
 
-    fireEvent.click(getZoneButton("第2章 詳細", "本文"));
-    expect(screen.getByTestId("md-output").textContent).not.toContain(
-      "<!-- mainmatter -->"
+    // 6. 最下部ドロップゾーンへ back を戻して解除、最上部ドロップゾーンへ main を戻して解除
+    const bottomDropZone = container.querySelector('[data-zone-drop-zone="bottom"]') as HTMLElement;
+    dragDividerTo("back", bottomDropZone);
+    expect(screen.getByTestId("md-output").textContent).not.toContain("<!-- backmatter -->");
+    expect(
+      container.querySelector('[data-zone-boundary="back"]')?.getAttribute("data-zone-boundary-state")
+    ).toBe("default");
+
+    const topDropZone = container.querySelector('[data-zone-drop-zone="top"]') as HTMLElement;
+    dragDividerTo("main", topDropZone);
+    expect(screen.getByTestId("md-output").textContent).not.toContain("<!-- mainmatter -->");
+    expect(
+      container.querySelector('[data-zone-boundary="main"]')?.getAttribute("data-zone-boundary-state")
+    ).toBe("default");
+
+    // 7. × ボタンクリックで設定済み区切り線を解除できること（見出しボタンの accessible name と衝突しないこと）
+    dragDividerTo("main", getHeadingItem("第1章 概要"));
+    dragDividerTo("back", getHeadingItem("付録A"));
+    const removeBackBtn = screen.getByRole("button", { name: "ここから後付け (解除)" });
+    expect(removeBackBtn.getAttribute("title")).toBe(
+      "「付録A」の後付け開始 (<!-- backmatter -->) を解除"
     );
-    expect(screen.queryByText("ここから本文")).toBeNull();
+    fireEvent.click(removeBackBtn);
+    expect(screen.getByTestId("md-output").textContent).not.toContain("<!-- backmatter -->");
+
+    const removeMainBtn = screen.getByRole("button", { name: "ここから本文 (解除)" });
+    expect(removeMainBtn.getAttribute("title")).toBe(
+      "「第1章 概要」の本文開始 (<!-- mainmatter -->) を解除"
+    );
+    fireEvent.click(removeMainBtn);
+    expect(screen.getByTestId("md-output").textContent).not.toContain("<!-- mainmatter -->");
+
+    // 8. 既存の見出しセクション D&D 移動が引き続き動作すること
+    const sourceBtn = screen.getByRole("button", { name: /第2章 詳細/ });
+    const targetItem = getHeadingItem("第1章 概要");
+    fireEvent.dragStart(sourceBtn);
+    fireEvent.dragOver(targetItem, { clientY: 0 });
+    fireEvent.drop(targetItem, { clientY: 0 });
+    fireEvent.dragEnd(sourceBtn);
+    expect(onMoveSection).toHaveBeenCalledTimes(1);
+    expect(onMoveSection.mock.calls[0][0].text).toBe("第2章 詳細");
+    expect(onMoveSection.mock.calls[0][1].heading.text).toBe("第1章 概要");
   });
 
   it("renders insert, rename, and delete actions for each document asset and invokes callbacks with the matching assetId (#274)", () => {

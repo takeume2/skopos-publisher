@@ -41,6 +41,7 @@ const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
 
 const OUTLINE_DRAG_MIME = "application/x-skopos-outline-heading";
+const ZONE_BOUNDARY_DRAG_MIME = "application/x-skopos-zone-boundary";
 const EMPTY_DOC_ASSETS: DocumentAssetSummary[] = [];
 const EMPTY_HEADINGS: OutlineHeading[] = [];
 
@@ -48,6 +49,7 @@ type OutlineDropPreview =
   | { position: "before"; headingId: string }
   | { position: "after"; headingId: string }
   | { position: "end" };
+type ZoneBoundaryDropTarget = { kind: "heading"; headingId: string } | { kind: "top" } | { kind: "bottom" };
 
 interface DocumentSidebarProps {
   isOpen: boolean;
@@ -168,7 +170,7 @@ function AssetThumbnailButton({ asset, openAssetPreview }: { asset: DocumentAsse
     </button>
   );
 }
-function useSidebarOutline({ activeDocId, headings = EMPTY_HEADINGS, activeHeadingId = null, onSelectHeading, onShiftHeadingLevel, onShiftHeadingLevels, canMoveSection, canMoveSections, onMoveSection, onMoveSections }: DocumentSidebarProps) {
+function useSidebarOutline({ activeDocId, headings = EMPTY_HEADINGS, activeHeadingId = null, zoneBoundaryHeadingIds, onSelectHeading, onToggleZoneBoundary, onShiftHeadingLevel, onShiftHeadingLevels, canMoveSection, canMoveSections, onMoveSection, onMoveSections }: DocumentSidebarProps) {
   const { dict, format } = useI18n();
   const sb = dict.sidebar;
   const [selectedHeadingIds, setSelectedHeadingIds] = useState<string[]>([]);
@@ -176,7 +178,9 @@ function useSidebarOutline({ activeDocId, headings = EMPTY_HEADINGS, activeHeadi
   const [draggedHeadingId, setDraggedHeadingId] = useState<string | null>(null);
   const [draggedHeadingIds, setDraggedHeadingIds] = useState<string[]>([]);
   const [dropPreview, setDropPreview] = useState<OutlineDropPreview | null>(null);
-  useEffect(() => { setSelectedHeadingIds([]); setSelectionAnchorId(null); setDraggedHeadingId(null); setDraggedHeadingIds([]); setDropPreview(null); }, [activeDocId]);
+  const [draggedZoneBoundary, setDraggedZoneBoundary] = useState<ZoneBoundaryDirective | null>(null);
+  const [zoneDropTarget, setZoneDropTarget] = useState<ZoneBoundaryDropTarget | null>(null);
+  useEffect(() => { setSelectedHeadingIds([]); setSelectionAnchorId(null); setDraggedHeadingId(null); setDraggedHeadingIds([]); setDropPreview(null); setDraggedZoneBoundary(null); setZoneDropTarget(null); }, [activeDocId]);
   const headingIdSet = new Set(headings.map((h) => h.id));
   const validSelectedHeadingIds = selectedHeadingIds.filter((id) => headingIdSet.has(id));
   const validSelectedIdSet = new Set(validSelectedHeadingIds);
@@ -290,6 +294,8 @@ function useSidebarOutline({ activeDocId, headings = EMPTY_HEADINGS, activeHeadi
       onMoveSections && hasMultiSelection && validSelectedIdSet.has(heading.id)
         ? validSelectedHeadingIds
         : [heading.id];
+    setDraggedZoneBoundary(null);
+    setZoneDropTarget(null);
     setDraggedHeadingId(heading.id);
     setDraggedHeadingIds(nextDraggedIds);
     setDropPreview(null);
@@ -306,6 +312,76 @@ function useSidebarOutline({ activeDocId, headings = EMPTY_HEADINGS, activeHeadi
     setDraggedHeadingId(null);
     setDraggedHeadingIds([]);
     setDropPreview(null);
+    setDraggedZoneBoundary(null);
+    setZoneDropTarget(null);
+  };
+
+  const currentMainIndex = zoneBoundaryHeadingIds?.main ? headings.findIndex((h) => h.id === zoneBoundaryHeadingIds.main) : -1;
+  const currentBackIndex = zoneBoundaryHeadingIds?.back ? headings.findIndex((h) => h.id === zoneBoundaryHeadingIds.back) : -1;
+  const currentMainHeading = currentMainIndex !== -1 ? headings[currentMainIndex] : null;
+  const currentBackHeading = currentBackIndex !== -1 ? headings[currentBackIndex] : null;
+
+  const readDraggedZone = (e: React.DragEvent<HTMLElement>): ZoneBoundaryDirective | null => {
+    if (draggedZoneBoundary) return draggedZoneBoundary;
+    const raw = e.dataTransfer?.getData?.(ZONE_BOUNDARY_DRAG_MIME);
+    return raw === "main" || raw === "back" ? raw : null;
+  };
+
+  const isZoneBoundaryDropAllowed = (zone: ZoneBoundaryDirective, target: ZoneBoundaryDropTarget): boolean => {
+    if (!onToggleZoneBoundary) return false;
+    if (target.kind === "top") return zone === "main" && currentMainHeading !== null;
+    if (target.kind === "bottom") return zone === "back" && currentBackHeading !== null;
+    const idx = headings.findIndex((h) => h.id === target.headingId);
+    if (idx === -1) return false;
+    return zone === "main"
+      ? (currentBackIndex === -1 || idx < currentBackIndex) && currentMainHeading?.id !== target.headingId
+      : (currentMainIndex === -1 || idx > currentMainIndex) && currentBackHeading?.id !== target.headingId;
+  };
+
+  const handleZoneBoundaryDragStart = (e: React.DragEvent<HTMLElement>, zone: ZoneBoundaryDirective) => {
+    e.stopPropagation();
+    if (!onToggleZoneBoundary) return;
+    resetDragState();
+    setDraggedZoneBoundary(zone);
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData?.(ZONE_BOUNDARY_DRAG_MIME, zone);
+    }
+  };
+
+  const applyZoneDragOver = (e: React.DragEvent<HTMLElement>, target: ZoneBoundaryDropTarget) => {
+    if (!draggedZoneBoundary) return;
+    e.stopPropagation();
+    if (!isZoneBoundaryDropAllowed(draggedZoneBoundary, target)) {
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+      setZoneDropTarget((prev) => (prev !== null ? null : prev));
+      return;
+    }
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    setZoneDropTarget((prev) =>
+      prev && prev.kind === target.kind && (prev.kind !== "heading" || (target.kind === "heading" && prev.headingId === target.headingId))
+        ? prev
+        : target
+    );
+  };
+
+  const applyZoneDrop = (e: React.DragEvent<HTMLElement>, target: ZoneBoundaryDropTarget): boolean => {
+    const zone = readDraggedZone(e);
+    if (!zone) return false;
+    e.stopPropagation();
+    resetDragState();
+    if (!onToggleZoneBoundary || !isZoneBoundaryDropAllowed(zone, target)) return true;
+    e.preventDefault();
+    if (target.kind === "top") {
+      if (currentMainHeading) onToggleZoneBoundary(currentMainHeading, "main");
+    } else if (target.kind === "bottom") {
+      if (currentBackHeading) onToggleZoneBoundary(currentBackHeading, "back");
+    } else {
+      const targetHeading = headings.find((h) => h.id === target.headingId);
+      if (targetHeading) onToggleZoneBoundary(targetHeading, zone);
+    }
+    return true;
   };
 
   const applyDragOverTarget = (e: React.DragEvent<HTMLElement>, target: OutlineSectionMoveTarget) => {
@@ -340,12 +416,17 @@ function useSidebarOutline({ activeDocId, headings = EMPTY_HEADINGS, activeHeadi
   };
 
   const handleHeadingDragOver = (e: React.DragEvent<HTMLLIElement>, targetHeading: OutlineHeading) => {
+    if (draggedZoneBoundary) {
+      applyZoneDragOver(e, { kind: "heading", headingId: targetHeading.id });
+      return;
+    }
     if (draggedHeadings.length === 0) return;
     e.stopPropagation();
     applyDragOverTarget(e, { position: resolveHeadingDropPosition(e), heading: targetHeading });
   };
 
   const handleHeadingDrop = (e: React.DragEvent<HTMLLIElement>, targetHeading: OutlineHeading) => {
+    if (applyZoneDrop(e, { kind: "heading", headingId: targetHeading.id })) return;
     if (draggedHeadings.length === 0) return;
     e.stopPropagation();
     const position =
@@ -383,7 +464,7 @@ function useSidebarOutline({ activeDocId, headings = EMPTY_HEADINGS, activeHeadi
       <span className="h-0.5 flex-1 rounded-full bg-sky-400" />
     </div>
   );
-  return { sb, format, hasMultiSelection, validSelectedIdSet, targetHeadings, canShiftHeadingLevel, canDragSections, draggedHeadingIdSet, resolvedDropPreview, setSelectedHeadingIds, setDropPreview, handleShiftLevel, getShiftButtonTitle, handleHeadingClick, handleHeadingDragStart, resetDragState, handleHeadingDragOver, handleHeadingDrop, applyDragOverTarget, applyDropTarget, renderDropIndicator };
+  return { sb, format, hasMultiSelection, validSelectedIdSet, targetHeadings, canShiftHeadingLevel, canDragSections, draggedHeadingIdSet, resolvedDropPreview, currentMainHeading, currentBackHeading, draggedZoneBoundary, zoneDropTarget, setSelectedHeadingIds, setDropPreview, setZoneDropTarget, handleShiftLevel, getShiftButtonTitle, handleHeadingClick, handleHeadingDragStart, resetDragState, handleHeadingDragOver, handleHeadingDrop, handleZoneBoundaryDragStart, applyZoneDragOver, applyZoneDrop, applyDragOverTarget, applyDropTarget, renderDropIndicator };
 }
 
 export function DocumentSidebar(props: DocumentSidebarProps) {
@@ -635,13 +716,72 @@ const SidebarDocumentsPanel = React.memo(function SidebarDocumentsPanel({ active
 });
 
 function SidebarOutlinePanel(props: DocumentSidebarProps) {
-  const {
-    headings = EMPTY_HEADINGS,
-    activeHeadingId = null,
-    zoneBoundaryHeadingIds,
-    onToggleZoneBoundary,
-  } = props;
-  const { sb, format, hasMultiSelection, validSelectedIdSet, targetHeadings, canShiftHeadingLevel, canDragSections, draggedHeadingIdSet, resolvedDropPreview, setSelectedHeadingIds, setDropPreview, handleShiftLevel, getShiftButtonTitle, handleHeadingClick, handleHeadingDragStart, resetDragState, handleHeadingDragOver, handleHeadingDrop, applyDragOverTarget, applyDropTarget, renderDropIndicator } = useSidebarOutline(props);
+  const { headings = EMPTY_HEADINGS, activeHeadingId = null, zoneBoundaryHeadingIds, onToggleZoneBoundary } = props;
+  const { sb, format, hasMultiSelection, validSelectedIdSet, targetHeadings, canShiftHeadingLevel, canDragSections, draggedHeadingIdSet, resolvedDropPreview, currentMainHeading, currentBackHeading, draggedZoneBoundary, zoneDropTarget, setSelectedHeadingIds, setDropPreview, setZoneDropTarget, handleShiftLevel, getShiftButtonTitle, handleHeadingClick, handleHeadingDragStart, resetDragState, handleHeadingDragOver, handleHeadingDrop, handleZoneBoundaryDragStart, applyZoneDragOver, applyZoneDrop, applyDragOverTarget, applyDropTarget, renderDropIndicator } = useSidebarOutline(props);
+
+  const renderZoneBoundaryDivider = (zone: ZoneBoundaryDirective, state: "default" | "set", heading?: OutlineHeading) => {
+    const isMain = zone === "main";
+    const isDraggable = Boolean(onToggleZoneBoundary);
+    const badgeLabel = isMain ? sb.outlineZoneMainBadge : sb.outlineZoneBackBadge;
+    const lineClass = state === "default" ? "flex-1 border-t border-dashed border-current opacity-50" : "h-px flex-1 bg-current opacity-35";
+    const removeTitle = heading ? format(isMain ? sb.outlineZoneMainRemoveLabel : sb.outlineZoneBackRemoveLabel, { text: heading.text }) : "";
+    return (
+      <div
+        draggable={isDraggable || undefined}
+        data-zone-boundary={zone}
+        data-zone-boundary-state={state}
+        data-dragging={draggedZoneBoundary === zone ? "true" : undefined}
+        title={isDraggable ? sb.outlineZoneDragHint : undefined}
+        onDragStart={isDraggable ? (e) => handleZoneBoundaryDragStart(e, zone) : undefined}
+        onDragEnd={isDraggable ? (e) => { e.stopPropagation(); resetDragState(); } : undefined}
+        className={`flex w-full items-center gap-1 rounded px-1 text-[9px] font-medium transition ${isDraggable ? "cursor-grab active:cursor-grabbing" : ""} ${draggedZoneBoundary === zone ? "opacity-45" : ""} ${
+          state === "default"
+            ? `py-0.5 text-slate-500 ${isMain ? "hover:text-emerald-400" : "hover:text-amber-400"}`
+            : `mb-0.5 mt-1 ${isMain ? "text-emerald-400" : "text-amber-400"}`
+        }`}
+      >
+        <span className={lineClass} />
+        <span>{badgeLabel}</span>
+        <span className={lineClass} />
+        {state === "set" && heading && onToggleZoneBoundary && (
+          <button
+            type="button"
+            draggable={false}
+            onDragStart={(e) => e.stopPropagation()}
+            onClick={(e) => { e.stopPropagation(); onToggleZoneBoundary(heading, zone); }}
+            title={removeTitle}
+            aria-label={`${badgeLabel} (${sb.outlineClearSelection})`}
+            className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded transition hover:bg-slate-800 hover:text-white ${FOCUS_RING}`}
+          >
+            <X className="h-2.5 w-2.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderZoneEdgeDropZone = (edge: "top" | "bottom") => {
+    if (!onToggleZoneBoundary) return null;
+    const zone: ZoneBoundaryDirective = edge === "top" ? "main" : "back";
+    const isUnset = edge === "top" ? !currentMainHeading : !currentBackHeading;
+    const isActiveTarget = zoneDropTarget?.kind === edge;
+    const activeBorder = edge === "top" ? "border-emerald-400 bg-emerald-950/40" : "border-amber-400 bg-amber-950/40";
+    const readyBorder = edge === "top" ? "border-emerald-500/50 bg-emerald-950/15" : "border-amber-500/50 bg-amber-950/15";
+    return (
+      <div
+        data-zone-drop-zone={edge}
+        data-zone-drop-active={isActiveTarget ? "true" : undefined}
+        onDragOver={(e) => applyZoneDragOver(e, { kind: edge })}
+        onDrop={(e) => { applyZoneDrop(e, { kind: edge }); }}
+        className={`${edge === "top" ? "mb-0.5" : "mt-0.5"} rounded transition ${
+          isUnset ? "" : isActiveTarget ? `h-3 border border-dashed ${activeBorder}` : draggedZoneBoundary === zone ? `h-3 border border-dashed ${readyBorder}` : "h-1"
+        }`}
+      >
+        {isUnset && renderZoneBoundaryDivider(zone, "default")}
+      </div>
+    );
+  };
+
   return (
         <div
           id="sidebar-tabpanel-outline"
@@ -727,9 +867,11 @@ function SidebarOutlinePanel(props: DocumentSidebarProps) {
                 onDragLeave={(e) => {
                   if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
                     setDropPreview(null);
+                    setZoneDropTarget(null);
                   }
                 }}
               >
+                {renderZoneEdgeDropZone("top")}
                 <ul className="select-none space-y-0.5">
                   {headings.map((heading, index) => {
                     const isActive = heading.id === activeHeadingId;
@@ -741,7 +883,10 @@ function SidebarOutlinePanel(props: DocumentSidebarProps) {
                     const isDragging = draggedHeadingIdSet.has(heading.id);
                     const isMainBoundary = zoneBoundaryHeadingIds?.main === heading.id;
                     const isBackBoundary = zoneBoundaryHeadingIds?.back === heading.id;
-                    const boundaryKind: ZoneBoundaryDirective | null = isMainBoundary ? "main" : isBackBoundary ? "back" : null;
+                    const isZoneDropHere =
+                      draggedZoneBoundary !== null &&
+                      zoneDropTarget?.kind === "heading" &&
+                      zoneDropTarget.headingId === heading.id;
                     const previewEdge =
                       resolvedDropPreview?.index === index ? resolvedDropPreview.edge : null;
                     const indentPx = 8 + (heading.level - 1) * 10;
@@ -757,20 +902,27 @@ function SidebarOutlinePanel(props: DocumentSidebarProps) {
                     return (
                       <li
                         key={heading.id}
-                        className="relative flex flex-wrap items-center gap-x-0.5"
+                        className="relative flex flex-col"
                         onDragStart={(e) => handleHeadingDragStart(e, heading)}
                         onDragEnd={resetDragState}
                         onDragOver={(e) => handleHeadingDragOver(e, heading)}
                         onDrop={(e) => handleHeadingDrop(e, heading)}
                       >
                         {previewEdge === "before" && renderDropIndicator("before")}
-                        {boundaryKind && (
-                          <div data-zone-boundary={boundaryKind} className={`mb-0.5 mt-1 flex w-full items-center gap-1 px-1 text-[9px] font-medium ${boundaryKind === "main" ? "text-emerald-400" : "text-amber-400"}`}>
-                            <span className="h-px flex-1 bg-current opacity-35" />
-                            <span>{boundaryKind === "main" ? sb.outlineZoneMainBadge : sb.outlineZoneBackBadge}</span>
-                            <span className="h-px flex-1 bg-current opacity-35" />
+                        {isZoneDropHere && (
+                          <div
+                            aria-hidden="true"
+                            data-zone-drop-indicator={draggedZoneBoundary}
+                            className={`pointer-events-none absolute -top-0.5 left-1 right-1 z-10 flex items-center ${
+                              draggedZoneBoundary === "main" ? "text-emerald-400" : "text-amber-400"
+                            }`}
+                          >
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
+                            <span className="h-0.5 flex-1 rounded-full bg-current" />
                           </div>
                         )}
+                        {isMainBoundary && renderZoneBoundaryDivider("main", "set", heading)}
+                        {isBackBoundary && renderZoneBoundaryDivider("back", "set", heading)}
                         <button
                           type="button"
                           draggable={canDragSections || undefined}
@@ -789,7 +941,7 @@ function SidebarOutlinePanel(props: DocumentSidebarProps) {
                             text: heading.text,
                           })}
                           style={{ paddingLeft: `${indentPx}px` }}
-                          className={`group flex min-w-0 flex-1 items-center gap-1.5 rounded-md border py-1.5 pr-1.5 text-left transition ${FOCUS_RING} ${
+                          className={`group flex w-full min-w-0 items-center gap-1.5 rounded-md border py-1.5 pr-1.5 text-left transition ${FOCUS_RING} ${
                             canDragSections ? "cursor-grab active:cursor-grabbing" : ""
                           } ${isDragging ? "opacity-45" : ""} ${
                             isMultiSelected
@@ -829,45 +981,17 @@ function SidebarOutlinePanel(props: DocumentSidebarProps) {
                             L{heading.line}
                           </span>
                         </button>
-                        {onToggleZoneBoundary && (
-                          <div role="group" aria-label={format(sb.outlineZoneGroupAria, { text: heading.text })} className="flex shrink-0 items-center gap-0.5">
-                            {(["main", "back"] as const).map((zone) => {
-                              const active = zone === "main" ? isMainBoundary : isBackBoundary;
-                              const label = format(
-                                zone === "main"
-                                  ? (active ? sb.outlineZoneMainRemoveLabel : sb.outlineZoneMainSetLabel)
-                                  : (active ? sb.outlineZoneBackRemoveLabel : sb.outlineZoneBackSetLabel),
-                                { text: heading.text }
-                              );
-                              return (
-                                <button
-                                  key={zone}
-                                  type="button"
-                                  aria-pressed={active}
-                                  onClick={() => onToggleZoneBoundary(heading, zone)}
-                                  title={label}
-                                  className={`rounded border px-1 py-0.5 text-[9px] leading-none transition ${FOCUS_RING} ${
-                                    active
-                                      ? (zone === "main" ? "border-emerald-500/70 bg-emerald-950/60 font-semibold text-emerald-300" : "border-amber-500/70 bg-amber-950/60 font-semibold text-amber-300")
-                                      : (zone === "main" ? "border-slate-800 bg-slate-900/80 text-slate-400 hover:border-emerald-500/60 hover:text-emerald-300" : "border-slate-800 bg-slate-900/80 text-slate-400 hover:border-amber-500/60 hover:text-amber-300")
-                                  }`}
-                                >
-                                  {zone === "main" ? sb.outlineZoneMainButton : sb.outlineZoneBackButton}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
                         {previewEdge === "after" && renderDropIndicator("after")}
                       </li>
                     );
                   })}
                 </ul>
+                {renderZoneEdgeDropZone("bottom")}
                 {canDragSections && (
                   <div
                     data-outline-drop-end="true"
-                    onDragOver={(e) => applyDragOverTarget(e, { position: "end" })}
-                    onDrop={(e) => applyDropTarget(e, { position: "end" })}
+                    onDragOver={(e) => (draggedZoneBoundary ? applyZoneDragOver(e, { kind: "bottom" }) : applyDragOverTarget(e, { position: "end" }))}
+                    onDrop={(e) => { if (!applyZoneDrop(e, { kind: "bottom" })) applyDropTarget(e, { position: "end" }); }}
                     className="min-h-6 flex-1"
                   />
                 )}
