@@ -42,8 +42,8 @@ jobs:
           done
 
           # 3. アサーション総数（expect）の減少防止（テスト削除・緩和による手抜き対策）
-          REMOVED_EXPECTS=$(git diff "$BASE_SHA" "$HEAD_SHA" -- '*.test.*' '*.spec.*' '__tests__/*' | grep -E '^-.*\bexpect\s*\(' | wc -l)
-          ADDED_EXPECTS=$(git diff "$BASE_SHA" "$HEAD_SHA" -- '*.test.*' '*.spec.*' '__tests__/*' | grep -E '^\+.*\bexpect\s*\(' | wc -l)
+          REMOVED_EXPECTS=$(git diff "$BASE_SHA" "$HEAD_SHA" -- '*.test.*' '*.spec.*' '*__tests__/*' | grep -E '^-.*\bexpect\s*\(' | wc -l)
+          ADDED_EXPECTS=$(git diff "$BASE_SHA" "$HEAD_SHA" -- '*.test.*' '*.spec.*' '*__tests__/*' | grep -E '^\+.*\bexpect\s*\(' | wc -l)
           echo "Test assertions diff: -$REMOVED_EXPECTS / +$ADDED_EXPECTS"
           if [ "$ADDED_EXPECTS" -lt "$REMOVED_EXPECTS" ]; then
             echo "::error::Guardrail Violation: テスト内の expect() アサーション総数が減少しています (-$REMOVED_EXPECTS / +$ADDED_EXPECTS)。"
