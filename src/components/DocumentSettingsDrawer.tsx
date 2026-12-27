@@ -1,23 +1,16 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React from "react";
 import {
   ChevronRight,
   FileDown,
-  ImagePlus,
   LayoutTemplate,
   Palette,
   RotateCcw,
   Settings2,
   ShieldAlert,
-  Trash2,
-  Type,
   X,
 } from "lucide-react";
-import {
-  processUploadedImageFile,
-  type ImageUploadPurpose,
-} from "@/lib/image-processing";
 import { resolveAssetSrc } from "@/lib/markdown";
 import type { SharedAssetSummary } from "@/hooks/useIndexedDbStorage";
 import {
@@ -34,11 +27,11 @@ import type {
   HeadingHighlightMode,
   HeadingNumberingMode,
   LogoPosition,
-  PageOrientation,
-  PageSize,
   TocDepth,
 } from "@/types/document";
 import { useI18n } from "./I18nProvider";
+import { ImageDropField } from "./settings/ImageDropField";
+import { BasicSettingsSection } from "./settings/BasicSettingsSection";
 
 interface DocumentSettingsDrawerProps {
   isOpen: boolean;
@@ -176,147 +169,6 @@ const THEME_BASE: Array<{
   },
 ];
 
-interface ImageDropFieldProps {
-  label: string;
-  value: string;
-  resolvedSrc: string;
-  assetPrefix: string;
-  uploadPurpose: ImageUploadPurpose;
-  sharedAssets?: SharedAssetSummary[];
-  onSave: (assetId: string, dataUrl: string, label?: string) => Promise<void>;
-  onChangeValue: (nextVal: string) => void;
-  onError?: (title: string, message: string) => void;
-}
-
-function ImageDropField({
-  label,
-  resolvedSrc,
-  assetPrefix,
-  uploadPurpose,
-  sharedAssets = [],
-  onSave,
-  onChangeValue,
-  onError,
-}: ImageDropFieldProps) {
-  const { locale, dict, format } = useI18n();
-  const st = dict.settings;
-  const [isDragging, setIsDragging] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const processFile = async (file: File) => {
-    setLocalError(null);
-    try {
-      const processed = await processUploadedImageFile(file, uploadPurpose, {
-        locale,
-      });
-      const newId = `${assetPrefix}${Date.now()}_${Math.random()
-        .toString(36)
-        .slice(2, 5)}`;
-      await onSave(newId, processed.dataUrl, file.name);
-      onChangeValue(newId);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : st.imageLoadErrorFallback;
-      setLocalError(message);
-      onError?.(st.imageLoadErrorTitle, message);
-    }
-  };
-
-  return (
-    <div className="space-y-1.5">
-      <label className="block text-[11px] text-slate-400">{label}</label>
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) processFile(file);
-          e.target.value = "";
-        }}
-      />
-
-      {resolvedSrc ? (
-        <div className="flex items-center justify-between rounded border border-slate-700 bg-slate-950 p-2">
-          <img
-            src={resolvedSrc}
-            alt={label}
-            className="max-h-10 max-w-[160px] object-contain"
-          />
-          <button
-            type="button"
-            onClick={() => onChangeValue("")}
-            title={st.imageRemoveTitle}
-            aria-label={format(st.imageRemoveAria, { label })}
-            className="rounded p-1.5 text-red-400 hover:bg-red-950/50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ) : (
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-            const file = e.dataTransfer.files?.[0];
-            if (file) processFile(file);
-          }}
-          role="button"
-          tabIndex={0}
-          aria-label={format(st.imageDropAria, { label })}
-          onClick={() => inputRef.current?.click()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              inputRef.current?.click();
-            }
-          }}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-md border border-dashed px-3 py-3 text-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-            isDragging
-              ? "border-sky-400 bg-sky-500/10"
-              : "border-slate-700 bg-slate-950/60 hover:border-slate-500"
-          }`}
-        >
-          <ImagePlus className="mb-1 h-4 w-4 text-slate-400" />
-          <span className="text-[10px] text-slate-300">{st.imageDropHint}</span>
-        </div>
-      )}
-      {!resolvedSrc && sharedAssets.length > 0 && (
-        <select
-          value=""
-          aria-label={format(st.imageSelectSharedAria, { label })}
-          onChange={(e) => {
-            if (e.target.value) {
-              setLocalError(null);
-              onChangeValue(e.target.value);
-            }
-          }}
-          className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-        >
-          <option value="">{st.imageSelectSharedPlaceholder}</option>
-          {sharedAssets.map((item) => (
-            <option key={item.assetId} value={item.assetId}>
-              {item.label}
-            </option>
-          ))}
-        </select>
-      )}
-      {localError && (
-        <p role="alert" className="text-[10px] leading-relaxed text-amber-300">
-          {localError}
-        </p>
-      )}
-    </div>
-  );
-}
-
 export const DocumentSettingsDrawer = React.memo(
   function DocumentSettingsDrawer({
   isOpen,
@@ -400,10 +252,6 @@ export const DocumentSettingsDrawer = React.memo(
 
   const isJa = locale !== "en";
   const isConfidentialActive = frontmatter.confidential_mode !== "none";
-  const basicBadge =
-    frontmatter.orientation === "landscape"
-      ? `${frontmatter.page_size} ${isJa ? "横" : "Landscape"}`
-      : frontmatter.page_size;
   const confidentialBadge =
     frontmatter.confidential_mode === "strict"
       ? isJa
@@ -459,139 +307,11 @@ export const DocumentSettingsDrawer = React.memo(
           const sections: Record<SettingsSectionId, React.ReactNode> = {
             // 1. 基本・用紙設定
             basic: (
-        <details open className={DETAILS_CARD_CLASS}>
-          <SettingsSectionSummary
-            icon={<Type className={SECTION_ICON_CLASS} />}
-            title={st.sectionBasic}
-            badge={basicBadge}
-            badgeTestId="settings-badge-basic"
-          />
-
-          <div className="space-y-3 px-3 pb-3.5 pt-3">
-            <div>
-              <label className="mb-1 flex items-center justify-between text-[11px] text-slate-400">
-                <span>{st.fieldTitle}</span>
-                <span className="text-[10px] text-slate-500">
-                  {st.fieldTitleHint}
-                </span>
-              </label>
-              <textarea
-                rows={2}
-                value={frontmatter.title}
-                onChange={(e) => updateField("title", e.target.value)}
-                className="mdpub-auto-textarea w-full resize-y rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs leading-relaxed text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              <BasicSettingsSection
+                frontmatter={frontmatter}
+                onUpdateField={updateField}
+                onChangeDocumentLang={handleChangeDocumentLang}
               />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">
-                {st.fieldSubtitle}
-              </label>
-              <input
-                type="text"
-                value={frontmatter.subtitle}
-                onChange={(e) => updateField("subtitle", e.target.value)}
-                className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  {st.fieldAuthor}
-                </label>
-                <input
-                  type="text"
-                  value={frontmatter.author}
-                  onChange={(e) => updateField("author", e.target.value)}
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  {st.fieldDate}
-                </label>
-                <input
-                  type="text"
-                  value={frontmatter.date}
-                  onChange={(e) => updateField("date", e.target.value)}
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-400">
-                {st.fieldRecipient}
-              </label>
-              <input
-                type="text"
-                placeholder={st.fieldRecipientPlaceholder}
-                value={frontmatter.recipient}
-                onChange={(e) => updateField("recipient", e.target.value)}
-                className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  {st.fieldPageSize}
-                </label>
-                <select
-                  value={frontmatter.page_size}
-                  onChange={(e) =>
-                    updateField("page_size", e.target.value as PageSize)
-                  }
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                >
-                  <option value="A4">A4 (210×297mm)</option>
-                  <option value="A5">A5 (148×210mm)</option>
-                  <option value="B5">B5 (182×257mm)</option>
-                  <option value="Letter">Letter</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11px] text-slate-400">
-                  {st.fieldOrientation}
-                </label>
-                <select
-                  value={frontmatter.orientation}
-                  onChange={(e) =>
-                    updateField(
-                      "orientation",
-                      e.target.value as PageOrientation
-                    )
-                  }
-                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                >
-                  <option value="portrait">{st.orientationPortrait}</option>
-                  <option value="landscape">{st.orientationLandscape}</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="doc-lang-select"
-                className="mb-1 block text-[11px] text-slate-400"
-              >
-                {st.fieldDocumentLang}
-              </label>
-              <select
-                id="doc-lang-select"
-                value={frontmatter.lang ?? ""}
-                onChange={(e) => handleChangeDocumentLang(e.target.value)}
-                className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-              >
-                <option value="">{st.documentLangAuto}</option>
-                <option value="ja">{st.documentLangJa}</option>
-                <option value="en">{st.documentLangEn}</option>
-              </select>
-            </div>
-          </div>
-        </details>
             ),
 
             // 4. 機密表示・透かし設定
