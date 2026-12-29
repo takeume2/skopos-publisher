@@ -127,6 +127,11 @@ export interface LocaleDictionary {
   settings: {
     title: string;
     closeAria: string;
+    tabListAria: string;
+    tabBasic: string;
+    tabPageStructure: string;
+    tabTheme: string;
+    tabConfidential: string;
     sectionBasic: string;
     fieldTitle: string;
     fieldTitleHint: string;

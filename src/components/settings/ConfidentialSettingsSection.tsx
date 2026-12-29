@@ -1,7 +1,6 @@
 "use client";
 
 import React from "react";
-import { ChevronRight, ShieldAlert } from "lucide-react";
 import { resolveDocumentLang } from "@/types/document";
 import type { ConfidentialMode, DocumentFrontmatter } from "@/types/document";
 import { useI18n } from "../I18nProvider";
@@ -34,7 +33,6 @@ export function ConfidentialSettingsSection({
 }: ConfidentialSettingsSectionProps) {
   const { locale, dict } = useI18n();
   const st = dict.settings;
-  const isJa = locale !== "en";
 
   const resolvedDocLang = resolveDocumentLang(frontmatter.lang, locale);
   const confidentialPresets =
@@ -43,18 +41,6 @@ export function ConfidentialSettingsSection({
       : CONFIDENTIAL_LABEL_PRESETS_JA;
 
   const isConfidentialActive = frontmatter.confidential_mode !== "none";
-  const confidentialBadge =
-    frontmatter.confidential_mode === "strict"
-      ? isJa
-        ? "厳格"
-        : "Strict"
-      : frontmatter.confidential_mode === "standard"
-        ? isJa
-          ? "標準"
-          : "Standard"
-        : isJa
-          ? "なし"
-          : "None";
 
   const modeOptions: Array<{
     value: ConfidentialMode;
@@ -67,33 +53,9 @@ export function ConfidentialSettingsSection({
   ];
 
   return (
-    <details
-      className="mdpub-settings-details rounded-lg border border-slate-800 bg-slate-900 open:border-slate-700"
+    <div className="space-y-3"
       data-confidential-active={isConfidentialActive ? "true" : undefined}
     >
-      <summary className="mdpub-settings-summary sticky top-0 z-10 flex cursor-pointer select-none items-center justify-between gap-2 rounded-lg border-b border-l-2 border-transparent bg-slate-800 px-3 py-2.5 font-semibold text-slate-100 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
-        <span className="flex min-w-0 items-center gap-2">
-          <ShieldAlert className="mdpub-settings-icon h-3.5 w-3.5 shrink-0 text-slate-400" />
-          <span className="mdpub-settings-title truncate">
-            {st.sectionConfidential}
-          </span>
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          <span
-            data-testid="settings-badge-confidential"
-            className={`max-w-[110px] truncate rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-              isConfidentialActive
-                ? "border-amber-600 bg-amber-950 text-amber-300"
-                : "border-slate-700 bg-slate-900 text-slate-300"
-            }`}
-          >
-            {confidentialBadge}
-          </span>
-          <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
-        </span>
-      </summary>
-
-      <div className="space-y-3 px-3 pb-3.5 pt-3">
         <div className="space-y-1.5">
           {modeOptions.map((opt) => {
             const active = frontmatter.confidential_mode === opt.value;
@@ -151,6 +113,5 @@ export function ConfidentialSettingsSection({
           </div>
         )}
       </div>
-    </details>
   );
 }

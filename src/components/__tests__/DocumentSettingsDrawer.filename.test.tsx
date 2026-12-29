@@ -2,6 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import { DocumentSettingsDrawer } from "@/components/DocumentSettingsDrawer";
+import { I18nProvider } from "@/components/I18nProvider";
 import {
   buildExportFilename,
   DEFAULT_FILENAME_TEMPLATE,
@@ -13,8 +14,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("DocumentSettingsDrawer export section (#10, #263, #264)", () => {
-  it("omits filename template and preflight controls while keeping print notice intact (#263, #264)", () => {
+describe("DocumentSettingsDrawer tabs and print notice (#10, #263, #264, #309)", () => {
+  it("omits filename template and preflight controls while keeping print notice integrated into basic tab (#263, #264, #309)", () => {
     const onChangeSkipPrintHeaderFooterNotice = vi.fn();
 
     const { container } = render(
@@ -33,26 +34,27 @@ describe("DocumentSettingsDrawer export section (#10, #263, #264)", () => {
       />
     );
 
-    const exportSection = screen.getByText("出力ファイル名").closest("details")!;
+    expect(screen.queryByText("出力ファイル名")).toBeNull();
+    const basicPanel = screen.getByRole("tabpanel", { name: "基本" });
 
     // 廃止されたファイル名テンプレート設定 UI 一式が表示されないこと
     expect(container.querySelector("#export-filename-template-input")).toBeNull();
     expect(
-      within(exportSection).queryByRole("button", { name: /タイトルのみ/ })
+      within(basicPanel).queryByRole("button", { name: /タイトルのみ/ })
     ).toBeNull();
     expect(
-      within(exportSection).queryByRole("button", { name: /日付＋タイトル/ })
+      within(basicPanel).queryByRole("button", { name: /日付＋タイトル/ })
     ).toBeNull();
     expect(
-      within(exportSection).queryByRole("button", { name: "{recipient}" })
+      within(basicPanel).queryByRole("button", { name: "{recipient}" })
     ).toBeNull();
     expect(screen.queryByTestId("export-filename-preview-pdf")).toBeNull();
     expect(screen.queryByTestId("export-filename-preview-md")).toBeNull();
     expect(screen.queryByLabelText("PDFファイル名をコピー")).toBeNull();
     expect(screen.queryByLabelText("MDファイル名をコピー")).toBeNull();
 
-    // 同セクション内の印刷案内設定のみが残り正常に動作すること
-    const printNoticeToggle = within(exportSection).getByLabelText(
+    // 基本タブ末尾へ統合された印刷案内設定が正常に動作すること
+    const printNoticeToggle = within(basicPanel).getByLabelText(
       "印刷前にヘッダー／フッター無効化の注意喚起を表示する"
     ) as HTMLInputElement;
     expect(printNoticeToggle.checked).toBe(true);
@@ -62,13 +64,15 @@ describe("DocumentSettingsDrawer export section (#10, #263, #264)", () => {
     // 廃止されたプリフライト ON/OFF チェックボックス・NG ワード入力欄が表示されないこと
     expect(container.querySelector("#preflight-ng-words-input")).toBeNull();
     expect(
-      within(exportSection).queryByLabelText(/プリフライトチェック/)
+      within(basicPanel).queryByLabelText(/プリフライトチェック/)
     ).toBeNull();
     expect(
-      within(exportSection).queryByLabelText(/カスタム NG ワード/)
+      within(basicPanel).queryByLabelText(/カスタム NG ワード/)
     ).toBeNull();
-    expect(within(exportSection).queryAllByRole("checkbox")).toHaveLength(1);
-    expect(exportSection.querySelectorAll("textarea")).toHaveLength(0);
+    expect(within(basicPanel).queryAllByRole("checkbox")).toHaveLength(1);
+    const titleTextarea = basicPanel.querySelector("textarea")!;
+    expect(titleTextarea).toBeTruthy();
+    expect(titleTextarea.classList.contains("mdpub-auto-textarea")).toBe(true);
   });
 
   it("generates PDF, Markdown, and Word filenames using DEFAULT_FILENAME_TEMPLATE (#263)", () => {
@@ -115,72 +119,11 @@ describe("DocumentSettingsDrawer export section (#10, #263, #264)", () => {
     ).toBe("20261126_公開ガイド.pdf");
   });
 
-  it("renders 5 settings sections in frequency-optimized order with top 2 open and bottom 3 collapsed, and applies auto-sizing class to textareas", () => {
-    const { container } = render(
-      <DocumentSettingsDrawer
-        isOpen={true}
-        onClose={vi.fn()}
-        frontmatter={{ ...DEFAULT_FRONTMATTER, back_cover: true }}
-        assets={{}}
-        onChangeFrontmatter={vi.fn()}
-        onSaveAsset={vi.fn().mockResolvedValue(undefined)}
-        onRemoveAsset={vi.fn().mockResolvedValue(undefined)}
-      />
-    );
-
-    const detailsList = Array.from(
-      container.querySelectorAll<HTMLDetailsElement>("details.mdpub-settings-details")
-    );
-    expect(detailsList).toHaveLength(5);
-    expect(detailsList.map((el) => el.open)).toEqual([
-      true,
-      true,
-      false,
-      false,
-      false,
-    ]);
-
-    const summaries = detailsList.map(
-      (el) =>
-        el.querySelector("summary .mdpub-settings-title")?.textContent?.trim() ??
-        ""
-    );
-    expect(summaries).toEqual([
-      "基本・用紙設定",
-      "ページ構成（表紙・目次・奥付）",
-      "デザインテーマ & カスタマイズ",
-      "機密表示・透かし設定",
-      "出力ファイル名",
-    ]);
-
-    // Native <summary> click toggles <details> open state (initially open section)
-    const firstDetails = detailsList[0];
-    const firstSummary = firstDetails.querySelector("summary")!;
-    fireEvent.click(firstSummary);
-    expect(firstDetails.open).toBe(false);
-    fireEvent.click(firstSummary);
-    expect(firstDetails.open).toBe(true);
-
-    // Native <summary> click toggles <details> open state (initially collapsed section)
-    const thirdDetails = detailsList[2];
-    const thirdSummary = thirdDetails.querySelector("summary")!;
-    fireEvent.click(thirdSummary);
-    expect(thirdDetails.open).toBe(true);
-    fireEvent.click(thirdSummary);
-    expect(thirdDetails.open).toBe(false);
-
-    // Title and back_cover_text textareas carry the field-sizing helper class
-    const textareas = Array.from(container.querySelectorAll("textarea"));
-    expect(textareas).toHaveLength(2);
-    expect(
-      textareas.every((el) => el.classList.contains("mdpub-auto-textarea"))
-    ).toBe(true);
-  });
-
-  it("renders card separation, opaque sticky summaries, scroll-pt-12, current-value badges, and subgroup headings (#307)", () => {
+  it("renders 4 WAI-ARIA tabs without details accordions, switches tabpanels on click, and localizes labels in ja and en (#309)", () => {
     const baseProps = {
       isOpen: true,
       onClose: vi.fn(),
+      frontmatter: { ...DEFAULT_FRONTMATTER, back_cover: true },
       assets: {},
       skipPrintHeaderFooterNotice: false,
       onChangeSkipPrintHeaderFooterNotice: vi.fn(),
@@ -190,114 +133,205 @@ describe("DocumentSettingsDrawer export section (#10, #263, #264)", () => {
     };
 
     const { container, rerender } = render(
-      <DocumentSettingsDrawer
-        {...baseProps}
-        frontmatter={DEFAULT_FRONTMATTER}
-      />
+      <I18nProvider locale="ja">
+        <DocumentSettingsDrawer {...baseProps} />
+      </I18nProvider>
     );
 
-    const scrollContainer = container.querySelector(".overflow-y-auto")!;
-    expect(scrollContainer.classList.contains("bg-slate-950")).toBe(true);
-    expect(scrollContainer.classList.contains("p-2.5")).toBe(true);
-    expect(scrollContainer.classList.contains("space-y-2.5")).toBe(true);
-    expect(scrollContainer.classList.contains("scroll-pt-12")).toBe(true);
-    expect(scrollContainer.classList.contains("divide-y")).toBe(false);
+    expect(container.querySelectorAll("details.mdpub-settings-details")).toHaveLength(0);
 
-    const detailsList = Array.from(
-      container.querySelectorAll<HTMLDetailsElement>(
-        "details.mdpub-settings-details"
-      )
-    );
-    expect(detailsList).toHaveLength(5);
+    const tablist = screen.getByRole("tablist", { name: "設定カテゴリ" });
+    expect(tablist.classList.contains("grid-cols-4")).toBe(true);
+    expect(tablist.classList.contains("bg-slate-900")).toBe(true);
 
-    for (const details of detailsList) {
-      expect(details.classList.contains("rounded-lg")).toBe(true);
-      expect(details.classList.contains("border-slate-800")).toBe(true);
-      expect(details.classList.contains("bg-slate-900")).toBe(true);
-      expect(details.classList.contains("open:border-slate-700")).toBe(true);
-      expect(details.classList.contains("overflow-hidden")).toBe(false);
-
-      const summary = details.querySelector("summary.mdpub-settings-summary")!;
-      expect(summary.classList.contains("sticky")).toBe(true);
-      expect(summary.classList.contains("top-0")).toBe(true);
-      expect(summary.classList.contains("z-10")).toBe(true);
-      expect(summary.classList.contains("bg-slate-800")).toBe(true);
-      expect(summary.classList.contains("border-b")).toBe(true);
-      expect(summary.classList.contains("border-transparent")).toBe(true);
-      expect(summary.className).not.toMatch(/backdrop-blur/);
-      expect(
-        summary.querySelectorAll("button, a, input, select, textarea")
-      ).toHaveLength(0);
-
-      const icon = summary.querySelector(".mdpub-settings-icon")!;
-      expect(icon.classList.contains("text-slate-400")).toBe(true);
-    }
-
-    // Default current-value mini badges
-    expect(screen.getByTestId("settings-badge-basic").textContent).toBe("A4");
+    const tabs = within(tablist).getAllByRole("tab");
+    expect(tabs).toHaveLength(4);
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      "基本",
+      "構成",
+      "テーマ",
+      "機密",
+    ]);
+    expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual([
+      "true",
+      "false",
+      "false",
+      "false",
+    ]);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1]);
+    expect(tabs.map((tab) => tab.getAttribute("aria-controls"))).toEqual([
+      "settings-tabpanel-basic",
+      "settings-tabpanel-pageStructure",
+      "settings-tabpanel-theme",
+      "settings-tabpanel-confidential",
+    ]);
+    expect(tabs[0].classList.contains("border-sky-400")).toBe(true);
+    expect(tabs[0].classList.contains("bg-slate-800")).toBe(true);
+    expect(tabs[1].classList.contains("border-transparent")).toBe(true);
     expect(
-      screen.getByTestId("settings-badge-pageStructure").textContent
-    ).toBe("表紙・目次・裏表紙");
-    expect(screen.getByTestId("settings-badge-theme").textContent).toBe(
-      "Business"
-    );
-    const confBadge = screen.getByTestId("settings-badge-confidential");
-    expect(confBadge.textContent).toBe("なし");
-    expect(confBadge.classList.contains("text-slate-300")).toBe(true);
-    expect(screen.getByTestId("settings-badge-filename").textContent).toBe(
-      "注意喚起 ON"
-    );
+      tabs.every((tab) => tab.querySelector("span")?.classList.contains("whitespace-nowrap"))
+    ).toBe(true);
 
-    // Subgroup headings inside sectionTheme and sectionPageStructure
-    const pageStructureSection = detailsList[1];
-    const themeSection = detailsList[2];
+    const initialPanel = screen.getByRole("tabpanel");
+    expect(initialPanel.id).toBe("settings-tabpanel-basic");
+    expect(initialPanel.getAttribute("aria-labelledby")).toBe("settings-tab-basic");
+    expect(initialPanel.classList.contains("bg-slate-950")).toBe(true);
+    expect(within(initialPanel).getByLabelText("文書言語")).toBeTruthy();
+
+    // 構成タブへ切替
+    fireEvent.click(tabs[1]);
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(tabs[1].classList.contains("border-sky-400")).toBe(true);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("false");
+    const pagePanel = screen.getByRole("tabpanel");
+    expect(pagePanel.id).toBe("settings-tabpanel-pageStructure");
+    expect(pagePanel.getAttribute("aria-labelledby")).toBe("settings-tab-pageStructure");
     expect(
-      Array.from(pageStructureSection.querySelectorAll("h4")).map((el) =>
-        el.textContent?.trim()
-      )
+      Array.from(pagePanel.querySelectorAll("h4")).map((el) => el.textContent?.trim())
     ).toEqual(["表紙", "目次", "裏表紙", "ロゴ"]);
+    const backCoverTextarea = pagePanel.querySelector("textarea")!;
+    expect(backCoverTextarea.classList.contains("mdpub-auto-textarea")).toBe(true);
+
+    // テーマタブへ切替
+    fireEvent.click(tabs[2]);
+    const themePanel = screen.getByRole("tabpanel");
+    expect(themePanel.id).toBe("settings-tabpanel-theme");
+    expect(themePanel.getAttribute("aria-labelledby")).toBe("settings-tab-theme");
     expect(
-      Array.from(themeSection.querySelectorAll("h4")).map((el) =>
-        el.textContent?.trim()
-      )
+      Array.from(themePanel.querySelectorAll("h4")).map((el) => el.textContent?.trim())
     ).toEqual(["テーマ", "配色", "フォント"]);
 
-    // Badges and confidential active marker update reactively
+    // 機密タブへ切替
+    fireEvent.click(tabs[3]);
+    const confPanel = screen.getByRole("tabpanel");
+    expect(confPanel.id).toBe("settings-tabpanel-confidential");
+    expect(confPanel.getAttribute("aria-labelledby")).toBe("settings-tab-confidential");
+    expect(within(confPanel).getByLabelText(/1\. 機密表示なし/)).toBeTruthy();
+
+    // 英語ロケールでタブラベルと tablist aria-label が切り替わること
     rerender(
+      <I18nProvider locale="en">
+        <DocumentSettingsDrawer
+          {...baseProps}
+          frontmatter={{
+            ...baseProps.frontmatter,
+            confidential_mode: "strict",
+          }}
+        />
+      </I18nProvider>
+    );
+    const enTablist = screen.getByRole("tablist", { name: "Settings categories" });
+    expect(
+      within(enTablist)
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent?.trim())
+    ).toEqual(["Basic", "Pages", "Theme", "Security"]);
+    expect(
+      screen
+        .getByRole("tabpanel")
+        .firstElementChild?.getAttribute("data-confidential-active")
+    ).toBe("true");
+  });
+
+  it("switches tabs with ArrowRight, ArrowLeft (wrapping at ends), Home, and End keys (#309)", () => {
+    render(
       <DocumentSettingsDrawer
-        {...baseProps}
-        skipPrintHeaderFooterNotice={true}
-        frontmatter={{
-          ...DEFAULT_FRONTMATTER,
-          page_size: "B5",
-          orientation: "landscape",
-          theme: "technical",
-          confidential_mode: "strict",
-          cover: true,
-          toc: false,
-          back_cover: true,
-          logo: "asset:shared_logo_1",
-        }}
+        isOpen={true}
+        onClose={vi.fn()}
+        frontmatter={DEFAULT_FRONTMATTER}
+        assets={{}}
+        onChangeFrontmatter={vi.fn()}
+        onSaveAsset={vi.fn().mockResolvedValue(undefined)}
+        onRemoveAsset={vi.fn().mockResolvedValue(undefined)}
       />
     );
 
-    expect(screen.getByTestId("settings-badge-basic").textContent).toBe(
-      "B5 横"
+    const tabs = screen.getAllByRole("tab");
+    tabs[0].focus();
+
+    fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[1]);
+    expect(screen.getByRole("tabpanel").id).toBe("settings-tabpanel-pageStructure");
+
+    fireEvent.keyDown(tabs[1], { key: "ArrowRight" });
+    expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[2]);
+
+    fireEvent.keyDown(tabs[2], { key: "ArrowRight" });
+    expect(tabs[3].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[3]);
+
+    // 末尾から ArrowRight で先頭へループ
+    fireEvent.keyDown(tabs[3], { key: "ArrowRight" });
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[0]);
+
+    // 先頭から ArrowLeft で末尾へループ
+    fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
+    expect(tabs[3].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[3]);
+    expect(screen.getByRole("tabpanel").id).toBe("settings-tabpanel-confidential");
+
+    // Home / End で先頭・末尾へ移動
+    fireEvent.keyDown(tabs[3], { key: "Home" });
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[0]);
+
+    fireEvent.keyDown(tabs[0], { key: "End" });
+    expect(tabs[3].getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tabs[3]);
+  });
+
+  it("preserves and restores scrollTop independently per tab across click and keyboard switches (#309)", () => {
+    render(
+      <DocumentSettingsDrawer
+        isOpen={true}
+        onClose={vi.fn()}
+        frontmatter={DEFAULT_FRONTMATTER}
+        assets={{}}
+        onChangeFrontmatter={vi.fn()}
+        onSaveAsset={vi.fn().mockResolvedValue(undefined)}
+        onRemoveAsset={vi.fn().mockResolvedValue(undefined)}
+      />
     );
-    expect(
-      screen.getByTestId("settings-badge-pageStructure").textContent
-    ).toBe("表紙・裏表紙・ロゴ");
-    expect(screen.getByTestId("settings-badge-theme").textContent).toBe(
-      "Technical"
-    );
-    const activeConfBadge = screen.getByTestId("settings-badge-confidential");
-    expect(activeConfBadge.textContent).toBe("厳格");
-    expect(activeConfBadge.classList.contains("text-amber-300")).toBe(true);
-    expect(
-      activeConfBadge.closest("details")?.getAttribute("data-confidential-active")
-    ).toBe("true");
-    expect(screen.getByTestId("settings-badge-filename").textContent).toBe(
-      "注意スキップ"
-    );
+
+    const tabs = screen.getAllByRole("tab");
+    const scrollContainer = screen.getByRole("tabpanel");
+
+    // 基本タブでスクロール位置を設定
+    scrollContainer.scrollTop = 180;
+    fireEvent.scroll(scrollContainer);
+
+    // 構成タブへ切替 → 未スクロールなので 0
+    fireEvent.click(tabs[1]);
+    expect(scrollContainer.scrollTop).toBe(0);
+
+    // 構成タブでスクロール位置を設定
+    scrollContainer.scrollTop = 95;
+    fireEvent.scroll(scrollContainer);
+
+    // キーボード操作でテーマタブへ切替 → 未スクロールなので 0
+    fireEvent.keyDown(tabs[1], { key: "ArrowRight" });
+    expect(scrollContainer.scrollTop).toBe(0);
+
+    // テーマタブで直接 scrollTop を変更（scrollイベント無しでも切替時に保存されること）
+    scrollContainer.scrollTop = 240;
+
+    // 基本タブへ戻る → 180 が復元される
+    fireEvent.click(tabs[0]);
+    expect(scrollContainer.scrollTop).toBe(180);
+
+    // 構成タブへ切替 → 95 が復元される
+    fireEvent.click(tabs[1]);
+    expect(scrollContainer.scrollTop).toBe(95);
+
+    // キーボードでテーマタブへ切替 → 240 が復元される
+    fireEvent.keyDown(tabs[1], { key: "ArrowRight" });
+    expect(scrollContainer.scrollTop).toBe(240);
+
+    // Home キーで基本タブへ戻る → 180 が復元される
+    fireEvent.keyDown(tabs[2], { key: "Home" });
+    expect(scrollContainer.scrollTop).toBe(180);
   });
 });

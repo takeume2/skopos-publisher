@@ -132,6 +132,11 @@ export const JA_DICTIONARY: LocaleDictionary = {
   settings: {
     title: "ドキュメント設定",
     closeAria: "ドキュメント設定を閉じる",
+    tabListAria: "設定カテゴリ",
+    tabBasic: "基本",
+    tabPageStructure: "構成",
+    tabTheme: "テーマ",
+    tabConfidential: "機密",
     sectionBasic: "基本・用紙設定",
     fieldTitle: "タイトル",
     fieldTitleHint: "Enter / \\n / <br> で改行可",

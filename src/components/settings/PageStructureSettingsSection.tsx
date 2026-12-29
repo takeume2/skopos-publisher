@@ -1,7 +1,6 @@
 "use client";
 
 import React from "react";
-import { ChevronRight, LayoutTemplate } from "lucide-react";
 import { resolveAssetSrc } from "@/lib/markdown";
 import type { SharedAssetSummary } from "@/hooks/useIndexedDbStorage";
 import type {
@@ -47,42 +46,8 @@ export function PageStructureSettingsSection({
     ? resolveAssetSrc(frontmatter.back_cover_image, assets)
     : "";
 
-  const pageStructureItems: string[] = [];
-  if (frontmatter.cover) pageStructureItems.push(isJa ? "表紙" : "Cover");
-  if (frontmatter.toc) pageStructureItems.push(isJa ? "目次" : "TOC");
-  if (frontmatter.back_cover) pageStructureItems.push(isJa ? "裏表紙" : "Back");
-  if (frontmatter.logo) pageStructureItems.push(isJa ? "ロゴ" : "Logo");
-  const pageStructureBadge =
-    pageStructureItems.length > 0
-      ? pageStructureItems.join(isJa ? "・" : " / ")
-      : isJa
-        ? "なし"
-        : "None";
-
   return (
-    <details
-      open
-      className="mdpub-settings-details rounded-lg border border-slate-800 bg-slate-900 open:border-slate-700"
-    >
-      <summary className="mdpub-settings-summary sticky top-0 z-10 flex cursor-pointer select-none items-center justify-between gap-2 rounded-lg border-b border-l-2 border-transparent bg-slate-800 px-3 py-2.5 font-semibold text-slate-100 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
-        <span className="flex min-w-0 items-center gap-2">
-          <LayoutTemplate className="mdpub-settings-icon h-3.5 w-3.5 shrink-0 text-slate-400" />
-          <span className="mdpub-settings-title truncate">
-            {st.sectionPageStructure}
-          </span>
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          <span
-            data-testid="settings-badge-pageStructure"
-            className="max-w-[110px] truncate rounded border px-1.5 py-0.5 text-[10px] font-medium border-slate-700 bg-slate-900 text-slate-300"
-          >
-            {pageStructureBadge}
-          </span>
-          <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
-        </span>
-      </summary>
-
-      <div className="space-y-3 px-3 pb-3.5 pt-3">
+    <div className="space-y-3">
         <div className="space-y-2">
           <h4 className="text-[11px] font-medium text-slate-400">
             {isJa ? "表紙" : "Cover"}
@@ -246,6 +211,5 @@ export function PageStructureSettingsSection({
           </div>
         </div>
       </div>
-    </details>
   );
 }

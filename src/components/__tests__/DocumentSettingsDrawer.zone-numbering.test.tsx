@@ -71,15 +71,14 @@ describe("DocumentSettingsDrawer zone page numbering removal and YAML preservati
     expect(screen.queryByText("左ヘッダー")).toBeNull();
     expect(screen.queryByText("右フッター")).toBeNull();
 
-    const pageStructureSection = screen
-      .getByText("ページ構成（表紙・目次・奥付）")
-      .closest("details");
+    fireEvent.click(screen.getByRole("tab", { name: "構成" }));
+    const pageStructureSection = screen.getByRole("tabpanel", { name: "構成" });
     expect(pageStructureSection).toBeTruthy();
     expect(
-      within(pageStructureSection!).getByText("ロゴ画像（ブラウザ内保存）")
+      within(pageStructureSection).getByText("ロゴ画像（ブラウザ内保存）")
     ).toBeTruthy();
     expect(
-      within(pageStructureSection!).getByText("ロゴの配置位置")
+      within(pageStructureSection).getByText("ロゴの配置位置")
     ).toBeTruthy();
   });
 
@@ -105,9 +104,9 @@ describe("DocumentSettingsDrawer zone page numbering removal and YAML preservati
     );
 
     expect(screen.queryByText("Header, Footer & Logo")).toBeNull();
-    expect(
-      screen.getByText("Page Structure (Cover, TOC, Back Cover)")
-    ).toBeTruthy();
+    const pagesTab = screen.getByRole("tab", { name: "Pages" });
+    expect(pagesTab).toBeTruthy();
+    fireEvent.click(pagesTab);
     expect(screen.getByText("Logo Position")).toBeTruthy();
     expect(screen.queryByText("Zone Page Numbering")).toBeNull();
     expect(screen.queryByText("Page Numbering (Cover Unnumbered)")).toBeNull();
@@ -151,9 +150,8 @@ zone_page_numbering:
 
     const onChangeFrontmatter = vi.fn();
     const { rerender } = renderDrawer(parsed.frontmatter, onChangeFrontmatter);
-    const pageStructureSection = screen
-      .getByText("ページ構成（表紙・目次・奥付）")
-      .closest("details")!;
+    fireEvent.click(screen.getByRole("tab", { name: "構成" }));
+    const pageStructureSection = screen.getByRole("tabpanel", { name: "構成" });
 
     fireEvent.change(
       within(pageStructureSection).getByLabelText("ロゴの配置位置"),
@@ -180,6 +178,7 @@ zone_page_numbering:
       />
     );
 
+    fireEvent.click(screen.getByRole("tab", { name: "基本" }));
     fireEvent.change(screen.getByDisplayValue("仕様書"), {
       target: { value: "仕様書 Rev2" },
     });
@@ -218,6 +217,7 @@ zone_page_numbering:
       />
     );
 
+    fireEvent.click(screen.getByRole("tab", { name: "テーマ" }));
     fireEvent.click(screen.getByTitle("カラー・タイポグラフィを標準に戻す"));
     const afterThemeReset = onChangeFrontmatter.mock.calls.at(-1)![0] as DocumentFrontmatter;
     expect(afterThemeReset.primary_color).toBe("");
@@ -244,6 +244,7 @@ zone_page_numbering:
       onChangeFrontmatter
     );
 
+    fireEvent.click(screen.getByRole("tab", { name: "テーマ" }));
     fireEvent.change(screen.getByLabelText("見出し自動番号付け"), {
       target: { value: "decimal" },
     });
@@ -285,9 +286,8 @@ zone_page_numbering:
         onRemoveAsset={vi.fn().mockResolvedValue(undefined)}
       />
     );
-    const pageStructureSection = screen
-      .getByText("ページ構成（表紙・目次・奥付）")
-      .closest("details")!;
+    fireEvent.click(screen.getByRole("tab", { name: "構成" }));
+    const pageStructureSection = screen.getByRole("tabpanel", { name: "構成" });
     fireEvent.change(
       within(pageStructureSection).getByLabelText("ロゴの配置位置"),
       { target: { value: "cover-only" } }

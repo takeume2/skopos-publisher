@@ -10,8 +10,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ThemeSettingsSection (#312)", () => {
-  it("renders collapsed by default with summary title, theme badge, and theme cards", () => {
+describe("ThemeSettingsSection (#312, #309)", () => {
+  it("renders content directly without details wrapper, includes subgroup headings and theme cards", () => {
     const { container } = render(
       <ThemeSettingsSection
         frontmatter={DEFAULT_FRONTMATTER}
@@ -20,19 +20,17 @@ describe("ThemeSettingsSection (#312)", () => {
       />
     );
 
-    const details = container.querySelector<HTMLDetailsElement>(
-      "details.mdpub-settings-details"
-    )!;
-    expect(details).toBeTruthy();
-    expect(details.open).toBe(false);
+    expect(container.querySelector("details")).toBeNull();
+    expect(container.querySelector("summary")).toBeNull();
     expect(
-      details.querySelector("summary .mdpub-settings-title")?.textContent?.trim()
-    ).toBe("デザインテーマ & カスタマイズ");
-    expect(screen.getByTestId("settings-badge-theme").textContent).toBe(
-      "Business"
-    );
+      Array.from(container.querySelectorAll("h4")).map((el) =>
+        el.textContent?.trim()
+      )
+    ).toEqual(["テーマ", "配色", "フォント"]);
 
-    expect(screen.getByRole("button", { name: /Business/ })).toBeTruthy();
+    const businessButton = screen.getByRole("button", { name: /Business/ });
+    expect(businessButton).toBeTruthy();
+    expect(businessButton.classList.contains("border-sky-500")).toBe(true);
     expect(screen.getByRole("button", { name: /Technical/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Minimal/ })).toBeTruthy();
   });
@@ -96,7 +94,7 @@ describe("ThemeSettingsSection (#312)", () => {
     expect(onUpdateField).toHaveBeenCalledWith("line_height", 1.8);
   });
 
-  it("renders localized labels and selected theme badge in en locale", () => {
+  it("renders localized labels and selected theme highlight in en locale", () => {
     const { container } = render(
       <I18nProvider locale="en">
         <ThemeSettingsSection
@@ -111,13 +109,15 @@ describe("ThemeSettingsSection (#312)", () => {
     );
 
     expect(
-      container
-        .querySelector("summary .mdpub-settings-title")
-        ?.textContent?.trim()
-    ).toBe("Theme & Customization");
-    expect(screen.getByTestId("settings-badge-theme").textContent).toBe(
-      "Technical"
-    );
+      Array.from(container.querySelectorAll("h4")).map((el) =>
+        el.textContent?.trim()
+      )
+    ).toEqual(["Theme", "Colors", "Font"]);
+    expect(
+      screen
+        .getByRole("button", { name: /Technical/ })
+        .classList.contains("border-sky-500")
+    ).toBe(true);
     expect(screen.getByLabelText("Heading Numbering")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Reset" })).toBeTruthy();
   });

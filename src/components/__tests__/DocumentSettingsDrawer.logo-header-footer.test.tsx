@@ -61,7 +61,8 @@ describe("DocumentSettingsDrawer header/footer UI removal and logo migration (#2
 
     expect(
       container.querySelectorAll("details.mdpub-settings-details")
-    ).toHaveLength(5);
+    ).toHaveLength(0);
+    expect(screen.getAllByRole("tab")).toHaveLength(4);
     expect(screen.queryByText("ヘッダー・フッター・ロゴ")).toBeNull();
     expect(screen.queryByText("クリックで選択中の欄に挿入:")).toBeNull();
     expect(screen.queryByText("左ヘッダー")).toBeNull();
@@ -75,10 +76,10 @@ describe("DocumentSettingsDrawer header/footer UI removal and logo migration (#2
     expect(screen.queryByRole("button", { name: "{page}" })).toBeNull();
     expect(screen.queryByRole("button", { name: "{pages}" })).toBeNull();
 
-    const pageStructureJa = screen
-      .getByText("ページ構成（表紙・目次・奥付）")
-      .closest("details")!;
-    expect(pageStructureJa.open).toBe(true);
+    const pageStructureTabJa = screen.getByRole("tab", { name: "構成" });
+    fireEvent.click(pageStructureTabJa);
+    expect(pageStructureTabJa.getAttribute("aria-selected")).toBe("true");
+    const pageStructureJa = screen.getByRole("tabpanel", { name: "構成" });
     expect(
       within(pageStructureJa).getByText("ロゴ画像（ブラウザ内保存）")
     ).toBeTruthy();
@@ -107,10 +108,9 @@ describe("DocumentSettingsDrawer header/footer UI removal and logo migration (#2
     expect(screen.queryByText("Footer Left")).toBeNull();
     expect(screen.queryByText("Footer Right")).toBeNull();
 
-    const pageStructureEn = screen
-      .getByText("Page Structure (Cover, TOC, Back Cover)")
-      .closest("details")!;
-    expect(pageStructureEn.open).toBe(true);
+    const pageStructureTabEn = screen.getByRole("tab", { name: "Pages" });
+    expect(pageStructureTabEn.getAttribute("aria-selected")).toBe("true");
+    const pageStructureEn = screen.getByRole("tabpanel", { name: "Pages" });
     expect(
       within(pageStructureEn).getByText("Logo Image (Stored locally)")
     ).toBeTruthy();
@@ -150,9 +150,8 @@ describe("DocumentSettingsDrawer header/footer UI removal and logo migration (#2
       />
     );
 
-    const pageStructure = screen
-      .getByText("ページ構成（表紙・目次・奥付）")
-      .closest("details")!;
+    fireEvent.click(screen.getByRole("tab", { name: "構成" }));
+    const pageStructure = screen.getByRole("tabpanel", { name: "構成" });
 
     // 1. 共通画像からロゴを選択
     fireEvent.change(
@@ -254,9 +253,8 @@ logo_position: "cover-and-header"
       />
     );
 
-    const pageStructure = screen
-      .getByText("ページ構成（表紙・目次・奥付）")
-      .closest("details")!;
+    fireEvent.click(screen.getByRole("tab", { name: "構成" }));
+    const pageStructure = screen.getByRole("tabpanel", { name: "構成" });
     fireEvent.change(
       within(pageStructure).getByLabelText("ロゴの配置位置"),
       { target: { value: "cover-only" } }
