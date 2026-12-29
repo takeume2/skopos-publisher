@@ -1,7 +1,6 @@
 "use client";
 
 import React from "react";
-import { ChevronRight, Type } from "lucide-react";
 import type {
   DocumentFrontmatter,
   PageOrientation,
@@ -16,45 +15,21 @@ export interface BasicSettingsSectionProps {
     value: DocumentFrontmatter[K]
   ) => void;
   onChangeDocumentLang: (rawValue: string) => void;
+  skipPrintHeaderFooterNotice?: boolean;
+  onChangeSkipPrintHeaderFooterNotice?: (skip: boolean) => void;
 }
 
 export function BasicSettingsSection({
   frontmatter,
   onUpdateField,
   onChangeDocumentLang,
+  skipPrintHeaderFooterNotice = false, onChangeSkipPrintHeaderFooterNotice,
 }: BasicSettingsSectionProps) {
-  const { locale, dict } = useI18n();
+  const { dict } = useI18n();
   const st = dict.settings;
-  const isJa = locale !== "en";
-  const basicBadge =
-    frontmatter.orientation === "landscape"
-      ? `${frontmatter.page_size} ${isJa ? "横" : "Landscape"}`
-      : frontmatter.page_size;
 
   return (
-    <details
-      open
-      className="mdpub-settings-details rounded-lg border border-slate-800 bg-slate-900 open:border-slate-700"
-    >
-      <summary className="mdpub-settings-summary sticky top-0 z-10 flex cursor-pointer select-none items-center justify-between gap-2 rounded-lg border-b border-l-2 border-transparent bg-slate-800 px-3 py-2.5 font-semibold text-slate-100 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400">
-        <span className="flex min-w-0 items-center gap-2">
-          <Type className="mdpub-settings-icon h-3.5 w-3.5 shrink-0 text-slate-400" />
-          <span className="mdpub-settings-title truncate">
-            {st.sectionBasic}
-          </span>
-        </span>
-        <span className="flex shrink-0 items-center gap-1.5">
-          <span
-            data-testid="settings-badge-basic"
-            className="max-w-[110px] truncate rounded border px-1.5 py-0.5 text-[10px] font-medium border-slate-700 bg-slate-900 text-slate-300"
-          >
-            {basicBadge}
-          </span>
-          <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
-        </span>
-      </summary>
-
-      <div className="space-y-3 px-3 pb-3.5 pt-3">
+    <div className="space-y-3">
         <div>
           <label className="mb-1 flex items-center justify-between text-[11px] text-slate-400">
             <span>{st.fieldTitle}</span>
@@ -177,7 +152,13 @@ export function BasicSettingsSection({
             <option value="en">{st.documentLangEn}</option>
           </select>
         </div>
+
+        {onChangeSkipPrintHeaderFooterNotice && (
+          <label className="flex cursor-pointer items-start gap-2 border-t border-slate-800 pt-3 text-[11px] text-slate-300">
+            <input type="checkbox" checked={!skipPrintHeaderFooterNotice} onChange={(e) => onChangeSkipPrintHeaderFooterNotice(!e.target.checked)} className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-600 bg-slate-900 accent-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400" />
+            <span className="leading-relaxed">{st.togglePrintNotice}</span>
+          </label>
+        )}
       </div>
-    </details>
   );
 }

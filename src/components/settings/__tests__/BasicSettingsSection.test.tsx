@@ -10,29 +10,53 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("BasicSettingsSection (#308)", () => {
-  it("renders expanded by default with summary title, badge, and auto-sizing title textarea", () => {
-    const { container } = render(
+describe("BasicSettingsSection (#308, #309)", () => {
+  it("renders content directly without details wrapper, includes auto-sizing title textarea, and integrates print notice checkbox", () => {
+    const onChangeSkipPrintHeaderFooterNotice = vi.fn();
+    const { container, rerender } = render(
       <BasicSettingsSection
         frontmatter={DEFAULT_FRONTMATTER}
         onUpdateField={vi.fn()}
         onChangeDocumentLang={vi.fn()}
+        skipPrintHeaderFooterNotice={false}
+        onChangeSkipPrintHeaderFooterNotice={
+          onChangeSkipPrintHeaderFooterNotice
+        }
       />
     );
 
-    const details = container.querySelector<HTMLDetailsElement>(
-      "details.mdpub-settings-details"
-    )!;
-    expect(details).toBeTruthy();
-    expect(details.open).toBe(true);
-    expect(
-      details.querySelector("summary .mdpub-settings-title")?.textContent?.trim()
-    ).toBe("基本・用紙設定");
-    expect(screen.getByTestId("settings-badge-basic").textContent).toBe("A4");
+    expect(container.querySelector("details")).toBeNull();
+    expect(container.querySelector("summary")).toBeNull();
 
     const titleTextarea = container.querySelector("textarea")!;
     expect(titleTextarea.classList.contains("mdpub-auto-textarea")).toBe(true);
     expect(titleTextarea.value).toBe(DEFAULT_FRONTMATTER.title);
+
+    const printNoticeCheckbox = screen.getByLabelText(
+      "印刷前にヘッダー／フッター無効化の注意喚起を表示する"
+    ) as HTMLInputElement;
+    expect(printNoticeCheckbox.checked).toBe(true);
+    fireEvent.click(printNoticeCheckbox);
+    expect(onChangeSkipPrintHeaderFooterNotice).toHaveBeenCalledWith(true);
+
+    rerender(
+      <BasicSettingsSection
+        frontmatter={DEFAULT_FRONTMATTER}
+        onUpdateField={vi.fn()}
+        onChangeDocumentLang={vi.fn()}
+        skipPrintHeaderFooterNotice={true}
+        onChangeSkipPrintHeaderFooterNotice={
+          onChangeSkipPrintHeaderFooterNotice
+        }
+      />
+    );
+    expect(
+      (
+        screen.getByLabelText(
+          "印刷前にヘッダー／フッター無効化の注意喚起を表示する"
+        ) as HTMLInputElement
+      ).checked
+    ).toBe(false);
   });
 
   it("calls onUpdateField for title, page_size, and orientation changes and onChangeDocumentLang for lang change", () => {
@@ -51,6 +75,12 @@ describe("BasicSettingsSection (#308)", () => {
         onChangeDocumentLang={onChangeDocumentLang}
       />
     );
+
+    expect(
+      screen.queryByLabelText(
+        "印刷前にヘッダー／フッター無効化の注意喚起を表示する"
+      )
+    ).toBeNull();
 
     fireEvent.change(screen.getByDisplayValue("初期タイトル"), {
       target: { value: "更新後タイトル" },
@@ -71,7 +101,7 @@ describe("BasicSettingsSection (#308)", () => {
     expect(onChangeDocumentLang).toHaveBeenCalledWith("en");
   });
 
-  it("renders landscape badge in ja and en locales", () => {
+  it("renders localized labels in ja and en locales", () => {
     const { rerender } = render(
       <I18nProvider locale="ja">
         <BasicSettingsSection
@@ -82,12 +112,17 @@ describe("BasicSettingsSection (#308)", () => {
           }}
           onUpdateField={vi.fn()}
           onChangeDocumentLang={vi.fn()}
+          skipPrintHeaderFooterNotice={false}
+          onChangeSkipPrintHeaderFooterNotice={vi.fn()}
         />
       </I18nProvider>
     );
-    expect(screen.getByTestId("settings-badge-basic").textContent).toBe(
-      "B5 横"
-    );
+    expect(screen.getByLabelText("文書言語")).toBeTruthy();
+    expect(
+      screen.getByLabelText(
+        "印刷前にヘッダー／フッター無効化の注意喚起を表示する"
+      )
+    ).toBeTruthy();
 
     rerender(
       <I18nProvider locale="en">
@@ -99,12 +134,16 @@ describe("BasicSettingsSection (#308)", () => {
           }}
           onUpdateField={vi.fn()}
           onChangeDocumentLang={vi.fn()}
+          skipPrintHeaderFooterNotice={false}
+          onChangeSkipPrintHeaderFooterNotice={vi.fn()}
         />
       </I18nProvider>
     );
-    expect(screen.getByTestId("settings-badge-basic").textContent).toBe(
-      "B5 Landscape"
-    );
     expect(screen.getByLabelText("Document Language")).toBeTruthy();
+    expect(
+      screen.getByLabelText(
+        "Show browser header/footer reminder before printing"
+      )
+    ).toBeTruthy();
   });
 });

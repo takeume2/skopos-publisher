@@ -10,8 +10,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("PageStructureSettingsSection (#313)", () => {
-  it("renders expanded by default with summary title, badge, subgroup headings, and auto-sizing back cover textarea", () => {
+describe("PageStructureSettingsSection (#313, #309)", () => {
+  it("renders content directly without details wrapper, includes subgroup headings, and auto-sizing back cover textarea", () => {
     const { container } = render(
       <PageStructureSettingsSection
         frontmatter={DEFAULT_FRONTMATTER}
@@ -21,19 +21,12 @@ describe("PageStructureSettingsSection (#313)", () => {
       />
     );
 
-    const details = container.querySelector<HTMLDetailsElement>(
-      "details.mdpub-settings-details"
-    )!;
-    expect(details).toBeTruthy();
-    expect(details.open).toBe(true);
+    expect(container.querySelector("details")).toBeNull();
+    expect(container.querySelector("summary")).toBeNull();
+    expect(screen.getByLabelText("表紙を生成")).toBeTruthy();
+    expect(screen.getByLabelText("目次を自動生成")).toBeTruthy();
     expect(
-      details.querySelector("summary .mdpub-settings-title")?.textContent?.trim()
-    ).toBe("ページ構成（表紙・目次・奥付）");
-    expect(
-      screen.getByTestId("settings-badge-pageStructure").textContent
-    ).toBe("表紙・目次・裏表紙");
-    expect(
-      Array.from(details.querySelectorAll("h4")).map((el) =>
+      Array.from(container.querySelectorAll("h4")).map((el) =>
         el.textContent?.trim()
       )
     ).toEqual(["表紙", "目次", "裏表紙", "ロゴ"]);
@@ -124,7 +117,7 @@ describe("PageStructureSettingsSection (#313)", () => {
     expect(onUpdateField).toHaveBeenCalledWith("toc_depth", 3);
   });
 
-  it("renders localized labels and badges in en locale", () => {
+  it("renders localized labels and toggles nested controls in en locale", () => {
     const { container, rerender } = render(
       <I18nProvider locale="en">
         <PageStructureSettingsSection
@@ -142,14 +135,9 @@ describe("PageStructureSettingsSection (#313)", () => {
       </I18nProvider>
     );
 
-    expect(
-      container
-        .querySelector("summary .mdpub-settings-title")
-        ?.textContent?.trim()
-    ).toBe("Page Structure (Cover, TOC, Back Cover)");
-    expect(
-      screen.getByTestId("settings-badge-pageStructure").textContent
-    ).toBe("Cover / Back / Logo");
+    expect(screen.getByLabelText("Generate Cover Page")).toBeTruthy();
+    expect(screen.getByLabelText("Generate Table of Contents")).toBeTruthy();
+    expect(screen.getByLabelText("Generate Back Cover")).toBeTruthy();
     expect(
       Array.from(container.querySelectorAll("h4")).map((el) =>
         el.textContent?.trim()
@@ -174,8 +162,7 @@ describe("PageStructureSettingsSection (#313)", () => {
       </I18nProvider>
     );
 
-    expect(
-      screen.getByTestId("settings-badge-pageStructure").textContent
-    ).toBe("None");
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(screen.queryByText("Cover Background Image")).toBeNull();
   });
 });

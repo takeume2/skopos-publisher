@@ -132,6 +132,11 @@ export const EN_DICTIONARY: LocaleDictionary = {
   settings: {
     title: "Document Settings",
     closeAria: "Close document settings",
+    tabListAria: "Settings categories",
+    tabBasic: "Basic",
+    tabPageStructure: "Pages",
+    tabTheme: "Theme",
+    tabConfidential: "Security",
     sectionBasic: "Document & Page",
     fieldTitle: "Title",
     fieldTitleHint: "Line breaks: Enter / \\n / <br>",

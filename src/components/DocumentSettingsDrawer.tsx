@@ -1,9 +1,8 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  ChevronRight,
-  FileDown,
+  LayoutTemplate, Palette, ShieldAlert, Type,
   Settings2,
   X,
 } from "lucide-react";
@@ -40,62 +39,16 @@ type SettingsSectionId =
   | "basic"
   | "pageStructure"
   | "theme"
-  | "confidential"
-  | "filename";
+  | "confidential";
 
 const SETTINGS_SECTION_ORDER: readonly SettingsSectionId[] = [
   "basic",
   "pageStructure",
   "theme",
   "confidential",
-  "filename",
 ];
 
-const DETAILS_CARD_CLASS =
-  "mdpub-settings-details rounded-lg border border-slate-800 bg-slate-900 open:border-slate-700";
-
-const SUMMARY_BAR_CLASS =
-  "mdpub-settings-summary sticky top-0 z-10 flex cursor-pointer select-none items-center justify-between gap-2 rounded-lg border-b border-l-2 border-transparent bg-slate-800 px-3 py-2.5 font-semibold text-slate-100 hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400";
-
-const SECTION_ICON_CLASS = "mdpub-settings-icon h-3.5 w-3.5 shrink-0 text-slate-400";
-
-interface SettingsSectionSummaryProps {
-  icon: React.ReactNode;
-  title: string;
-  badge: string;
-  badgeTone?: "neutral" | "amber";
-  badgeTestId: string;
-}
-
-function SettingsSectionSummary({
-  icon,
-  title,
-  badge,
-  badgeTone = "neutral",
-  badgeTestId,
-}: SettingsSectionSummaryProps) {
-  return (
-    <summary className={SUMMARY_BAR_CLASS}>
-      <span className="flex min-w-0 items-center gap-2">
-        {icon}
-        <span className="mdpub-settings-title truncate">{title}</span>
-      </span>
-      <span className="flex shrink-0 items-center gap-1.5">
-        <span
-          data-testid={badgeTestId}
-          className={`max-w-[110px] truncate rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-            badgeTone === "amber"
-              ? "border-amber-600 bg-amber-950 text-amber-300"
-              : "border-slate-700 bg-slate-900 text-slate-300"
-          }`}
-        >
-          {badge}
-        </span>
-        <ChevronRight className="mdpub-details-chevron h-3.5 w-3.5 text-slate-400" />
-      </span>
-    </summary>
-  );
-}
+const TAB_ICONS = { basic: Type, pageStructure: LayoutTemplate, theme: Palette, confidential: ShieldAlert } as const;
 
 export const DocumentSettingsDrawer = React.memo(
   function DocumentSettingsDrawer({
@@ -112,6 +65,11 @@ export const DocumentSettingsDrawer = React.memo(
 }: DocumentSettingsDrawerProps) {
   const { locale, dict } = useI18n();
   const st = dict.settings;
+  const [activeTab, setActiveTab] = useState<SettingsSectionId>("basic");
+  const tabRefs = useRef<Partial<Record<SettingsSectionId, HTMLButtonElement | null>>>({});
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollPositionsRef = useRef<Partial<Record<SettingsSectionId, number>>>({});
+  useEffect(() => { if (isOpen && scrollContainerRef.current) scrollContainerRef.current.scrollTop = scrollPositionsRef.current[activeTab] ?? 0; }, [activeTab, isOpen]);
 
   if (!isOpen) return null;
 
@@ -157,14 +115,20 @@ export const DocumentSettingsDrawer = React.memo(
     });
   };
 
-  const isJa = locale !== "en";
-  const filenameBadge = skipPrintHeaderFooterNotice
-    ? isJa
-      ? "注意スキップ"
-      : "Notice Off"
-    : isJa
-      ? "注意喚起 ON"
-      : "Notice On";
+  const selectTab = (next: SettingsSectionId) => {
+    if (next === activeTab) return;
+    if (scrollContainerRef.current) scrollPositionsRef.current[activeTab] = scrollContainerRef.current.scrollTop;
+    setActiveTab(next);
+  };
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const n = SETTINGS_SECTION_ORDER.length;
+    const next = e.key === "ArrowRight" ? (i + 1) % n : e.key === "ArrowLeft" ? (i - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    selectTab(SETTINGS_SECTION_ORDER[next]);
+    tabRefs.current[SETTINGS_SECTION_ORDER[next]]?.focus();
+  };
+  const tabLabels: Record<SettingsSectionId, string> = { basic: st.tabBasic, pageStructure: st.tabPageStructure, theme: st.tabTheme, confidential: st.tabConfidential };
 
   return (
     <aside className="no-print flex h-full w-[320px] shrink-0 flex-col border-l border-slate-800 bg-slate-900 text-slate-200">
@@ -183,13 +147,26 @@ export const DocumentSettingsDrawer = React.memo(
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] space-y-2.5 bg-slate-950 p-2.5 scroll-pt-12 text-xs">
+      <div role="tablist" aria-label={st.tabListAria} className="grid grid-cols-4 border-b border-slate-800 bg-slate-900 text-[11px]">
+        {SETTINGS_SECTION_ORDER.map((tabId, i) => {
+          const isActive = activeTab === tabId, Icon = TAB_ICONS[tabId];
+          return (
+            <button key={tabId} ref={(el) => { tabRefs.current[tabId] = el; }} id={`settings-tab-${tabId}`} type="button" role="tab" aria-selected={isActive} aria-controls={`settings-tabpanel-${tabId}`} tabIndex={isActive ? 0 : -1} onClick={() => selectTab(tabId)} onKeyDown={(e) => handleTabKeyDown(e, i)} className={`flex flex-col items-center justify-center gap-0.5 border-b-2 px-1 py-2 font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400 ${isActive ? "border-sky-400 bg-slate-800 text-white" : "border-transparent text-slate-400 hover:bg-slate-800/60 hover:text-slate-200"}`}>
+              <Icon aria-hidden={true} className={`h-3.5 w-3.5 shrink-0 ${isActive ? "text-sky-400" : "text-slate-400"}`} />
+              <span className="whitespace-nowrap">{tabLabels[tabId]}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div ref={scrollContainerRef} id={`settings-tabpanel-${activeTab}`} role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`} onScroll={(e) => { scrollPositionsRef.current[activeTab] = e.currentTarget.scrollTop; }} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] bg-slate-950 p-3 text-xs">
         {(() => {
           const sections: Record<SettingsSectionId, React.ReactNode> = {
             // 1. 基本・用紙設定
             basic: (
               <BasicSettingsSection
                 frontmatter={frontmatter}
+                skipPrintHeaderFooterNotice={skipPrintHeaderFooterNotice} onChangeSkipPrintHeaderFooterNotice={onChangeSkipPrintHeaderFooterNotice}
                 onUpdateField={updateField}
                 onChangeDocumentLang={handleChangeDocumentLang}
               />
@@ -201,38 +178,6 @@ export const DocumentSettingsDrawer = React.memo(
                 frontmatter={frontmatter}
                 onUpdateField={updateField}
               />
-            ),
-
-            // 5. 出力ファイル名規則・ガイド
-            filename: (
-        <details className={DETAILS_CARD_CLASS}>
-          <SettingsSectionSummary
-            icon={<FileDown className={SECTION_ICON_CLASS} />}
-            title={st.sectionFilename}
-            badge={filenameBadge}
-            badgeTestId="settings-badge-filename"
-          />
-
-          <div className="space-y-3 px-3 pb-3.5 pt-3">
-            {onChangeSkipPrintHeaderFooterNotice && (
-              <div className="space-y-2.5 pt-1">
-                <label className="flex cursor-pointer items-start gap-2 text-[11px] text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={!skipPrintHeaderFooterNotice}
-                    onChange={(e) =>
-                      onChangeSkipPrintHeaderFooterNotice(!e.target.checked)
-                    }
-                    className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-slate-600 bg-slate-900 accent-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-                  />
-                  <span className="leading-relaxed">
-                    {st.togglePrintNotice}
-                  </span>
-                </label>
-              </div>
-            )}
-          </div>
-        </details>
             ),
 
             // 3. デザインテーマ & カスタマイズ
@@ -256,11 +201,7 @@ export const DocumentSettingsDrawer = React.memo(
               />
             ),
           };
-          return SETTINGS_SECTION_ORDER.map((sectionId) => (
-            <React.Fragment key={sectionId}>
-              {sections[sectionId]}
-            </React.Fragment>
-          ));
+          return sections[activeTab];
         })()}
       </div>
     </aside>

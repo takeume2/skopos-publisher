@@ -10,8 +10,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ConfidentialSettingsSection (#313)", () => {
-  it("renders collapsed by default in none mode with neutral badge and hides label input and presets", () => {
+describe("ConfidentialSettingsSection (#313, #309)", () => {
+  it("renders content directly without details wrapper in none mode and hides label input and presets", () => {
     const { container } = render(
       <ConfidentialSettingsSection
         frontmatter={{ ...DEFAULT_FRONTMATTER, confidential_mode: "none" }}
@@ -19,19 +19,15 @@ describe("ConfidentialSettingsSection (#313)", () => {
       />
     );
 
-    const details = container.querySelector<HTMLDetailsElement>(
-      "details.mdpub-settings-details"
-    )!;
-    expect(details).toBeTruthy();
-    expect(details.open).toBe(false);
-    expect(details.getAttribute("data-confidential-active")).toBeNull();
-    expect(
-      details.querySelector("summary .mdpub-settings-title")?.textContent?.trim()
-    ).toBe("機密表示・透かし設定");
+    expect(container.querySelector("details")).toBeNull();
+    expect(container.querySelector("summary")).toBeNull();
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.getAttribute("data-confidential-active")).toBeNull();
 
-    const badge = screen.getByTestId("settings-badge-confidential");
-    expect(badge.textContent).toBe("なし");
-    expect(badge.classList.contains("text-slate-300")).toBe(true);
+    const noneRadio = screen.getByLabelText(/1\. 機密表示なし/) as HTMLInputElement;
+    expect(noneRadio.checked).toBe(true);
+    expect(screen.getByLabelText(/2\. 標準モード/)).toBeTruthy();
+    expect(screen.getByLabelText(/3\. 厳格モード/)).toBeTruthy();
     expect(container.querySelector('input[type="text"]')).toBeNull();
     expect(screen.queryByRole("button", { name: "社外秘" })).toBeNull();
   });
@@ -67,13 +63,12 @@ describe("ConfidentialSettingsSection (#313)", () => {
       />
     );
 
-    const details = container.querySelector<HTMLDetailsElement>(
-      "details.mdpub-settings-details"
-    )!;
-    expect(details.getAttribute("data-confidential-active")).toBe("true");
-    const standardBadge = screen.getByTestId("settings-badge-confidential");
-    expect(standardBadge.textContent).toBe("標準");
-    expect(standardBadge.classList.contains("text-amber-300")).toBe(true);
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.getAttribute("data-confidential-active")).toBe("true");
+    const standardRadio = screen.getByLabelText(
+      /2\. 標準モード/
+    ) as HTMLInputElement;
+    expect(standardRadio.checked).toBe(true);
 
     const labelInput = screen.getByDisplayValue(
       "CONFIDENTIAL"
@@ -95,17 +90,18 @@ describe("ConfidentialSettingsSection (#313)", () => {
       />
     );
 
-    expect(screen.getByTestId("settings-badge-confidential").textContent).toBe(
-      "厳格"
-    );
+    expect(
+      (screen.getByLabelText(/3\. 厳格モード/) as HTMLInputElement).checked
+    ).toBe(true);
+    expect(root.getAttribute("data-confidential-active")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "極秘" }));
     expect(onUpdateField).toHaveBeenCalledWith("confidential_label", "極秘");
   });
 
-  it("renders English badges and presets when locale is en", () => {
+  it("renders English labels and presets when locale is en", () => {
     const onUpdateField = vi.fn();
 
-    const { container } = render(
+    render(
       <I18nProvider locale="en">
         <ConfidentialSettingsSection
           frontmatter={{
@@ -118,13 +114,10 @@ describe("ConfidentialSettingsSection (#313)", () => {
       </I18nProvider>
     );
 
-    expect(
-      container
-        .querySelector("summary .mdpub-settings-title")
-        ?.textContent?.trim()
-    ).toBe("Confidentiality & Watermark");
-    expect(screen.getByTestId("settings-badge-confidential").textContent).toBe(
-      "Strict"
+    expect(screen.getByLabelText(/1\. None/)).toBeTruthy();
+    expect(screen.getByLabelText(/2\. Standard/)).toBeTruthy();
+    expect((screen.getByLabelText(/3\. Strict/) as HTMLInputElement).checked).toBe(
+      true
     );
 
     fireEvent.click(screen.getByRole("button", { name: "INTERNAL USE ONLY" }));
