@@ -29,7 +29,7 @@ describe("PageStructureSettingsSection (#313, #309)", () => {
       Array.from(container.querySelectorAll("h4")).map((el) =>
         el.textContent?.trim()
       )
-    ).toEqual(["表紙", "目次", "裏表紙", "ロゴ"]);
+    ).toEqual(["表紙", "目次", "裏表紙（奥付）", "ロゴ"]);
 
     const backCoverTextarea = container.querySelector("textarea")!;
     expect(backCoverTextarea).toBeTruthy();

@@ -27,6 +27,11 @@ describe("BasicSettingsSection (#308, #309)", () => {
 
     expect(container.querySelector("details")).toBeNull();
     expect(container.querySelector("summary")).toBeNull();
+    expect(
+      Array.from(container.querySelectorAll("h4")).map((el) =>
+        el.textContent?.trim()
+      )
+    ).toEqual(["文書メタデータ", "用紙・印刷設定"]);
 
     const titleTextarea = container.querySelector("textarea")!;
     expect(titleTextarea.classList.contains("mdpub-auto-textarea")).toBe(true);
@@ -102,7 +107,7 @@ describe("BasicSettingsSection (#308, #309)", () => {
   });
 
   it("renders localized labels in ja and en locales", () => {
-    const { rerender } = render(
+    const { container, rerender } = render(
       <I18nProvider locale="ja">
         <BasicSettingsSection
           frontmatter={{
@@ -117,6 +122,11 @@ describe("BasicSettingsSection (#308, #309)", () => {
         />
       </I18nProvider>
     );
+    expect(
+      Array.from(container.querySelectorAll("h4")).map((el) =>
+        el.textContent?.trim()
+      )
+    ).toEqual(["文書メタデータ", "用紙・印刷設定"]);
     expect(screen.getByLabelText("文書言語")).toBeTruthy();
     expect(
       screen.getByLabelText(
@@ -139,6 +149,11 @@ describe("BasicSettingsSection (#308, #309)", () => {
         />
       </I18nProvider>
     );
+    expect(
+      Array.from(container.querySelectorAll("h4")).map((el) =>
+        el.textContent?.trim()
+      )
+    ).toEqual(["Document Metadata", "Page & Print Settings"]);
     expect(screen.getByLabelText("Document Language")).toBeTruthy();
     expect(
       screen.getByLabelText(

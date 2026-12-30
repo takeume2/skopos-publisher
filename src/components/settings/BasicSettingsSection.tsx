@@ -30,6 +30,9 @@ export function BasicSettingsSection({
 
   return (
     <div className="space-y-3">
+        <h4 className="text-[11px] font-medium text-slate-400">
+          {st.subheadingDocMetadata}
+        </h4>
         <div>
           <label className="mb-1 flex items-center justify-between text-[11px] text-slate-400">
             <span>{st.fieldTitle}</span>
@@ -94,6 +97,10 @@ export function BasicSettingsSection({
             className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           />
         </div>
+
+        <h4 className="border-t border-slate-800 pt-2.5 text-[11px] font-medium text-slate-400">
+          {st.subheadingPaperPrint}
+        </h4>
 
         <div className="grid grid-cols-2 gap-2">
           <div>

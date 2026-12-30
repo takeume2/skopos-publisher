@@ -7,6 +7,7 @@ import {
   X,
 } from "lucide-react";
 import type { SharedAssetSummary } from "@/hooks/useIndexedDbStorage";
+import { formatMessage } from "@/lib/i18n";
 import {
   getDefaultLineHeight,
   resolveDocumentLang,
@@ -14,6 +15,7 @@ import {
 import type {
   DocumentFrontmatter,
   DocumentLang,
+  DocumentTheme,
 } from "@/types/document";
 import { useI18n } from "./I18nProvider";
 import { BasicSettingsSection } from "./settings/BasicSettingsSection";
@@ -49,6 +51,7 @@ const SETTINGS_SECTION_ORDER: readonly SettingsSectionId[] = [
 ];
 
 const TAB_ICONS = { basic: Type, pageStructure: LayoutTemplate, theme: Palette, confidential: ShieldAlert } as const;
+const THEME_LABELS: Record<DocumentTheme, string> = { business: "Business", technical: "Technical", minimal: "Minimal" };
 
 export const DocumentSettingsDrawer = React.memo(
   function DocumentSettingsDrawer({
@@ -129,6 +132,32 @@ export const DocumentSettingsDrawer = React.memo(
     tabRefs.current[SETTINGS_SECTION_ORDER[next]]?.focus();
   };
   const tabLabels: Record<SettingsSectionId, string> = { basic: st.tabBasic, pageStructure: st.tabPageStructure, theme: st.tabTheme, confidential: st.tabConfidential };
+  const isConfidentialActive = frontmatter.confidential_mode !== "none";
+  const confLabelText = frontmatter.confidential_label.trim() || "CONFIDENTIAL";
+  const confStatusText =
+    frontmatter.confidential_mode === "strict"
+      ? formatMessage(st.statusConfStrict, { label: confLabelText })
+      : frontmatter.confidential_mode === "standard"
+        ? formatMessage(st.statusConfStandard, { label: confLabelText })
+        : st.statusConfNone;
+  const activePageParts = [
+    frontmatter.cover ? st.statusPageCover : null,
+    frontmatter.toc ? st.statusPageToc : null,
+    frontmatter.back_cover ? st.statusPageBackCover : null,
+  ].filter((part): part is string => part !== null);
+  const statusChips: Array<{ id: string; tab: SettingsSectionId; text: string; highlighted?: boolean }> = [
+    { id: "confidential", tab: "confidential", text: confStatusText, highlighted: isConfidentialActive },
+    { id: "pageStructure", tab: "pageStructure", text: activePageParts.length > 0 ? activePageParts.join(st.statusPageSeparator) : st.statusPageNone },
+    { id: "theme", tab: "theme", text: THEME_LABELS[frontmatter.theme] ?? frontmatter.theme },
+    {
+      id: "paper",
+      tab: "basic",
+      text: formatMessage(st.statusPaperFormat, {
+        size: frontmatter.page_size,
+        orientation: frontmatter.orientation === "landscape" ? st.statusOrientationLandscape : st.statusOrientationPortrait,
+      }),
+    },
+  ];
 
   return (
     <aside className="no-print flex h-full w-[320px] shrink-0 flex-col border-l border-slate-800 bg-slate-900 text-slate-200">
@@ -157,6 +186,34 @@ export const DocumentSettingsDrawer = React.memo(
             </button>
           );
         })}
+      </div>
+
+      <div
+        role="group"
+        aria-label={st.statusBarAria}
+        className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-800 bg-slate-900/90 px-3 py-2"
+      >
+        {statusChips.map((chip) => (
+          <button
+            key={chip.id}
+            type="button"
+            data-status-chip={chip.id}
+            data-confidential-active={
+              chip.id === "confidential" && chip.highlighted ? "true" : undefined
+            }
+            title={formatMessage(st.statusChipJumpTitle, { tab: tabLabels[chip.tab] })}
+            onClick={() => selectTab(chip.tab)}
+            className={`max-w-full truncate rounded border px-1.5 py-0.5 text-[10px] leading-tight transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              chip.highlighted
+                ? "border-amber-500/60 bg-amber-500/15 font-medium text-amber-300 hover:border-amber-400 hover:bg-amber-500/25"
+                : chip.id === "confidential"
+                  ? "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                  : "border-slate-700/80 bg-slate-800/80 text-slate-300 hover:border-sky-500/60 hover:bg-slate-800 hover:text-white"
+            }`}
+          >
+            {chip.text}
+          </button>
+        ))}
       </div>
 
       <div ref={scrollContainerRef} id={`settings-tabpanel-${activeTab}`} role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`} onScroll={(e) => { scrollPositionsRef.current[activeTab] = e.currentTarget.scrollTop; }} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] bg-slate-950 p-3 text-xs">
