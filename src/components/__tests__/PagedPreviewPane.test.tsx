@@ -16,6 +16,7 @@ import {
   PagedPreviewPane,
   computePreviewDebounceMs,
   needsNamedPageGridFlush,
+  reclaimColumnOverflowListItems,
   type PagedPreviewPaneHandle,
 } from "@/components/PagedPreviewPane";
 
@@ -37,6 +38,10 @@ interface MockChunker {
       register: (fn: (...args: unknown[]) => unknown) => void;
     };
     onOverflow: {
+      fns: Array<(...args: unknown[]) => unknown>;
+      register: (fn: (...args: unknown[]) => unknown) => void;
+    };
+    beforeRenderResult: {
       fns: Array<(...args: unknown[]) => unknown>;
       register: (fn: (...args: unknown[]) => unknown) => void;
     };
@@ -190,6 +195,7 @@ vi.mock("pagedjs", () => {
           onPageLayout: makeMockHook(),
           renderNode: makeMockHook(),
           onOverflow: makeMockHook(),
+          beforeRenderResult: makeMockHook(),
           afterPageLayout: makeMockHook(),
         },
       };
@@ -1949,5 +1955,536 @@ describe("PagedPreviewPane preview visibility & named-page reflow optimization (
       )
     );
     expect(canvas!.classList.contains("is-page-visibility-auto")).toBe(true);
+  });
+});
+
+describe("reclaimColumnOverflowListItems & beforeRenderResult list overflow recovery (#327)", () => {
+  beforeEach(() => {
+    previewQueue.length = 0;
+    activeScrollContainer = null;
+    document
+      .querySelectorAll("style[data-pagedjs-inserted-styles]")
+      .forEach((el) => el.remove());
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  function makeBoxRect(
+    left: number,
+    top: number,
+    width: number,
+    height: number
+  ): DOMRect {
+    return {
+      x: left,
+      y: top,
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    } as DOMRect;
+  }
+
+  function buildSourceListDoc() {
+    const frag = document.createDocumentFragment();
+    const article = document.createElement("article");
+    article.setAttribute("data-ref", "art-1");
+    const main = document.createElement("main");
+    main.className = "doc-body";
+    main.setAttribute("data-ref", "main-1");
+    const para = document.createElement("p");
+    para.setAttribute("data-ref", "p-1");
+    para.textContent = "123456789 ".repeat(10);
+    const ol = document.createElement("ol");
+    ol.setAttribute("data-ref", "ol-1");
+
+    const sourceItems = [
+      "ドキュメント設定の説明",
+      "変更内容はエディタ先頭の YAML フロントマターにも自動で反映",
+      "テスト",
+    ].map((text, idx) => {
+      const li = document.createElement("li");
+      li.setAttribute("data-ref", `li-${idx + 1}`);
+      li.setAttribute("data-item-num", String(idx + 1));
+      li.textContent = text;
+      ol.appendChild(li);
+      return li;
+    });
+
+    const callout = document.createElement("div");
+    callout.className = "callout";
+    callout.setAttribute("data-ref", "callout-1");
+    callout.textContent = "NOTE";
+
+    main.append(para, ol, callout);
+    article.appendChild(main);
+    frag.appendChild(article);
+
+    return { frag, article, main, para, ol, sourceItems, callout };
+  }
+
+  it("reclaims a mid-list <li> pushed into right column overflow and rewinds breakToken via beforeRenderResult hook before Chunker token registration (140-rep case)", async () => {
+    render(
+      <PagedPreviewPane
+        documentId="doc-li-overflow-140"
+        markdown="# 本文"
+        frontmatter={DEFAULT_FRONTMATTER}
+        assets={{}}
+        autoUpdate={true}
+        onToggleAutoUpdate={vi.fn()}
+        showMarginGuides={false}
+        onToggleMarginGuides={vi.fn()}
+        layoutMode="single"
+        onLayoutModeChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    const { chunker } = previewQueue[0];
+
+    const { article: sourceArticle, sourceItems } = buildSourceListDoc();
+
+    const pageEl = document.createElement("div");
+    pageEl.className = "pagedjs_page";
+    const area = document.createElement("div");
+    area.className = "pagedjs_page_content";
+    area.getBoundingClientRect = () => makeBoxRect(600, -150, 618, 899);
+
+    const wrapper = document.createElement("div");
+    const article = document.createElement("article");
+    article.setAttribute("data-ref", "art-1");
+    article.setAttribute("data-split-to", "art-1");
+    const main = document.createElement("main");
+    main.setAttribute("data-ref", "main-1");
+    main.setAttribute("data-split-to", "main-1");
+    const ol = document.createElement("ol");
+    ol.setAttribute("data-ref", "ol-1");
+    ol.setAttribute("start", "1");
+    ol.setAttribute("data-split-to", "ol-1");
+    ol.setAttribute("data-split-original", "true");
+
+    const li1 = document.createElement("li");
+    li1.setAttribute("data-ref", "li-1");
+    li1.setAttribute("data-item-num", "1");
+    li1.textContent = "ドキュメント設定の説明";
+    li1.getBoundingClientRect = () => makeBoxRect(625, 680, 593, 24);
+
+    // 2項目目が次カラム（可視領域右端 1218 より右外 2311）へ押し出された状態を再現
+    const li2 = document.createElement("li");
+    li2.setAttribute("data-ref", "li-2");
+    li2.setAttribute("data-item-num", "2");
+    li2.textContent = "変更内容はエディタ先頭の YAML フロントマターにも自動で反映";
+    li2.getBoundingClientRect = () => makeBoxRect(2311, -150, 593, 43);
+
+    ol.append(li1, li2);
+    main.appendChild(ol);
+    article.appendChild(main);
+    wrapper.appendChild(article);
+    area.appendChild(wrapper);
+    pageEl.appendChild(area);
+
+    const layoutObj = { element: area };
+    const startToken = { node: sourceArticle as Node, offset: 0 };
+    const breakToken = { node: sourceItems[2] as Node, offset: 0 };
+
+    chunker.hooks.onPageLayout.fns.forEach((fn) =>
+      fn(wrapper, startToken, layoutObj)
+    );
+    chunker.hooks.beforeRenderResult.fns.forEach((fn) =>
+      fn(breakToken, wrapper, layoutObj)
+    );
+
+    expect(Array.from(ol.children)).toEqual([li1]);
+    expect(ol.getAttribute("data-split-to")).toBe("ol-1");
+    expect(breakToken.node).toBe(sourceItems[1]);
+    expect(breakToken.offset).toBe(0);
+  });
+
+  it("rewinds breakToken before Chunker tokens registration so a following chapter/backcover forced break or full-page <li> never triggers Layout repeated (#327)", async () => {
+    render(
+      <PagedPreviewPane
+        documentId="doc-li-forced-break-no-loop"
+        markdown="# 本文"
+        frontmatter={DEFAULT_FRONTMATTER}
+        assets={{}}
+        autoUpdate={true}
+        onToggleAutoUpdate={vi.fn()}
+        showMarginGuides={false}
+        onToggleMarginGuides={vi.fn()}
+        layoutMode="single"
+        onLayoutModeChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    const { chunker } = previewQueue[0];
+
+    const { article: sourceArticle, sourceItems } = buildSourceListDoc();
+    const backcover = document.createElement("section");
+    backcover.className = "doc-backcover";
+    backcover.setAttribute("data-ref", "backcover-1");
+    sourceArticle.appendChild(backcover);
+
+    const serializeToken = (token: { node: Node; offset: number }) => {
+      const el =
+        token.node instanceof Element ? token.node : token.node.parentElement;
+      const index = token.node.parentElement
+        ? Array.from(token.node.parentElement.childNodes).indexOf(
+            token.node as ChildNode
+          )
+        : 0;
+      return JSON.stringify({
+        node: el?.getAttribute("data-ref"),
+        index,
+        offset: token.offset,
+      });
+    };
+
+    // Page 1: li3 が右カラムへ溢れた状態で直後の強制改ページ要素 (backcover) の breakToken が生成される
+    const page1El = document.createElement("div");
+    page1El.className = "pagedjs_page";
+    const area1 = document.createElement("div");
+    area1.className = "pagedjs_page_content";
+    area1.getBoundingClientRect = () => makeBoxRect(600, 0, 618, 899);
+    const wrapper1 = document.createElement("div");
+    const ol1 = document.createElement("ol");
+    ol1.setAttribute("data-ref", "ol-1");
+    const li1 = document.createElement("li");
+    li1.setAttribute("data-ref", "li-1");
+    li1.textContent = "1";
+    li1.getBoundingClientRect = () => makeBoxRect(625, 820, 593, 24);
+    const li3Overflow = document.createElement("li");
+    li3Overflow.setAttribute("data-ref", "li-3");
+    li3Overflow.textContent = "テスト";
+    li3Overflow.getBoundingClientRect = () => makeBoxRect(2311, 0, 593, 24);
+    ol1.append(li1, li3Overflow);
+    wrapper1.appendChild(ol1);
+    area1.appendChild(wrapper1);
+    page1El.appendChild(area1);
+
+    const tokens: string[] = [];
+    const layout1 = { element: area1 };
+    const page1BreakToken = { node: backcover as Node, offset: 0 };
+
+    chunker.hooks.onPageLayout.fns.forEach((fn) =>
+      fn(wrapper1, { node: sourceArticle, offset: 0 }, layout1)
+    );
+    chunker.hooks.beforeRenderResult.fns.forEach((fn) =>
+      fn(page1BreakToken, wrapper1, layout1)
+    );
+
+    // Chunker.layout() は beforeRenderResult の直後に tokens へ登録する
+    const token1 = serializeToken(page1BreakToken);
+    expect(tokens.lastIndexOf(token1)).toBe(-1);
+    tokens.push(token1);
+    expect(page1BreakToken.node).toBe(sourceItems[2]);
+    expect(token1).toContain('"node":"li-3"');
+
+    // afterPageLayout が後から breakToken を書き換えないことも検証
+    chunker.hooks.afterPageLayout.fns.forEach((fn) =>
+      fn(page1El, { element: page1El, area: area1 }, page1BreakToken)
+    );
+    expect(page1BreakToken.node).toBe(sourceItems[2]);
+
+    // Page 2: 巻き戻された li3 が可視領域内に描画され、再度 backcover で改ページされる
+    const page2El = document.createElement("div");
+    page2El.className = "pagedjs_page";
+    const area2 = document.createElement("div");
+    area2.className = "pagedjs_page_content";
+    area2.getBoundingClientRect = () => makeBoxRect(600, 0, 618, 899);
+    const wrapper2 = document.createElement("div");
+    const ol2 = document.createElement("ol");
+    ol2.setAttribute("data-ref", "ol-1");
+    ol2.setAttribute("data-split-from", "ol-1");
+    const li3Visible = document.createElement("li");
+    li3Visible.setAttribute("data-ref", "li-3");
+    li3Visible.textContent = "テスト";
+    li3Visible.getBoundingClientRect = () => makeBoxRect(625, 0, 593, 24);
+    ol2.appendChild(li3Visible);
+    wrapper2.appendChild(ol2);
+    area2.appendChild(wrapper2);
+    page2El.appendChild(area2);
+
+    const layout2 = { element: area2 };
+    const page2BreakToken = { node: backcover as Node, offset: 0 };
+    chunker.hooks.onPageLayout.fns.forEach((fn) =>
+      fn(wrapper2, page1BreakToken, layout2)
+    );
+    chunker.hooks.beforeRenderResult.fns.forEach((fn) =>
+      fn(page2BreakToken, wrapper2, layout2)
+    );
+
+    const token2 = serializeToken(page2BreakToken);
+    expect(tokens.lastIndexOf(token2)).toBe(-1);
+    expect(page2BreakToken.node).toBe(backcover);
+    expect(token2).toContain('"node":"backcover-1"');
+  });
+
+  it("synthesizes an overflow Range in onOverflow when Paged.js misses a trailing overflowing <li> at document end (#327)", async () => {
+    render(
+      <PagedPreviewPane
+        documentId="doc-li-end-of-doc-overflow"
+        markdown="# 本文"
+        frontmatter={DEFAULT_FRONTMATTER}
+        assets={{}}
+        autoUpdate={true}
+        onToggleAutoUpdate={vi.fn()}
+        showMarginGuides={false}
+        onToggleMarginGuides={vi.fn()}
+        layoutMode="single"
+        onLayoutModeChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    const { chunker } = previewQueue[0];
+    const { sourceItems } = buildSourceListDoc();
+
+    const pageEl = document.createElement("div");
+    pageEl.className = "pagedjs_page";
+    const area = document.createElement("div");
+    area.className = "pagedjs_page_content";
+    area.getBoundingClientRect = () => makeBoxRect(600, 0, 618, 899);
+    const wrapper = document.createElement("div");
+    const ol = document.createElement("ol");
+    ol.setAttribute("data-ref", "ol-1");
+    const li1 = document.createElement("li");
+    li1.setAttribute("data-ref", "li-1");
+    li1.textContent = "1";
+    li1.getBoundingClientRect = () => makeBoxRect(625, 840, 593, 24);
+    const li2 = document.createElement("li");
+    li2.setAttribute("data-ref", "li-2");
+    li2.textContent = "末尾項目";
+    li2.getBoundingClientRect = () => makeBoxRect(2311, 0, 593, 24);
+    ol.append(li1, li2);
+    wrapper.appendChild(ol);
+    area.appendChild(wrapper);
+    pageEl.appendChild(area);
+
+    const layout = { element: area };
+    const overflowResults = chunker.hooks.onOverflow.fns.map((fn) =>
+      fn(undefined, wrapper, makeBoxRect(600, 0, 618, 899), layout)
+    );
+    const synthesized = overflowResults.find(
+      (r): r is Range => r instanceof Range
+    );
+    expect(synthesized).toBeDefined();
+    expect(synthesized!.startContainer).toBe(ol);
+    expect(synthesized!.startOffset).toBe(1);
+
+    // すでに開始トークンが同じ <li> を指す場合は無限ループ防止のため Range を生成しない
+    chunker.hooks.onPageLayout.fns.forEach((fn) =>
+      fn(wrapper, { node: sourceItems[1], offset: 0 }, layout)
+    );
+    const guardedResults = chunker.hooks.onOverflow.fns.map((fn) =>
+      fn(undefined, wrapper, makeBoxRect(600, 0, 618, 899), layout)
+    );
+    expect(guardedResults.find((r) => typeof r !== "undefined")).toBeUndefined();
+  });
+
+  it("reclaims the final <li> of an unsplit <ol> pushed into column overflow before a following callout (130-rep case)", () => {
+    const { sourceItems, callout } = buildSourceListDoc();
+
+    const pageEl = document.createElement("div");
+    pageEl.className = "pagedjs_page";
+    const area = document.createElement("div");
+    area.className = "pagedjs_page_content";
+    area.getBoundingClientRect = () => makeBoxRect(600, -150, 618, 899);
+
+    const wrapper = document.createElement("div");
+    const article = document.createElement("article");
+    article.setAttribute("data-ref", "art-1");
+    article.setAttribute("data-split-to", "art-1");
+    const main = document.createElement("main");
+    main.setAttribute("data-ref", "main-1");
+    main.setAttribute("data-split-to", "main-1");
+    const ol = document.createElement("ol");
+    ol.setAttribute("data-ref", "ol-1");
+    ol.setAttribute("start", "1");
+
+    const li1 = document.createElement("li");
+    li1.setAttribute("data-ref", "li-1");
+    li1.setAttribute("data-item-num", "1");
+    li1.textContent = "1";
+    li1.getBoundingClientRect = () => makeBoxRect(625, 650, 593, 24);
+
+    const li2 = document.createElement("li");
+    li2.setAttribute("data-ref", "li-2");
+    li2.setAttribute("data-item-num", "2");
+    li2.textContent = "2";
+    li2.getBoundingClientRect = () => makeBoxRect(625, 680, 593, 43);
+
+    const li3 = document.createElement("li");
+    li3.setAttribute("data-ref", "li-3");
+    li3.setAttribute("data-item-num", "3");
+    li3.textContent = "テスト";
+    li3.getBoundingClientRect = () => makeBoxRect(2311, -150, 593, 24);
+
+    ol.append(li1, li2, li3);
+    main.appendChild(ol);
+    article.appendChild(main);
+    wrapper.appendChild(article);
+    area.appendChild(wrapper);
+    pageEl.appendChild(area);
+
+    const breakToken = { node: callout as Node, offset: 0 };
+    const reclaimed = reclaimColumnOverflowListItems(
+      pageEl,
+      { element: pageEl, area },
+      breakToken
+    );
+
+    expect(reclaimed).toBe(true);
+    expect(Array.from(ol.children)).toEqual([li1, li2]);
+    expect(ol.getAttribute("data-split-to")).toBe("ol-1");
+    expect(ol.getAttribute("data-split-original")).toBe("true");
+    expect(breakToken.node).toBe(sourceItems[2]);
+    expect(breakToken.offset).toBe(0);
+  });
+
+  it("removes an emptied <ol> and rewinds breakToken to <ol> when its first <li> overflows after preceding content", () => {
+    const { ol: sourceOl, sourceItems } = buildSourceListDoc();
+
+    const pageEl = document.createElement("div");
+    pageEl.className = "pagedjs_page";
+    const area = document.createElement("div");
+    area.className = "pagedjs_page_content";
+    area.getBoundingClientRect = () => makeBoxRect(600, 0, 618, 899);
+
+    const wrapper = document.createElement("div");
+    const main = document.createElement("main");
+    main.setAttribute("data-ref", "main-1");
+    const para = document.createElement("p");
+    para.setAttribute("data-ref", "p-1");
+    para.textContent = "先行段落";
+    const ol = document.createElement("ol");
+    ol.setAttribute("data-ref", "ol-1");
+    const li1 = document.createElement("li");
+    li1.setAttribute("data-ref", "li-1");
+    li1.textContent = "最初の項目";
+    li1.getBoundingClientRect = () => makeBoxRect(2311, 0, 593, 24);
+    ol.appendChild(li1);
+    main.append(para, ol);
+    wrapper.appendChild(main);
+    area.appendChild(wrapper);
+    pageEl.appendChild(area);
+
+    const breakToken = { node: sourceItems[1] as Node, offset: 0 };
+    const reclaimed = reclaimColumnOverflowListItems(
+      pageEl,
+      { element: pageEl, area },
+      breakToken
+    );
+
+    expect(reclaimed).toBe(true);
+    expect(main.querySelector("ol")).toBeNull();
+    expect(main.getAttribute("data-split-to")).toBe("main-1");
+    expect(breakToken.node).toBe(sourceOl);
+    expect(breakToken.offset).toBe(0);
+  });
+
+  it("reclaims a partially split leaf <li> when a client rect fragment spills into the next column, and preserves guards", () => {
+    const { sourceItems, callout } = buildSourceListDoc();
+
+    const pageEl = document.createElement("div");
+    pageEl.className = "pagedjs_page";
+    const area = document.createElement("div");
+    area.className = "pagedjs_page_content";
+    area.getBoundingClientRect = () => makeBoxRect(600, 0, 618, 899);
+
+    const wrapper = document.createElement("div");
+    const ol = document.createElement("ol");
+    ol.setAttribute("data-ref", "ol-1");
+
+    const li1 = document.createElement("li");
+    li1.setAttribute("data-ref", "li-1");
+    li1.textContent = "1";
+    li1.getBoundingClientRect = () => makeBoxRect(625, 840, 593, 24);
+
+    const li2 = document.createElement("li");
+    li2.setAttribute("data-ref", "li-2");
+    li2.textContent = "2行に跨ぐ項目";
+    li2.getBoundingClientRect = () => makeBoxRect(625, 875, 2279, 24);
+    li2.getClientRects = () =>
+      [
+        makeBoxRect(625, 875, 593, 22),
+        makeBoxRect(2311, 0, 593, 22),
+      ] as unknown as DOMRectList;
+
+    ol.append(li1, li2);
+    wrapper.appendChild(ol);
+    area.appendChild(wrapper);
+    pageEl.appendChild(area);
+
+    const breakToken = { node: sourceItems[2] as Node, offset: 4 };
+    expect(
+      reclaimColumnOverflowListItems(pageEl, { element: pageEl, area }, breakToken)
+    ).toBe(true);
+    expect(Array.from(ol.children)).toEqual([li1]);
+    expect(breakToken.node).toBe(sourceItems[1]);
+    expect(breakToken.offset).toBe(0);
+
+    // ページ先頭で先行コンテンツがない場合は無限ループ防止のため回収しない
+    const soloPageEl = document.createElement("div");
+    soloPageEl.className = "pagedjs_page";
+    const soloArea = document.createElement("div");
+    soloArea.className = "pagedjs_page_content";
+    soloArea.getBoundingClientRect = () => makeBoxRect(600, 0, 618, 899);
+    const soloOl = document.createElement("ol");
+    soloOl.setAttribute("data-ref", "ol-1");
+    const soloLi = document.createElement("li");
+    soloLi.setAttribute("data-ref", "li-1");
+    soloLi.textContent = "先頭項目";
+    soloLi.getBoundingClientRect = () => makeBoxRect(2311, 0, 593, 24);
+    soloOl.appendChild(soloLi);
+    soloArea.appendChild(soloOl);
+    soloPageEl.appendChild(soloArea);
+
+    const soloBreakToken = { node: callout as Node, offset: 0 };
+    expect(
+      reclaimColumnOverflowListItems(
+        soloPageEl,
+        { element: soloPageEl, area: soloArea },
+        soloBreakToken
+      )
+    ).toBe(false);
+    expect(soloOl.children).toHaveLength(1);
+    expect(soloBreakToken.node).toBe(callout);
+
+    // 単一ページ固定の名前付きページ（cover 等）は先行要素があっても対象外
+    const coverPageEl = document.createElement("div");
+    coverPageEl.className = "pagedjs_page pagedjs_named_page pagedjs_cover_page";
+    const coverArea = document.createElement("div");
+    coverArea.className = "pagedjs_page_content";
+    coverArea.getBoundingClientRect = () => makeBoxRect(600, 0, 618, 899);
+    const coverOl = document.createElement("ol");
+    coverOl.setAttribute("data-ref", "ol-1");
+    const coverLi1 = document.createElement("li");
+    coverLi1.setAttribute("data-ref", "li-1");
+    coverLi1.textContent = "1";
+    coverLi1.getBoundingClientRect = () => makeBoxRect(625, 840, 593, 24);
+    const coverLi2 = document.createElement("li");
+    coverLi2.setAttribute("data-ref", "li-2");
+    coverLi2.textContent = "2";
+    coverLi2.getBoundingClientRect = () => makeBoxRect(2311, 0, 593, 24);
+    coverOl.append(coverLi1, coverLi2);
+    coverArea.appendChild(coverOl);
+    coverPageEl.appendChild(coverArea);
+
+    const coverBreakToken = { node: sourceItems[2] as Node, offset: 0 };
+    expect(
+      reclaimColumnOverflowListItems(
+        coverPageEl,
+        { element: coverPageEl, area: coverArea },
+        coverBreakToken
+      )
+    ).toBe(false);
+    expect(coverOl.children).toHaveLength(2);
+    expect(coverBreakToken.node).toBe(sourceItems[2]);
   });
 });
