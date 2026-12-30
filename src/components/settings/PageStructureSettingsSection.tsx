@@ -32,9 +32,8 @@ export function PageStructureSettingsSection({
   onSaveAsset,
   onNotice,
 }: PageStructureSettingsSectionProps) {
-  const { locale, dict } = useI18n();
+  const { dict } = useI18n();
   const st = dict.settings;
-  const isJa = locale !== "en";
 
   const resolvedLogoSrc = frontmatter.logo
     ? resolveAssetSrc(frontmatter.logo, assets)
@@ -50,7 +49,7 @@ export function PageStructureSettingsSection({
     <div className="space-y-3">
         <div className="space-y-2">
           <h4 className="text-[11px] font-medium text-slate-400">
-            {isJa ? "表紙" : "Cover"}
+            {st.subheadingCover}
           </h4>
           <label className="flex cursor-pointer items-center justify-between">
             <span>{st.enableCover}</span>
@@ -100,7 +99,7 @@ export function PageStructureSettingsSection({
 
         <div className="space-y-2">
           <h4 className="border-t border-slate-800 pt-2.5 text-[11px] font-medium text-slate-400">
-            {isJa ? "目次" : "TOC"}
+            {st.subheadingToc}
           </h4>
           <label className="flex cursor-pointer items-center justify-between">
             <span>{st.enableToc}</span>
@@ -132,7 +131,7 @@ export function PageStructureSettingsSection({
 
         <div className="space-y-2">
           <h4 className="border-t border-slate-800 pt-2.5 text-[11px] font-medium text-slate-400">
-            {isJa ? "裏表紙" : "Back Cover"}
+            {st.subheadingBackCover}
           </h4>
           <label className="flex cursor-pointer items-center justify-between">
             <span>{st.enableBackCover}</span>
@@ -175,7 +174,7 @@ export function PageStructureSettingsSection({
 
         <div className="space-y-2 border-t border-slate-800 pt-2.5">
           <h4 className="text-[11px] font-medium text-slate-400">
-            {isJa ? "ロゴ" : "Logo"}
+            {st.subheadingLogo}
           </h4>
           <ImageDropField
             label={st.logoImageLabel}

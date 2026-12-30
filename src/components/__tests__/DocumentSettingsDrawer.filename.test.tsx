@@ -176,6 +176,9 @@ describe("DocumentSettingsDrawer tabs and print notice (#10, #263, #264, #309)",
     expect(initialPanel.id).toBe("settings-tabpanel-basic");
     expect(initialPanel.getAttribute("aria-labelledby")).toBe("settings-tab-basic");
     expect(initialPanel.classList.contains("bg-slate-950")).toBe(true);
+    expect(
+      Array.from(initialPanel.querySelectorAll("h4")).map((el) => el.textContent?.trim())
+    ).toEqual(["文書メタデータ", "用紙・印刷設定"]);
     expect(within(initialPanel).getByLabelText("文書言語")).toBeTruthy();
 
     // 構成タブへ切替
@@ -188,7 +191,7 @@ describe("DocumentSettingsDrawer tabs and print notice (#10, #263, #264, #309)",
     expect(pagePanel.getAttribute("aria-labelledby")).toBe("settings-tab-pageStructure");
     expect(
       Array.from(pagePanel.querySelectorAll("h4")).map((el) => el.textContent?.trim())
-    ).toEqual(["表紙", "目次", "裏表紙", "ロゴ"]);
+    ).toEqual(["表紙", "目次", "裏表紙（奥付）", "ロゴ"]);
     const backCoverTextarea = pagePanel.querySelector("textarea")!;
     expect(backCoverTextarea.classList.contains("mdpub-auto-textarea")).toBe(true);
 
@@ -199,7 +202,7 @@ describe("DocumentSettingsDrawer tabs and print notice (#10, #263, #264, #309)",
     expect(themePanel.getAttribute("aria-labelledby")).toBe("settings-tab-theme");
     expect(
       Array.from(themePanel.querySelectorAll("h4")).map((el) => el.textContent?.trim())
-    ).toEqual(["テーマ", "配色", "フォント"]);
+    ).toEqual(["テーマ選択", "カラー・見出し", "タイポグラフィ"]);
 
     // 機密タブへ切替
     fireEvent.click(tabs[3]);
@@ -333,5 +336,189 @@ describe("DocumentSettingsDrawer tabs and print notice (#10, #263, #264, #309)",
     // Home キーで基本タブへ戻る → 180 が復元される
     fireEvent.keyDown(tabs[2], { key: "Home" });
     expect(scrollContainer.scrollTop).toBe(180);
+  });
+
+  it("renders persistent 4-chip status summary bar across tabs, formats confidentiality/pages/theme/paper in ja and en, and jumps to target tabs on click (#314)", () => {
+    const baseProps = {
+      isOpen: true,
+      onClose: vi.fn(),
+      assets: {},
+      onChangeFrontmatter: vi.fn(),
+      onSaveAsset: vi.fn().mockResolvedValue(undefined),
+      onRemoveAsset: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const { rerender } = render(
+      <I18nProvider locale="ja">
+        <DocumentSettingsDrawer
+          {...baseProps}
+          frontmatter={{
+            ...DEFAULT_FRONTMATTER,
+            confidential_mode: "none",
+            cover: true,
+            toc: true,
+            back_cover: true,
+            theme: "business",
+            page_size: "A4",
+            orientation: "portrait",
+          }}
+        />
+      </I18nProvider>
+    );
+
+    const statusBar = screen.getByRole("group", { name: "現在の設定サマリー" });
+    const chips = within(statusBar).getAllByRole("button");
+    expect(chips).toHaveLength(4);
+    expect(chips.every((btn) => btn.getAttribute("type") === "button")).toBe(true);
+    expect(chips.map((btn) => btn.textContent?.trim())).toEqual([
+      "機密: なし",
+      "表紙・目次・奥付",
+      "Business",
+      "A4縦",
+    ]);
+    expect(chips[0].getAttribute("data-confidential-active")).toBeNull();
+    expect(chips[0].className).toContain("text-slate-400");
+    expect(chips[0].className).not.toContain("amber");
+
+    // 機密チップクリック → confidential タブへ遷移し、サマリーバーは常時表示を維持
+    fireEvent.click(chips[0]);
+    expect(screen.getByRole("tabpanel").id).toBe("settings-tabpanel-confidential");
+    expect(screen.getByRole("group", { name: "現在の設定サマリー" })).toBeTruthy();
+
+    // ページ構成チップクリック → pageStructure タブへ遷移
+    fireEvent.click(chips[1]);
+    expect(screen.getByRole("tabpanel").id).toBe("settings-tabpanel-pageStructure");
+    expect(screen.getByRole("group", { name: "現在の設定サマリー" })).toBeTruthy();
+
+    // テーマチップクリック → theme タブへ遷移
+    fireEvent.click(chips[2]);
+    expect(screen.getByRole("tabpanel").id).toBe("settings-tabpanel-theme");
+    expect(screen.getByRole("group", { name: "現在の設定サマリー" })).toBeTruthy();
+
+    // 用紙・向きチップクリック → basic タブへ遷移
+    fireEvent.click(chips[3]);
+    expect(screen.getByRole("tabpanel").id).toBe("settings-tabpanel-basic");
+
+    // standard モード（アンバー強調）＋ 一部構成のみ ON ＋ Technical ＋ A4横
+    rerender(
+      <I18nProvider locale="ja">
+        <DocumentSettingsDrawer
+          {...baseProps}
+          frontmatter={{
+            ...DEFAULT_FRONTMATTER,
+            confidential_mode: "standard",
+            confidential_label: "社外秘",
+            cover: true,
+            toc: false,
+            back_cover: true,
+            theme: "technical",
+            page_size: "A4",
+            orientation: "landscape",
+          }}
+        />
+      </I18nProvider>
+    );
+    const stdChips = within(
+      screen.getByRole("group", { name: "現在の設定サマリー" })
+    ).getAllByRole("button");
+    expect(stdChips.map((btn) => btn.textContent?.trim())).toEqual([
+      "標準: 社外秘",
+      "表紙・奥付",
+      "Technical",
+      "A4横",
+    ]);
+    expect(stdChips[0].getAttribute("data-confidential-active")).toBe("true");
+    expect(stdChips[0].className).toContain("amber");
+
+    // strict モード（アンバー強調）＋ 全構成 OFF ＋ Minimal ＋ B5縦
+    rerender(
+      <I18nProvider locale="ja">
+        <DocumentSettingsDrawer
+          {...baseProps}
+          frontmatter={{
+            ...DEFAULT_FRONTMATTER,
+            confidential_mode: "strict",
+            confidential_label: "CONFIDENTIAL",
+            cover: false,
+            toc: false,
+            back_cover: false,
+            theme: "minimal",
+            page_size: "B5",
+            orientation: "portrait",
+          }}
+        />
+      </I18nProvider>
+    );
+    const strictChips = within(
+      screen.getByRole("group", { name: "現在の設定サマリー" })
+    ).getAllByRole("button");
+    expect(strictChips.map((btn) => btn.textContent?.trim())).toEqual([
+      "厳格: CONFIDENTIAL",
+      "表紙なし",
+      "Minimal",
+      "B5縦",
+    ]);
+    expect(strictChips[0].getAttribute("data-confidential-active")).toBe("true");
+    expect(strictChips[0].className).toContain("amber");
+
+    // 英語ロケール: none / 全構成 ON / A4 P
+    rerender(
+      <I18nProvider locale="en">
+        <DocumentSettingsDrawer
+          {...baseProps}
+          frontmatter={{
+            ...DEFAULT_FRONTMATTER,
+            confidential_mode: "none",
+            cover: true,
+            toc: true,
+            back_cover: true,
+            theme: "business",
+            page_size: "A4",
+            orientation: "portrait",
+          }}
+        />
+      </I18nProvider>
+    );
+    const enChipsNone = within(
+      screen.getByRole("group", { name: "Current settings summary" })
+    ).getAllByRole("button");
+    expect(enChipsNone.map((btn) => btn.textContent?.trim())).toEqual([
+      "Conf: None",
+      "Cover · TOC · Back",
+      "Business",
+      "A4 P",
+    ]);
+    expect(enChipsNone[0].getAttribute("data-confidential-active")).toBeNull();
+
+    // 英語ロケール: strict / 全構成 OFF / Letter L
+    rerender(
+      <I18nProvider locale="en">
+        <DocumentSettingsDrawer
+          {...baseProps}
+          frontmatter={{
+            ...DEFAULT_FRONTMATTER,
+            confidential_mode: "strict",
+            confidential_label: "CONFIDENTIAL",
+            cover: false,
+            toc: false,
+            back_cover: false,
+            theme: "technical",
+            page_size: "Letter",
+            orientation: "landscape",
+          }}
+        />
+      </I18nProvider>
+    );
+    const enChipsStrict = within(
+      screen.getByRole("group", { name: "Current settings summary" })
+    ).getAllByRole("button");
+    expect(enChipsStrict.map((btn) => btn.textContent?.trim())).toEqual([
+      "Strict: CONFIDENTIAL",
+      "No Cover",
+      "Technical",
+      "Letter L",
+    ]);
+    expect(enChipsStrict[0].getAttribute("data-confidential-active")).toBe("true");
+    expect(enChipsStrict[0].className).toContain("amber");
   });
 });

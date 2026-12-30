@@ -26,7 +26,7 @@ describe("ThemeSettingsSection (#312, #309)", () => {
       Array.from(container.querySelectorAll("h4")).map((el) =>
         el.textContent?.trim()
       )
-    ).toEqual(["テーマ", "配色", "フォント"]);
+    ).toEqual(["テーマ選択", "カラー・見出し", "タイポグラフィ"]);
 
     const businessButton = screen.getByRole("button", { name: /Business/ });
     expect(businessButton).toBeTruthy();
@@ -112,7 +112,7 @@ describe("ThemeSettingsSection (#312, #309)", () => {
       Array.from(container.querySelectorAll("h4")).map((el) =>
         el.textContent?.trim()
       )
-    ).toEqual(["Theme", "Colors", "Font"]);
+    ).toEqual(["Theme Selection", "Colors & Headings", "Typography"]);
     expect(
       screen
         .getByRole("button", { name: /Technical/ })

@@ -67,9 +67,8 @@ export function ThemeSettingsSection({
   onUpdateField,
   onResetThemeCustomization,
 }: ThemeSettingsSectionProps) {
-  const { locale, dict } = useI18n();
+  const { dict } = useI18n();
   const st = dict.settings;
-  const isJa = locale !== "en";
 
   const activeThemeDefaults =
     THEME_BASE.find((t) => t.id === frontmatter.theme) ?? THEME_BASE[0];
@@ -81,7 +80,7 @@ export function ThemeSettingsSection({
   return (
     <div className="space-y-3">
         <h4 className="text-[11px] font-medium text-slate-400">
-          {isJa ? "テーマ" : "Theme"}
+          {st.subheadingThemeSelect}
         </h4>
         <div className="space-y-2">
           {THEME_BASE.map((card) => {
@@ -136,7 +135,7 @@ export function ThemeSettingsSection({
           </div>
 
           <h4 className="border-t border-slate-800 pt-2.5 text-[11px] font-medium text-slate-400">
-            {isJa ? "配色" : "Colors"}
+            {st.subheadingColorHeading}
           </h4>
 
           <div className="grid grid-cols-2 gap-2">
@@ -247,7 +246,7 @@ export function ThemeSettingsSection({
           </div>
 
           <h4 className="border-t border-slate-800 pt-2.5 text-[11px] font-medium text-slate-400">
-            {isJa ? "フォント" : "Font"}
+            {st.subheadingTypography}
           </h4>
 
           <div>
