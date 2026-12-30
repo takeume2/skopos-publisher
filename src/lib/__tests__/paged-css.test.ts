@@ -562,6 +562,37 @@ describe("buildPagedMediaCss", () => {
       css.indexOf(suppressedRule)
     );
   });
+
+  it('uses "Yu Gothic" instead of "Yu Gothic UI" for Japanese technical theme font stacks (#331)', () => {
+    const expectedJaTechStack =
+      '"IBM Plex Sans JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif';
+    const jaTechCss = buildPagedMediaCss({
+      ...DEFAULT_FRONTMATTER,
+      theme: "technical",
+      font_family: "default",
+      lang: "ja",
+    });
+
+    expect(jaTechCss).toContain(`--doc-font-sans: ${expectedJaTechStack};`);
+    expect(jaTechCss).toContain(`--doc-font-heading: ${expectedJaTechStack};`);
+    expect(jaTechCss).toContain('"Yu Gothic"');
+    expect(jaTechCss).not.toContain('"Yu Gothic UI"');
+
+    const enTechCss = buildPagedMediaCss({
+      ...DEFAULT_FRONTMATTER,
+      theme: "technical",
+      font_family: "default",
+      lang: "en",
+    });
+    expect(enTechCss).toContain(
+      '--doc-font-sans: "IBM Plex Sans", "Inter", "Segoe UI", "Helvetica Neue", Arial, "IBM Plex Sans JP", "Noto Sans JP", system-ui, sans-serif;'
+    );
+    expect(enTechCss).toContain(
+      '--doc-font-heading: "IBM Plex Sans", "Inter", "Segoe UI", "Helvetica Neue", Arial, "IBM Plex Sans JP", "Noto Sans JP", system-ui, sans-serif;'
+    );
+    expect(enTechCss).not.toContain('"Yu Gothic"');
+    expect(enTechCss).not.toContain('"Yu Gothic UI"');
+  });
 });
 
 describe("buildZonePagedCss (#160, #191)", () => {
@@ -1268,9 +1299,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47745,
+        expectedLength: 47755,
         expectedSha256:
-          "3fa2a801106de8af18d5778851d0f714a045752e952e5f8b6383702e7b9e1a4c",
+          "5a44f67552e32ae27dfba2ac962c2b9dfef80e0937044fddb23475e8e9be79e9",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1283,9 +1314,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 47736,
+        expectedLength: 47746,
         expectedSha256:
-          "5aca09a5d9a6cb92d8d716252fe3a5a40fdff9d2a8c97846432dbea9fee014bd",
+          "9b57e0daa1d7cec16d57a88ef411f553eb5599ad46ce8ac013e5e93f5b9301f6",
       },
     ];
 

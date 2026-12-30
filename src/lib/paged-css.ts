@@ -227,10 +227,10 @@ function getThemeVariables(
   const fontSerif = isEn ? FONT_STACK_SERIF_EN : FONT_STACK_SERIF;
   const fontTechSans = isEn
     ? FONT_STACK_TECH_EN
-    : '"IBM Plex Sans JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif';
+    : '"IBM Plex Sans JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif';
   const fontTechHeading = isEn
     ? FONT_STACK_TECH_EN
-    : '"IBM Plex Sans JP", "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif';
+    : '"IBM Plex Sans JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif';
   const fontMinimalHeading = isEn
     ? FONT_STACK_SANS_EN
     : '"Noto Sans JP", "Hiragino Sans", system-ui, sans-serif';
