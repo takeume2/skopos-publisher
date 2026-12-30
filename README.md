@@ -47,6 +47,8 @@ Markdown と YAML フロントマターから、Paged.js（CSS Paged Media）を
 * **公式サイト（LP）**: https://publisher.skopos-project.workers.dev/
 * **デモ（GitHub Pages）**: https://takeume2.github.io/skopos-publisher/
 
+※ デモ版は静的エクスポート（GitHub Pages）で配信しているため、HTTP セキュリティヘッダーは無効です。通常の Docker 起動・自己ホスト時は有効です。
+
 ## ドキュメント
 
 * [Markdown 記法・YAML フロントマター リファレンス](docs/markdown-guide.md) — フロントマター全項目、中扉・KPI カード・カラーバー・円／ドーナツグラフ・バッジ・見出しハイライト・コールアウト・出力ファイル名規則の詳細ガイド
@@ -84,18 +86,6 @@ npm test
 docker build -t skopos-publisher .
 docker run -d -p 127.0.0.1:3000:3000 --name skopos-publisher skopos-publisher
 ```
-
-### GitHub Pages への手動デプロイ（静的エクスポート）
-
-デモサイト（GitHub Pages）へ手動デプロイする場合は、環境変数 `BUILD_TARGET=export` を指定して静的エクスポート（`output: "export"`、`basePath: "/skopos-publisher"`）を行い、`out/` ディレクトリを `gh-pages` ブランチへ公開します。
-
-```bash
-BUILD_TARGET=export npm run build
-npx gh-pages -d out --dotfiles
-```
-
-* `out/_next/` 配下のアセットが GitHub Pages の Jekyll 処理で除外されないよう、`public/.nojekyll` が `out/.nojekyll` として出力されます。`gh-pages` 実行時は `.nojekyll` を含めるため **`--dotfiles` の指定が必須**です。
-* 静的エクスポートでは Next.js の `headers()` および GitHub Pages のカスタム HTTP ヘッダーを利用できないため、デモ公開時はセキュリティヘッダーが無効になります（通常の `npm run build`／Docker 起動時は従来どおり `output: "standalone"` とセキュリティヘッダーが有効です）。
 
 ### VPS／クラウド公開時のアクセス制限とデータ保護設計
 
