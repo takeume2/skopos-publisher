@@ -697,7 +697,7 @@ confidential_label: "社外秘"
       const stdCoverXml = stdDocXml.split("<w:sectPr")[0];
       expect(stdCoverXml).toContain("社外秘");
       expect(stdCoverXml).toContain('<w:jc w:val="right"/>');
-      expect(stdCoverXml).toContain('<w:spacing w:val="16"/>');
+      expect(stdCoverXml).toContain('<w:spacing w:val="24"/>');
       expect(stdCoverXml).toContain('<w:sz w:val="22"/>');
       const stdConfRun = stdCoverXml.match(/<w:r>(?:(?!<w:r>)[\s\S])*?社外秘[\s\S]*?<\/w:r>/);
       expect(stdConfRun).not.toBeNull();

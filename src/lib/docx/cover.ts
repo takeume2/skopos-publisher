@@ -393,7 +393,7 @@ function buildCoverConfidentialParagraph(
         bold: true,
         size: 22,
         color,
-        characterSpacing: 16,
+        characterSpacing: 24,
       }),
     ],
   });

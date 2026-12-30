@@ -970,7 +970,7 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
     expect(enCoverCss).toContain("word-break: normal;");
   });
 
-  it("styles .cover-top right-aligned layout and .cover-confidential across base themes and image overlays (#270)", () => {
+  it("styles .cover-top right-aligned layout and .cover-confidential across base themes and image overlays (#270, #320)", () => {
     const css = buildCoverCss({
       fullPageHeight: "calc(var(--pagedjs-pagebox-height, 297mm) - 0.5mm)",
       coverLineBreak: "strict",
@@ -990,6 +990,7 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
     );
     expect(imageCoverTopMatch).not.toBeNull();
     expect(imageCoverTopMatch![0]).toContain("justify-content: space-between;");
+    expect(imageCoverTopMatch![0]).toContain("align-items: flex-start;");
     expect(imageCoverTopMatch![0]).toContain("gap: 6mm;");
 
     const confidentialMatch = css.match(
@@ -1000,27 +1001,32 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
     expect(confidentialRule).toContain("margin-left: auto;");
     expect(confidentialRule).toContain("font-size: 11pt;");
     expect(confidentialRule).toContain("font-weight: 700;");
-    expect(confidentialRule).toContain("letter-spacing: 0.08em;");
+    expect(confidentialRule).toContain("letter-spacing: 0.12em;");
+    expect(confidentialRule).toContain("text-indent: 0.12em;");
     expect(confidentialRule).toContain("padding: 1.8mm 4.5mm;");
     expect(confidentialRule).toContain("border: 1pt solid currentColor;");
+    expect(confidentialRule).toContain("border-radius: 0;");
     expect(confidentialRule).toContain("white-space: nowrap;");
     expect(confidentialRule).toContain("flex-shrink: 0;");
+    expect(confidentialRule).toContain("-webkit-print-color-adjust: exact;");
+    expect(confidentialRule).toContain("print-color-adjust: exact;");
+    expect(confidentialRule).not.toContain("background-color:");
 
     const lightFadeMatch = css.match(
       /\.doc-cover\.has-cover-image\.cover-overlay-light-fade \.cover-confidential,\s*\.doc-cover\.has-cover-image\.cover-overlay-none-dark \.cover-confidential \{[\s\S]*?\n      \}/
     );
     expect(lightFadeMatch).not.toBeNull();
     expect(lightFadeMatch![0]).toContain("color: #0f172a;");
-    expect(lightFadeMatch![0]).toContain("border-color:");
-    expect(lightFadeMatch![0]).toContain("background-color:");
+    expect(lightFadeMatch![0]).toContain("border-color: rgba(15, 23, 42, 0.72);");
+    expect(lightFadeMatch![0]).toContain("background-color: #ffffff;");
 
     const darkAndNoneMatch = css.match(
       /\.doc-cover\.has-cover-image\.cover-overlay-dark-fade \.cover-confidential,\s*\.doc-cover\.has-cover-image\.cover-overlay-none \.cover-confidential \{[\s\S]*?\n      \}/
     );
     expect(darkAndNoneMatch).not.toBeNull();
     expect(darkAndNoneMatch![0]).toContain("color: #ffffff;");
-    expect(darkAndNoneMatch![0]).toContain("border-color:");
-    expect(darkAndNoneMatch![0]).toContain("background-color:");
+    expect(darkAndNoneMatch![0]).toContain("border-color: rgba(255, 255, 255, 0.85);");
+    expect(darkAndNoneMatch![0]).toContain("background-color: rgba(15, 23, 42, 0.88);");
   });
 
   it("applies light-fade dark text, border, and badge colors to cover-overlay-none-dark and backcover-overlay-none-dark (#292)", () => {
@@ -1120,9 +1126,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47516,
+        expectedLength: 47595,
         expectedSha256:
-          "04c0292538e8456731aa345b969aca4ec3f76959710333d656e4b1dc0f2a66da",
+          "8364145e982dacadb6ad04f467caf88e0daaf7109bb521a362d1eb117fef9c78",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -1137,9 +1143,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47524,
+        expectedLength: 47603,
         expectedSha256:
-          "37d8601a3b9847b1a42461b8552952c198610ece794f0ab82b2251733eabd336",
+          "ece3f8d7c9a005aabda02054b171e98c702b666a5b0f00099d8a5cfd20b18640",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -1156,9 +1162,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 47737,
+        expectedLength: 47816,
         expectedSha256:
-          "9c42732804e2c20f16b9383c6e2d824e2e0c036218c451a1939ddf10f58bd4ca",
+          "c38b91a890b3ed2510f78a86a91988826cefd3e4c62add1cb1fe2e30c48904de",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1174,9 +1180,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47544,
+        expectedLength: 47623,
         expectedSha256:
-          "b4caa4c3ca745509044c958a2c261b741888e0b47cb37e23caa9f3ffac540d80",
+          "d658ca18c4e77e280410590220dbf160806b993a1b98d7d19173b1ca2f275362",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1189,9 +1195,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 47535,
+        expectedLength: 47614,
         expectedSha256:
-          "1a73843957da96dc75df42fa3a17c2dd465cccefb492543f9282376ac52ccd04",
+          "4dcb3a6633a4d734b6f380cdc3a324b5b8919b2e1959cd0a864cc2cd03af43db",
       },
     ];
 
