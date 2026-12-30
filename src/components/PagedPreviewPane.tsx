@@ -124,6 +124,8 @@ interface PagedPageInstance {
   element?: HTMLElement;
   pagebox?: HTMLElement;
   area?: HTMLElement;
+  startToken?: PagedBreakTokenLike | null;
+  endToken?: PagedBreakTokenLike | null;
 }
 
 interface PagedHookLike {
@@ -132,10 +134,12 @@ interface PagedHookLike {
 
 interface PagedBreakTokenLike {
   node?: Node | null;
+  offset?: number;
 }
 
 interface DestroyablePreviewer {
   chunker?: {
+    source?: Node | null;
     stop?: () => void;
     destroy?: () => void;
     on?: (event: string, fn: (...args: never[]) => unknown) => void;
@@ -144,6 +148,7 @@ interface DestroyablePreviewer {
       onPageLayout?: PagedHookLike;
       renderNode?: PagedHookLike;
       onOverflow?: PagedHookLike;
+      beforeRenderResult?: PagedHookLike;
       afterPageLayout?: PagedHookLike;
     };
   };
@@ -645,12 +650,220 @@ function cleanupOrphanedRepeatedTableHeaders(
   });
 }
 
+const COLUMN_OVERFLOW_TOLERANCE_PX = 1;
+
+function hasMeaningfulContent(node: Node): boolean {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return (node.textContent ?? "").trim().length > 0;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return false;
+  const el = node as Element;
+  return (
+    (el.textContent ?? "").trim().length > 0 ||
+    el.matches("img, svg, hr, canvas, video, table") ||
+    Boolean(el.querySelector("img, svg, hr, canvas, video, table"))
+  );
+}
+
+function hasPrecedingSiblingContent(node: Node): boolean {
+  for (let prev = node.previousSibling; prev; prev = prev.previousSibling) {
+    if (hasMeaningfulContent(prev)) return true;
+  }
+  return false;
+}
+
+function hasPrecedingVisibleContent(container: Element, target: Element): boolean {
+  for (let cursor: Node | null = target; cursor && cursor !== container; cursor = cursor.parentNode) {
+    if (hasPrecedingSiblingContent(cursor)) return true;
+  }
+  return false;
+}
+
+function isListItemOverflowingColumn(li: Element, contentRect: DOMRect): boolean {
+  const rect = li.getBoundingClientRect();
+  if (!Number.isFinite(rect.left) || !Number.isFinite(rect.right) || rect.width <= 0 || rect.height <= 0) {
+    return false;
+  }
+  if (rect.left >= contentRect.right - COLUMN_OVERFLOW_TOLERANCE_PX) return true;
+  if (
+    rect.right > contentRect.right + COLUMN_OVERFLOW_TOLERANCE_PX &&
+    !li.querySelector("li") &&
+    typeof li.getClientRects === "function"
+  ) {
+    return Array.from(li.getClientRects()).some(
+      (f) => f.width > 0 && f.height > 0 && f.left >= contentRect.right - COLUMN_OVERFLOW_TOLERANCE_PX
+    );
+  }
+  return false;
+}
+
+function findSourceNodeByRef(sourceRoot: Node | null | undefined, ref: string): Element | null {
+  if (!sourceRoot || !ref) return null;
+  if (sourceRoot instanceof Element && sourceRoot.getAttribute("data-ref") === ref) {
+    return sourceRoot;
+  }
+  if ("querySelector" in sourceRoot && typeof (sourceRoot as ParentNode).querySelector === "function") {
+    return (sourceRoot as ParentNode).querySelector(`[data-ref="${escapeCssContent(ref)}"]`);
+  }
+  return null;
+}
+
+function isListElement(el: Element | null | undefined): el is Element {
+  return el?.tagName === "OL" || el?.tagName === "UL";
+}
+
+function findFirstColumnOverflowListItem(container: Element, area: Element): Element | null {
+  const contentRect = area.getBoundingClientRect();
+  if (!Number.isFinite(contentRect.width) || !Number.isFinite(contentRect.right) || contentRect.width <= 0) {
+    return null;
+  }
+  for (const li of Array.from(container.querySelectorAll("li"))) {
+    if (!li.closest("table") && isListItemOverflowingColumn(li, contentRect)) {
+      return li;
+    }
+  }
+  return null;
+}
+
+function isStartTokenAtOrInside(startNode: Node | null | undefined, candidate: Node): boolean {
+  if (!startNode) return false;
+  return startNode === candidate || (candidate instanceof Element && candidate.contains(startNode));
+}
+
+function matchesStartTokenRef(startNode: Node | null | undefined, renderedEl: Element): boolean {
+  const targetRef = renderedEl.getAttribute("data-ref")?.trim();
+  if (!startNode || !targetRef) return false;
+  let cursor: Element | null = startNode instanceof Element ? startNode : startNode.parentElement;
+  while (cursor) {
+    if (cursor.getAttribute("data-ref")?.trim() === targetRef) return true;
+    cursor = cursor.parentElement;
+  }
+  return false;
+}
+
+function shouldLiftToParentList(firstOverflowLi: Element): boolean {
+  const parentList = firstOverflowLi.parentElement;
+  return (
+    isListElement(parentList) &&
+    !hasPrecedingSiblingContent(firstOverflowLi) &&
+    !parentList.hasAttribute("data-split-from") &&
+    parentList.hasAttribute("data-ref")
+  );
+}
+
+function createColumnOverflowListRange(
+  rendered: HTMLElement | null | undefined,
+  layout: PagedLayoutInstance | null | undefined,
+  startToken?: PagedBreakTokenLike | null
+): Range | undefined {
+  const area = layout?.element;
+  if (!rendered || !area || !rendered.lastChild) return undefined;
+  if (isSinglePageNamedPage(area.closest(".pagedjs_page"))) return undefined;
+
+  const firstOverflowLi = findFirstColumnOverflowListItem(rendered, area);
+  if (!firstOverflowLi || !firstOverflowLi.getAttribute("data-ref")?.trim()) return undefined;
+  if (!hasPrecedingVisibleContent(area, firstOverflowLi)) return undefined;
+
+  const rangeStartNode = shouldLiftToParentList(firstOverflowLi)
+    ? firstOverflowLi.parentElement!
+    : firstOverflowLi;
+  const startNode = startToken?.node;
+  if (matchesStartTokenRef(startNode, firstOverflowLi) || matchesStartTokenRef(startNode, rangeStartNode)) {
+    return undefined;
+  }
+
+  const range = rendered.ownerDocument.createRange();
+  range.setStartBefore(rangeStartNode);
+  range.setEndAfter(rendered.lastChild);
+  return range;
+}
+
+// Paged.js 0.4.3 の改ページ分割後にリスト項目 (<li>) がページ右外の次カラムへ押し出されて
+// クリップ消失する不具合 (#327) を防ぐため、Chunker の tokens 登録前 (beforeRenderResult) に
+// 溢れた <li> を現在ページから除去し、次ページの breakToken を該当項目へ巻き戻す
+export function reclaimColumnOverflowListItems(
+  pageElement: Element | null | undefined,
+  page: PagedPageInstance | null | undefined,
+  breakToken: PagedBreakTokenLike | null | undefined,
+  chunker?: { source?: Node | null } | null
+): boolean {
+  if (!pageElement || !breakToken?.node || isSinglePageNamedPage(pageElement)) return false;
+  const area = page?.area ?? pageElement.querySelector<HTMLElement>(".pagedjs_page_content");
+  if (!area) return false;
+
+  const firstOverflowLi = findFirstColumnOverflowListItem(area, area);
+  const liRef = firstOverflowLi?.getAttribute("data-ref")?.trim();
+  if (!firstOverflowLi || !liRef || !hasPrecedingVisibleContent(area, firstOverflowLi)) return false;
+
+  const sourceRoot = breakToken.node.getRootNode?.() ?? chunker?.source ?? null;
+  const sourceLi = findSourceNodeByRef(sourceRoot, liRef) ?? findSourceNodeByRef(chunker?.source, liRef);
+  if (!sourceLi) return false;
+
+  const startNode = page?.startToken?.node;
+  if (isStartTokenAtOrInside(startNode, sourceLi)) return false;
+
+  const breakPos = sourceLi === breakToken.node ? 0 : sourceLi.compareDocumentPosition(breakToken.node);
+  const isBeforeOrSameBreak =
+    sourceLi === breakToken.node ||
+    ((breakPos & Node.DOCUMENT_POSITION_DISCONNECTED) === 0 &&
+      (breakPos & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+  if (!isBeforeOrSameBreak) return false;
+
+  const targetBreakNode: Node =
+    shouldLiftToParentList(firstOverflowLi) &&
+    !sourceLi.previousElementSibling &&
+    isListElement(sourceLi.parentElement) &&
+    sourceLi.parentElement.hasAttribute("data-ref")
+      ? sourceLi.parentElement
+      : sourceLi;
+  if (isStartTokenAtOrInside(startNode, targetBreakNode)) return false;
+
+  const ancestors: Element[] = [];
+  for (let cursor: Node | null = firstOverflowLi; cursor && cursor !== area; ) {
+    const parent: Node | null = cursor.parentNode;
+    for (let sibling = cursor.nextSibling; sibling; ) {
+      const next = sibling.nextSibling;
+      sibling.parentNode?.removeChild(sibling);
+      sibling = next;
+    }
+    if (cursor === firstOverflowLi) {
+      parent?.removeChild(cursor);
+    } else if (cursor instanceof Element) {
+      ancestors.push(cursor);
+    }
+    cursor = parent;
+  }
+
+  for (const ancestor of ancestors) {
+    if (!Array.from(ancestor.childNodes).some(hasMeaningfulContent)) {
+      ancestor.parentNode?.removeChild(ancestor);
+      continue;
+    }
+    const ancestorRef = ancestor.getAttribute("data-ref")?.trim();
+    if (ancestorRef && !ancestor.hasAttribute("data-split-to")) {
+      ancestor.setAttribute("data-split-to", ancestorRef);
+      if (!ancestor.hasAttribute("data-split-from")) {
+        ancestor.setAttribute("data-split-original", "true");
+      }
+    }
+  }
+
+  breakToken.node = targetBreakNode;
+  breakToken.offset = 0;
+  if (page && page.endToken && page.endToken !== breakToken) {
+    page.endToken.node = targetBreakNode;
+    page.endToken.offset = 0;
+  }
+  return true;
+}
+
 function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
   const chunker = previewer.chunker;
   const hooks = chunker?.hooks;
   if (!chunker || !hooks) return;
 
   const capturedSplitTableWidths = new Map<string, number[]>();
+  const layoutStartTokens = new WeakMap<PagedLayoutInstance, PagedBreakTokenLike | null>();
 
   hooks.beforePageLayout?.register?.(
     (
@@ -671,9 +884,10 @@ function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
   hooks.onPageLayout?.register?.(
     (
       _wrapper: HTMLElement,
-      _breakToken: unknown,
+      breakToken: PagedBreakTokenLike | null | undefined,
       layout: PagedLayoutInstance
     ) => {
+      if (layout) layoutStartTokens.set(layout, breakToken ?? null);
       syncNamedPageLayoutMetrics(layout);
     }
   );
@@ -688,6 +902,34 @@ function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
       ) {
         syncNamedPageLayoutMetrics(layout);
       }
+    }
+  );
+
+  // Chunker.layout() が breakToken.toJSON(true) を重複検出配列 tokens へ登録する前に
+  // 溢れた <li> を回収して breakToken を巻き戻す (#327)
+  hooks.beforeRenderResult?.register?.(
+    (
+      breakToken: PagedBreakTokenLike | undefined,
+      wrapper: HTMLElement | undefined,
+      layout: PagedLayoutInstance | undefined
+    ) => {
+      const area =
+        layout?.element ??
+        wrapper?.closest<HTMLElement>(".pagedjs_page_content") ??
+        (wrapper?.parentElement instanceof HTMLElement
+          ? wrapper.parentElement
+          : undefined);
+      const pageElement = area?.closest(".pagedjs_page") ?? undefined;
+      reclaimColumnOverflowListItems(
+        pageElement,
+        {
+          element: pageElement instanceof HTMLElement ? pageElement : undefined,
+          area,
+          startToken: layout ? layoutStartTokens.get(layout) ?? null : null,
+        },
+        breakToken,
+        chunker
+      );
     }
   );
 
@@ -707,20 +949,27 @@ function registerNamedPageMetricsHooks(previewer: DestroyablePreviewer) {
   );
 
   // 表紙・章扉・裏表紙は単一ページ固定（overflow: hidden）のため、万一ブラウザ固有の
-  // サブピクセル／計測ズレで overflow が報告されても複数ページ分割・反復ループを抑止する
+  // サブピクセル／計測ズレで overflow が報告されても複数ページ分割・反復ループを抑止する。
+  // 通常ページで Paged.js が溢れた <li> を見落とした場合 (#327) はここで Range を補完する。
   hooks.onOverflow?.register?.(
     (
       overflow: Range | undefined,
-      _rendered: HTMLElement,
+      rendered: HTMLElement,
       _bounds: DOMRect,
       layout: PagedLayoutInstance
     ) => {
-      if (!overflow) return undefined;
       const pageEl = layout?.element?.closest(".pagedjs_page");
-      if (isSinglePageNamedPage(pageEl)) {
-        return null;
+      if (overflow) {
+        if (isSinglePageNamedPage(pageEl)) {
+          return null;
+        }
+        return undefined;
       }
-      return undefined;
+      return createColumnOverflowListRange(
+        rendered,
+        layout,
+        layout ? layoutStartTokens.get(layout) ?? null : null
+      );
     }
   );
 }
