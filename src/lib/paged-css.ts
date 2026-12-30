@@ -2298,8 +2298,8 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
       .doc-cover.has-cover-image.cover-overlay-light-fade .cover-confidential,
       .doc-cover.has-cover-image.cover-overlay-none-dark .cover-confidential {
         color: #0f172a;
-        border-color: rgba(15, 23, 42, 0.55);
-        background-color: rgba(255, 255, 255, 0.82);
+        border-color: rgba(15, 23, 42, 0.72);
+        background-color: #ffffff;
       }
       .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-title,
       .doc-cover.has-cover-image.cover-overlay-none .cover-title {
@@ -2325,8 +2325,8 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
       .doc-cover.has-cover-image.cover-overlay-dark-fade .cover-confidential,
       .doc-cover.has-cover-image.cover-overlay-none .cover-confidential {
         color: #ffffff;
-        border-color: rgba(255, 255, 255, 0.72);
-        background-color: rgba(15, 23, 42, 0.52);
+        border-color: rgba(255, 255, 255, 0.85);
+        background-color: rgba(15, 23, 42, 0.88);
         text-shadow: 0 1px 2px rgba(0, 0, 0, 0.30);
       }
     `;
@@ -2373,13 +2373,16 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
       font-size: 11pt;
       font-weight: 700;
       line-height: 1.2;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.12em;
+      text-indent: 0.12em;
       padding: 1.8mm 4.5mm;
       color: var(--doc-cover-text);
       border: 1pt solid currentColor;
-      border-radius: 1.5mm;
+      border-radius: 0;
       white-space: nowrap;
       flex-shrink: 0;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
 
     .cover-center {

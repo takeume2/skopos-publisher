@@ -912,4 +912,39 @@ back_cover_text: "裏表紙テスト"
     expect(docXml).toContain('w:val="1E3A5F"');
     expect(docXml).not.toContain('w:val="FFFFFF"');
   });
+
+  it("renders cover confidential label as plain text with characterSpacing 24 and top-aligned logo row (#320)", async () => {
+    const md = `---
+title: "機密表紙テスト"
+cover: true
+back_cover: false
+toc: false
+confidential_mode: "standard"
+confidential_label: "社外秘"
+logo: "asset:brand.png"
+logo_position: "cover-only"
+---
+
+本文です。
+`;
+    const buf = await exportMarkdownToDocxBuffer(
+      md,
+      { "asset:brand.png": SAMPLE_LOGO_PNG_DATA_URL },
+      { locale: "ja" }
+    );
+    const entries = readZipEntries(buf);
+    const docXml = getZipText(entries, "word/document.xml");
+
+    expect(docXml).toContain("社外秘");
+    expect(docXml).toContain('<w:spacing w:val="24"/>');
+    expect(docXml).not.toContain('<w:spacing w:val="16"/>');
+    const topAlignMatches = docXml.match(/<w:vAlign w:val="top"\/>/g) ?? [];
+    expect(topAlignMatches.length).toBeGreaterThanOrEqual(2);
+    const confidentialParagraph =
+      docXml.match(/<w:p\b[^>]*>(?:(?!<\/w:p>)[\s\S])*?社外秘[\s\S]*?<\/w:p>/)?.[0] ?? "";
+    expect(confidentialParagraph).toContain('<w:sz w:val="22"/>');
+    expect(confidentialParagraph).toContain('<w:spacing w:val="24"/>');
+    expect(confidentialParagraph).not.toContain("<w:shd");
+    expect(confidentialParagraph).not.toContain("<w:pBdr");
+  });
 });
