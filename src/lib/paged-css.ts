@@ -2345,7 +2345,7 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
       display: flex;
       flex-direction: column;
       justify-content: center;
-      padding: 28mm 24mm;
+      padding: 24mm 22mm;
     }
 
     .theme-minimal .doc-cover {
@@ -2355,12 +2355,15 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
     ${coverImageCss}
 
     .cover-inner {
+      height: 100%;
       display: flex;
       flex-direction: column;
-      gap: 10mm;
+      justify-content: space-between;
+      gap: 0;
     }
 
     .cover-top {
+      min-height: 14mm;
       display: flex;
       justify-content: space-between;
       align-items: flex-start;
@@ -2389,6 +2392,8 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
       display: flex;
       flex-direction: column;
       gap: 6mm;
+      margin: auto 0;
+      padding-top: 8mm;
     }
 
     .cover-logo img {
@@ -2438,7 +2443,7 @@ export function buildCoverCss(params: BuildCoverCssParams): string {
     }
 
     .cover-meta {
-      margin-top: 18mm;
+      margin-top: 0;
       padding-top: 6mm;
       border-top: 0.5pt solid rgba(255, 255, 255, 0.28);
       font-size: 10.5pt;

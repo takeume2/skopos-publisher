@@ -1096,6 +1096,94 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
     expect(logoImgRule).toContain("object-fit: contain;");
   });
 
+  it("unifies base cover three-section layout and padding with cover-image layout while preserving theme and image-specific overrides (#322)", () => {
+    const css = buildCoverCss({
+      fullPageHeight: "calc(var(--pagedjs-pagebox-height, 297mm) - 0.5mm)",
+      coverLineBreak: "strict",
+      coverWordBreak: "auto-phrase",
+    });
+
+    const baseCoverMatch = css.match(/^\.doc-cover \{[\s\S]*?\n    \}/);
+    expect(baseCoverMatch).not.toBeNull();
+    expect(baseCoverMatch![0]).toContain("padding: 24mm 22mm;");
+    expect(baseCoverMatch![0]).not.toContain("padding: 28mm 24mm;");
+
+    const minimalCoverMatch = css.match(
+      /\n    \.theme-minimal \.doc-cover \{[\s\S]*?\n    \}/
+    );
+    expect(minimalCoverMatch).not.toBeNull();
+    expect(minimalCoverMatch![0]).toContain(
+      "border-left: 6mm solid var(--doc-primary);"
+    );
+
+    const coverInnerMatch = css.match(/\n    \.cover-inner \{[\s\S]*?\n    \}/);
+    expect(coverInnerMatch).not.toBeNull();
+    const coverInnerRule = coverInnerMatch![0];
+    expect(coverInnerRule).toContain("height: 100%;");
+    expect(coverInnerRule).toContain("display: flex;");
+    expect(coverInnerRule).toContain("flex-direction: column;");
+    expect(coverInnerRule).toContain("justify-content: space-between;");
+    expect(coverInnerRule).toContain("gap: 0;");
+    expect(coverInnerRule).not.toContain("gap: 10mm;");
+
+    const coverTopMatch = css.match(/\n    \.cover-top \{[\s\S]*?\n    \}/);
+    expect(coverTopMatch).not.toBeNull();
+    expect(coverTopMatch![0]).toContain("min-height: 14mm;");
+
+    const coverCenterMatch = css.match(
+      /\n    \.cover-center \{[\s\S]*?\n    \}/
+    );
+    expect(coverCenterMatch).not.toBeNull();
+    expect(coverCenterMatch![0]).toContain("margin: auto 0;");
+    expect(coverCenterMatch![0]).toContain("padding-top: 8mm;");
+
+    const coverMetaMatch = css.match(/\n    \.cover-meta \{[\s\S]*?\n    \}/);
+    expect(coverMetaMatch).not.toBeNull();
+    expect(coverMetaMatch![0]).toContain("margin-top: 0;");
+    expect(coverMetaMatch![0]).not.toContain("margin-top: 18mm;");
+
+    const imageCoverMatch = css.match(
+      /\.doc-cover\.has-cover-image \{[\s\S]*?\n      \}/
+    );
+    expect(imageCoverMatch).not.toBeNull();
+    expect(imageCoverMatch![0]).toContain("position: relative;");
+    expect(imageCoverMatch![0]).toContain(
+      "background-color: transparent !important;"
+    );
+    expect(imageCoverMatch![0]).toContain("border-left: none !important;");
+
+    const imageInnerMatch = css.match(
+      /\.doc-cover\.has-cover-image \.cover-inner \{[\s\S]*?\n      \}/
+    );
+    expect(imageInnerMatch).not.toBeNull();
+    expect(imageInnerMatch![0]).toContain("position: relative;");
+    expect(imageInnerMatch![0]).toContain("z-index: 2;");
+
+    const imageCenterMatch = css.match(
+      /\.doc-cover\.has-cover-image \.cover-center \{[\s\S]*?\n      \}/
+    );
+    expect(imageCenterMatch).not.toBeNull();
+    expect(imageCenterMatch![0]).toContain("max-width: 78%;");
+
+    const imageAccentBarMatch = css.match(
+      /\.doc-cover\.has-cover-image \.cover-accent-bar \{[\s\S]*?\n      \}/
+    );
+    expect(imageAccentBarMatch).not.toBeNull();
+    expect(imageAccentBarMatch![0]).toContain("display: none;");
+
+    const imageTitleMatch = css.match(
+      /\.doc-cover\.has-cover-image \.cover-title \{[\s\S]*?\n      \}/
+    );
+    expect(imageTitleMatch).not.toBeNull();
+    expect(imageTitleMatch![0]).toContain("font-size: 22pt;");
+
+    const imageMetaMatch = css.match(
+      /\.doc-cover\.has-cover-image \.cover-meta \{[\s\S]*?\n      \}/
+    );
+    expect(imageMetaMatch).not.toBeNull();
+    expect(imageMetaMatch![0]).toContain("max-width: 65%;");
+  });
+
   it("generates TOC CSS switching named page between toc and zone-front", () => {
     const defaultTocCss = buildTocCss(false);
     expect(defaultTocCss).toContain(".doc-toc {\n      page: toc;");
@@ -1126,9 +1214,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47595,
+        expectedLength: 47717,
         expectedSha256:
-          "8364145e982dacadb6ad04f467caf88e0daaf7109bb521a362d1eb117fef9c78",
+          "296c83d4bd8fe6b4ea2e33592d9fdcc08be0cc16104e8813be3ae43eec5acca0",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -1143,9 +1231,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47603,
+        expectedLength: 47725,
         expectedSha256:
-          "ece3f8d7c9a005aabda02054b171e98c702b666a5b0f00099d8a5cfd20b18640",
+          "af50dfa348eaa648327a241735e4cd9a432d5999149f7c105ecf63b7f490973d",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -1162,9 +1250,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 47816,
+        expectedLength: 47938,
         expectedSha256:
-          "c38b91a890b3ed2510f78a86a91988826cefd3e4c62add1cb1fe2e30c48904de",
+          "5794b6d5598349f0bd2b763c4d168d1541a2ded016da066521f93526107cde7a",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1180,9 +1268,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47623,
+        expectedLength: 47745,
         expectedSha256:
-          "d658ca18c4e77e280410590220dbf160806b993a1b98d7d19173b1ca2f275362",
+          "3fa2a801106de8af18d5778851d0f714a045752e952e5f8b6383702e7b9e1a4c",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1195,9 +1283,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 47614,
+        expectedLength: 47736,
         expectedSha256:
-          "4dcb3a6633a4d734b6f380cdc3a324b5b8919b2e1959cd0a864cc2cd03af43db",
+          "5aca09a5d9a6cb92d8d716252fe3a5a40fdff9d2a8c97846432dbea9fee014bd",
       },
     ];
 
