@@ -1797,7 +1797,10 @@ export function Workspace() {
   const handleRequestDeleteSharedAsset = useCallback((asset: SharedAssetSummary) => { setModalState({ kind: "delete-shared-asset", asset }); }, []);
   const handleRequestDeleteAllSharedAssets = useCallback(() => { setModalState({ kind: "delete-all-shared-assets", count: sidebarActionRef.current.sharedAssetCount }); }, []);
   const handleInsertDocAsset = useCallback((asset: DocumentAssetSummary) => {
-    const imageMarkdown = `![${asset.label.replace(/[\r\n]/g, "") || "image"}](${asset.assetId})`;
+    const linkTarget = asset.assetId.startsWith("rel:")
+      ? asset.assetId.slice(4)
+      : asset.assetId;
+    const imageMarkdown = `![${asset.label.replace(/[\r\n]/g, "") || "image"}](${linkTarget})`;
     setEditRequest({
       requestId: ++editRequestSeqRef.current, userEvent: "asset.insert", placeCaretAfterInsert: true,
       computeChanges: (docText, selection) => {

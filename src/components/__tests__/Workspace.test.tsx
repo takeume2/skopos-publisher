@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import React, { useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { DocumentAssetSummary } from "@/hooks/useIndexedDbStorage";
 import type { EditorTransformRequest } from "../EditorPane";
 
 let initialMarkdown = "";
@@ -61,8 +62,17 @@ vi.mock("../TopToolbar", () => ({
   TopToolbar: () => <div data-testid="top-toolbar" />,
 }));
 
+let capturedOnInsertDocAsset: ((asset: DocumentAssetSummary) => void) | undefined;
+
 vi.mock("../DocumentSidebar", () => ({
-  DocumentSidebar: () => <div data-testid="document-sidebar" />,
+  DocumentSidebar: ({
+    onInsertDocAsset,
+  }: {
+    onInsertDocAsset?: (asset: DocumentAssetSummary) => void;
+  }) => {
+    capturedOnInsertDocAsset = onInsertDocAsset;
+    return <div data-testid="document-sidebar" />;
+  },
 }));
 
 vi.mock("../DocumentSettingsDrawer", () => ({
@@ -681,6 +691,53 @@ describe("Workspace badge autoconvert preview UI and apply/undo", () => {
 
       window.dispatchEvent(new Event("beforeunload"));
       expect(mockFlushPendingSave).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("document asset insertion (#321)", () => {
+    beforeEach(() => {
+      initialLocale = "ja";
+      dispatchedEditRequests.length = 0;
+      capturedOnInsertDocAsset = undefined;
+    });
+
+    afterEach(() => {
+      cleanup();
+    });
+
+    it("inserts relative path without rel: prefix for rel: assets and keeps asset: prefix for asset: assets", () => {
+      initialMarkdown = "# 見出し";
+
+      render(<Workspace />);
+      expect(capturedOnInsertDocAsset).toBeDefined();
+
+      act(() => {
+        capturedOnInsertDocAsset?.({
+          assetId: "rel:images/photo.png",
+          label: "images/photo.png",
+          dataUrl: "data:image/png;base64,AAAA",
+          bytes: 28,
+        });
+      });
+
+      const editor = screen.getByLabelText("markdown-editor") as HTMLTextAreaElement;
+      expect(editor.value).toContain("![images/photo.png](images/photo.png)");
+      expect(editor.value).not.toContain("(rel:images/photo.png)");
+
+      act(() => {
+        capturedOnInsertDocAsset?.({
+          assetId: "asset:diagram.png",
+          label: "diagram.png",
+          dataUrl: "data:image/png;base64,BBBB",
+          bytes: 28,
+        });
+      });
+
+      expect(editor.value).toContain("![diagram.png](asset:diagram.png)");
+      expect(dispatchedEditRequests.map((r) => r.userEvent)).toEqual([
+        "asset.insert",
+        "asset.insert",
+      ]);
     });
   });
 });

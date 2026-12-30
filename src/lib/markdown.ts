@@ -1185,7 +1185,10 @@ export function resolveAssetSrc(
     return assets[trimmed] ? sanitizeImageUrl(assets[trimmed]) : "";
   }
 
-  const normalized = normalizeRelativeAssetPath(trimmed);
+  const isRelPrefixed = trimmed.startsWith("rel:");
+  const normalized = normalizeRelativeAssetPath(
+    isRelPrefixed ? trimmed.slice(4) : trimmed
+  );
   if (normalized) {
     if (assets[`rel:${normalized}`]) {
       return sanitizeImageUrl(assets[`rel:${normalized}`]);
@@ -1199,6 +1202,10 @@ export function resolveAssetSrc(
         return sanitizeImageUrl(val);
       }
     }
+  }
+
+  if (isRelPrefixed) {
+    return "";
   }
 
   return sanitizeImageUrl(trimmed, options);

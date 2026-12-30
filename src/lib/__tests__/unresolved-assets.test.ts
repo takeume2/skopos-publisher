@@ -4,6 +4,7 @@ import {
   getAssetDisplayName,
   matchDroppedFilesToUnresolvedAssets,
   sanitizePlaceholderDimension,
+  toUnresolvedAssetKey,
 } from "@/lib/unresolved-assets";
 
 function makeFile(name: string, type = "image/png"): File {
@@ -205,5 +206,34 @@ HTMLタグ: <img src="asset:photo_1.jpg" alt="写真1" width="320" />
       "extra_2.jpg",
     ]);
     expect(res.nonImageFiles.map((f) => f.name)).toEqual(["notes.md"]);
+  });
+
+  it("recognizes rel: prefixed paths in toUnresolvedAssetKey and extractUnresolvedAssetRefs while rejecting unsafe schemes (#321)", () => {
+    expect(toUnresolvedAssetKey("rel:images/a.png")).toBe("rel:images/a.png");
+    expect(toUnresolvedAssetKey("rel:./images/a.png")).toBe("rel:images/a.png");
+    expect(toUnresolvedAssetKey("rel:javascript:alert(1)")).toBeNull();
+    expect(toUnresolvedAssetKey("rel:")).toBeNull();
+    expect(toUnresolvedAssetKey("rel:images/a.png\u0000")).toBeNull();
+
+    const md = `![alt](rel:images/missing.png)
+
+![ok](rel:images/present.png)
+
+![bad](rel:javascript:alert(1))
+`;
+    const refs = extractUnresolvedAssetRefs(md, {
+      "rel:images/present.png": "data:image/png;base64,AAAA",
+    });
+
+    expect(refs).toEqual([
+      {
+        assetKey: "rel:images/missing.png",
+        rawName: "images/missing.png",
+        displayName: "images/missing.png",
+        alt: "alt",
+        occurrences: 1,
+        source: "body",
+      },
+    ]);
   });
 });
