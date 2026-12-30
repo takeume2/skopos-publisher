@@ -128,7 +128,9 @@ export function toUnresolvedAssetKey(rawSrc: string): string | null {
   if (trimmed.startsWith("asset:")) {
     return trimmed;
   }
-  const relPath = normalizeRelativeAssetPath(trimmed);
+  const relPath = normalizeRelativeAssetPath(
+    trimmed.startsWith("rel:") ? trimmed.slice(4) : trimmed
+  );
   return relPath ? `rel:${relPath}` : null;
 }
 

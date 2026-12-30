@@ -1808,4 +1808,48 @@ cover_overlay: "dark-fade"
     expect(fallbackCompiled.html).toContain("linear-gradient");
     expect(fallbackCompiled.html).toContain(`src="${rawPng}"`);
   });
+
+  it("resolves rel: prefixed assets safely and renders unresolved rel: images as D&D placeholders (#321)", async () => {
+    const safePng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const assets: Record<string, string> = {
+      "rel:images/a.png": safePng,
+    };
+
+    expect(resolveAssetSrc("rel:images/a.png", assets)).toBe(safePng);
+    expect(resolveAssetSrc("rel:sub/a.png", assets)).toBe(safePng);
+    expect(resolveAssetSrc("rel:images/a.png", {})).toBe("");
+    expect(
+      resolveAssetSrc("rel:images/a.png", {}, { allowRelativePath: true })
+    ).toBe("");
+    expect(resolveAssetSrc("rel:javascript:alert(1)", assets)).toBe("");
+    expect(resolveAssetSrc("rel:", assets)).toBe("");
+    expect(resolveAssetSrc("rel:images/a.png\u0000", assets)).toBe("");
+
+    const md = `---
+title: "relアセット検証"
+cover: false
+toc: false
+back_cover: false
+---
+
+![解決済み](rel:images/a.png)
+
+![欠損画像](rel:images/missing.png)
+
+![攻撃](rel:javascript:alert(1))
+`;
+    const compiled = await compileMarkdownToHtml(md, assets);
+
+    expect(compiled.html).toContain(`<img src="${safePng}" alt="解決済み">`);
+    expect(compiled.html).toContain(
+      '<figure class="doc-asset-placeholder" data-asset-key="rel:images/missing.png"'
+    );
+    expect(compiled.html).toContain(
+      '<span class="doc-asset-placeholder-name">images/missing.png</span>'
+    );
+    expect(compiled.html).not.toContain('src="rel:images/missing.png"');
+    expect(compiled.html).not.toContain("javascript:");
+    expect(compiled.html).not.toContain("rel:javascript:alert(1)");
+  });
 });
