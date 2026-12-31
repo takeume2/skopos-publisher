@@ -40,6 +40,8 @@ interface TopToolbarProps {
   onImportFolder: (files: FileList) => void;
   onExportMarkdown: () => void;
   onExportZip?: () => void;
+  onExportHtml?: () => void;
+  isExportingHtml?: boolean;
   onExportDocx?: () => void;
   isExportingDocx?: boolean;
   onPrint: () => void;
@@ -104,6 +106,8 @@ export const TopToolbar = React.memo(function TopToolbar({
   onImportFolder,
   onExportMarkdown,
   onExportZip,
+  onExportHtml,
+  isExportingHtml = false,
   onExportDocx,
   isExportingDocx = false,
   onPrint,
@@ -401,6 +405,28 @@ export const TopToolbar = React.memo(function TopToolbar({
             className={`rounded-md border border-slate-700 bg-slate-800 p-1.5 text-slate-300 transition hover:bg-slate-700 hover:text-white ${FOCUS_RING}`}
           >
             <HelpCircle className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+
+        {onExportHtml && (
+          <button
+            type="button"
+            onClick={onExportHtml}
+            disabled={isExportingHtml}
+            aria-busy={isExportingHtml || undefined}
+            title={dict.exportHtml.buttonTitle}
+            className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:cursor-wait disabled:opacity-70 ${FOCUS_RING}`}
+          >
+            {isExportingHtml ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+            ) : (
+              <FileCode2 className="h-3.5 w-3.5 text-sky-400" />
+            )}
+            <span className="hidden sm:inline">
+              {isExportingHtml
+                ? dict.exportHtml.exporting
+                : dict.exportHtml.buttonLabel}
+            </span>
           </button>
         )}
 

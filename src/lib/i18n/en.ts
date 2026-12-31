@@ -618,4 +618,11 @@ export const EN_DICTIONARY: LocaleDictionary = {
     errorTitle: "Word Export Error",
     errorFallback: "Failed to generate Word (.docx) file.",
   },
+  exportHtml: {
+    buttonLabel: "Export HTML",
+    buttonTitle: "Export current document as standalone HTML (.html)",
+    exporting: "Generating HTML...",
+    errorTitle: "HTML Export Error",
+    errorFallback: "Failed to generate HTML file.",
+  },
 };
