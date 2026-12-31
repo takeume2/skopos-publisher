@@ -80,6 +80,7 @@ export function PrintConfirmDialogContent({
     incomplete: pc.categoryIncomplete,
     "unresolved-asset": pc.categoryUnresolvedAsset,
     metadata: pc.categoryMetadata,
+    syntax: pc.categorySyntax,
   };
 
   const preflightIssues = preflightReport?.issues ?? [];

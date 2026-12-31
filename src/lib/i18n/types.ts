@@ -421,6 +421,7 @@ export interface LocaleDictionary {
     categoryIncomplete: string;
     categoryUnresolvedAsset: string;
     categoryMetadata: string;
+    categorySyntax: string;
     jumpTooltip: string;
     jumpHintDefault: string;
     browserSettingsHeading: string;
@@ -452,6 +453,16 @@ export interface LocaleDictionary {
     frontmatterLogo: string;
     frontmatterCoverImage: string;
     frontmatterBackCoverImage: string;
+    syntaxUnclosedFenceLabel: string;
+    syntaxUnclosedFenceMessage: string;
+    syntaxHeadingSkipLabel: string;
+    syntaxHeadingSkipMessage: string;
+    syntaxConsecutiveBlankLinesLabel: string;
+    syntaxConsecutiveBlankLinesMessage: string;
+    syntaxTrailingWhitespaceLabel: string;
+    syntaxTrailingWhitespaceMessage: string;
+    syntaxEmptyLinkLabel: string;
+    syntaxEmptyLinkMessage: string;
   };
   modals: {
     loadingWorkspace: string;

@@ -117,4 +117,138 @@ describe("preflight check (#9, #264)", () => {
     expect(report.summary.cover).toBe(true);
     expect(report.summary.confidentialLabel).toBeNull();
   });
+
+  it("detects Markdown syntax issues (heading skip, consecutive blank lines, trailing whitespace, empty links, unclosed fence) with line numbers (#344)", () => {
+    const md = [
+      "---", // L1
+      'title: "本番運用設計書"', // L2
+      'author: "インフラ運用部"', // L3
+      'date: "2026-11-28"', // L4
+      "cover: true", // L5
+      "---", // L6
+      "", // L7
+      "## セクション", // L8
+      "#### 飛び見出し", // L9
+      "", // L10
+      "", // L11
+      "", // L12 (3rd consecutive blank line)
+      "", // L13 (4th consecutive blank line - same run, not duplicated)
+      "半角スペース1個 ", // L14
+      "半角スペース3個   ", // L15
+      "タブ文字\t", // L16
+      "全角スペース　", // L17
+      "詳細は [こちら]() を参照してください。", // L18
+      "図解: ![構成図]()", // L19
+      "空白リンク: [説明](   )", // L20
+      "```ts", // L21 (unclosed fenced code block)
+      "const unclosed = true;", // L22
+    ].join("\n");
+
+    const report = runPreflightCheck(md, {});
+    const syntax = report.issues.filter((i) => i.category === "syntax");
+
+    expect(syntax.map((i) => ({ label: i.label, line: i.line }))).toEqual([
+      { label: "見出しレベル飛び", line: 9 },
+      { label: "連続空行", line: 12 },
+      { label: "行末空白", line: 14 },
+      { label: "行末空白", line: 15 },
+      { label: "行末空白", line: 16 },
+      { label: "行末空白", line: 17 },
+      { label: "空のリンク先", line: 18 },
+      { label: "空のリンク先", line: 19 },
+      { label: "空のリンク先", line: 20 },
+      { label: "コードブロック未閉じ", line: 21 },
+    ]);
+    expect(syntax[0]?.message).toContain("H2");
+    expect(syntax[0]?.message).toContain("H4");
+    expect(syntax[0]?.snippet).toBe("#### 飛び見出し");
+    expect(syntax[9]?.snippet).toBe("```ts");
+
+    const enReport = runPreflightCheck(md, {}, { locale: "en" });
+    const enSyntax = enReport.issues.filter((i) => i.category === "syntax");
+    expect(enSyntax.map((i) => i.label)).toContain("Unclosed Code Block");
+    expect(enSyntax.map((i) => i.label)).toContain("Skipped Heading Level");
+    expect(enSyntax.map((i) => i.label)).toContain("Consecutive Blank Lines");
+    expect(enSyntax.map((i) => i.label)).toContain("Trailing Whitespace");
+    expect(enSyntax.map((i) => i.label)).toContain("Empty Link Destination");
+  });
+
+  it("detects unclosed tilde fenced code blocks (~~~) even if ``` appears inside (#344)", () => {
+    const md = [
+      "---",
+      'title: "設計書"',
+      'author: "設計部"',
+      'date: "2026-11-28"',
+      "cover: false",
+      "---",
+      "",
+      "~~~markdown",
+      "```",
+      "not closing tilde fence",
+    ].join("\n");
+
+    const report = runPreflightCheck(md, {});
+    const syntax = report.issues.filter((i) => i.category === "syntax");
+
+    expect(syntax.map((i) => ({ label: i.label, line: i.line }))).toEqual([
+      { label: "コードブロック未閉じ", line: 8 },
+    ]);
+  });
+
+  it("does not false-positive on code blocks, inline code, 2-space hard breaks, frontmatter, or valid headings (#344)", () => {
+    const md = [
+      "---",
+      'title: "本番運用設計書" ',
+      'author: "インフラ運用部"',
+      'date: "2026-11-28"',
+      "cover: true",
+      "---",
+      "",
+      "# 第1章",
+      "ハードブレーク記法（半角スペース2個）  ",
+      "次の行に続きます。",
+      "",
+      "",
+      "## 第1節",
+      "### 第1項",
+      "# 第2章",
+      "インラインコード `[text]()` や ``![alt]()`` は誤検知されない。",
+      "通常のリンク [公式](https://example.com) と画像 ![図](asset:fig.png) は問題ない。",
+      "```markdown",
+      "#### コードブロック内の見出し飛び",
+      "",
+      "",
+      "",
+      "コードブロック内の行末空白   ",
+      "[empty]() と ![img]()",
+      "```",
+      "",
+      "~~~text",
+      "チルダフェンス内の行末タブ\t",
+      "~~~",
+    ].join("\n");
+
+    const report = runPreflightCheck(md, { "asset:fig.png": "data:image/png;base64,AAAA" });
+    const syntax = report.issues.filter((i) => i.category === "syntax");
+
+    expect(syntax).toEqual([]);
+  });
+
+  it("caps syntax issues at MAX_ISSUES_PER_CATEGORY (50) (#344)", () => {
+    const lines = [
+      "---",
+      'title: "設計書"',
+      'author: "設計部"',
+      'date: "2026-11-28"',
+      "cover: false",
+      "---",
+      "",
+      ...Array.from({ length: 60 }, (_, idx) => `行${idx + 1} `),
+    ];
+
+    const report = runPreflightCheck(lines.join("\n"), {});
+    const syntax = report.issues.filter((i) => i.category === "syntax");
+
+    expect(syntax).toHaveLength(50);
+  });
 });
