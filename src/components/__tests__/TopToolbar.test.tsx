@@ -141,4 +141,39 @@ describe("TopToolbar accessibility & motion preferences", () => {
     expect((busyBtn as HTMLButtonElement).disabled).toBe(true);
     expect(busyBtn.getAttribute("aria-busy")).toBe("true");
   });
+
+  it("renders help/about icon button when onOpenAbout is provided and hides it when omitted (#342)", () => {
+    const onOpenAbout = vi.fn();
+    const { rerender } = renderToolbar();
+
+    expect(
+      screen.queryByRole("button", { name: "ヘルプ・このアプリについて" })
+    ).toBeNull();
+
+    rerender(
+      <TopToolbar
+        title="サンプル文書"
+        saveStatus="saved"
+        viewMode="split"
+        onViewModeChange={vi.fn()}
+        onImportMarkdown={vi.fn()}
+        onImportFolder={vi.fn()}
+        onExportMarkdown={vi.fn()}
+        onPrint={vi.fn()}
+        isSidebarOpen={true}
+        onToggleSidebar={vi.fn()}
+        isSettingsOpen={false}
+        onToggleSettings={vi.fn()}
+        onOpenAbout={onOpenAbout}
+      />
+    );
+
+    const helpBtn = screen.getByRole("button", {
+      name: "ヘルプ・このアプリについて",
+    });
+    expect(helpBtn).toBeTruthy();
+    expect(helpBtn.getAttribute("title")).toBe("ヘルプ・このアプリについて");
+    helpBtn.click();
+    expect(onOpenAbout).toHaveBeenCalledTimes(1);
+  });
 });

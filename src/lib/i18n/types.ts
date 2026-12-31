@@ -35,6 +35,8 @@ export interface LocaleDictionary {
     exportZip: string;
     exportZipTitle: string;
     settings: string;
+    helpAria: string;
+    helpTitle: string;
     preparingPrint: string;
     printPdf: string;
     languageGroupAria: string;
@@ -525,6 +527,11 @@ export interface LocaleDictionary {
     deleteDocAssetTitle: string;
     deleteDocAssetBody: string;
     deleteDocAssetNote: string;
+    aboutTitle: string;
+    aboutDescription: string;
+    aboutOfficialWebsite: string;
+    aboutGithubRepo: string;
+    aboutMarkdownGuide: string;
   };
   storage: {
     quotaExceededError: string;
