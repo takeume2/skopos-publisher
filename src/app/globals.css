@@ -38,6 +38,12 @@
   display: flow-root;
 }
 
+.paged-measure-host,
+.paged-measure-host * {
+  transition: none !important;
+  animation: none !important;
+}
+
 .paged-preview-canvas .doc-asset-placeholder {
   cursor: copy;
   transition:
@@ -130,6 +136,10 @@ body.debug-layout .paged-preview-canvas .pagedjs_page:last-child::after {
   }
 
   .no-print {
+    display: none !important;
+  }
+
+  .paged-measure-host {
     display: none !important;
   }
 
@@ -308,6 +318,6 @@ dialog.mdpub-dialog::backdrop {
   [role="tab"] {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
   }
 }

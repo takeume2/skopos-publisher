@@ -2418,7 +2418,7 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
         ref={measureHostRef}
         aria-hidden="true"
         inert={true}
-        className="no-print pointer-events-none fixed left-[-99999px] top-0 opacity-0"
+        className="paged-measure-host pointer-events-none fixed left-[-99999px] top-0 opacity-0"
         style={{ zoom: 1 }}
       />
 

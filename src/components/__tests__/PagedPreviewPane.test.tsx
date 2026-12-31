@@ -534,6 +534,18 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
     expect(totalPagesSpan.classList.contains("tabular-nums")).toBe(true);
   });
 
+  it("uses paged-measure-host instead of no-print on the off-screen measure host (#337)", async () => {
+    const { container } = renderPane();
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+
+    const measureHost = previewQueue[0].renderTo.parentElement;
+    expect(measureHost).toBeTruthy();
+    expect(measureHost).toBe(container.querySelector('div[aria-hidden="true"]'));
+    expect(measureHost?.classList.contains("paged-measure-host")).toBe(true);
+    expect(measureHost?.classList.contains("no-print")).toBe(false);
+  });
+
   it("routes single-file placeholder drop to onDropFileOnPlaceholder and bulk/document drop to onDropFilesOnPreview (#25)", async () => {
     const onDropFileOnPlaceholder = vi.fn();
     const onDropFilesOnPreview = vi.fn();
