@@ -10,7 +10,8 @@ import type { DocumentFrontmatter } from "@/types/document";
 export type PreflightCategory =
   | "incomplete"
   | "unresolved-asset"
-  | "metadata";
+  | "metadata"
+  | "syntax";
 
 export interface PreflightIssue {
   id: string;
@@ -59,6 +60,9 @@ const INCOMPLETE_ASCII_REGEX =
 const INCOMPLETE_JA_REGEX = /(要確認|未記入|（仮）|\(仮\)|【仮】|仮値)/g;
 
 const FENCE_LINE_REGEX = /^[ \t]*(`{3,}|~{3,})/;
+const ATX_HEADING_REGEX = /^ {0,3}(#{1,6})(?:[ \t]+|$)/;
+const TRAILING_WHITESPACE_REGEX = /[ \t\u3000]+$/;
+const EMPTY_LINK_REGEX = /(?<!\\)!?\[[^\]]*\]\(\s*\)/;
 const FRONTMATTER_TEXT_KEYS = new Set([
   "title",
   "subtitle",
@@ -118,13 +122,34 @@ interface ScannedLine {
   text: string;
 }
 
+interface BodyLine {
+  /** 1-based line number */
+  lineNumber: number;
+  /** Original raw line */
+  rawLine: string;
+  /** Line with HTML comments masked */
+  withoutComments: string;
+  /** Line with HTML comments & inline code masked */
+  cleaned: string;
+}
+
+interface UnclosedFence {
+  /** 1-based start line number */
+  lineNumber: number;
+  /** Original fence opening line */
+  rawLine: string;
+}
+
 function collectScannableLines(markdown: string): {
   lines: ScannedLine[];
+  bodyLines: BodyLine[];
+  unclosedFence: UnclosedFence | null;
   frontmatterFieldLines: Map<string, number>;
 } {
   const rawLines = markdown.split(/\r?\n/);
   const totalLines = rawLines.length;
   const scannable: ScannedLine[] = [];
+  const bodyLines: BodyLine[] = [];
   const frontmatterFieldLines = new Map<string, number>();
 
   let bodyStartIdx = 0;
@@ -180,24 +205,40 @@ function collectScannableLines(markdown: string): {
   }
 
   // Scan Markdown body while skipping fenced code blocks, HTML comments, and inline code
-  let activeFence: { char: string; length: number } | null = null;
+  let activeFence: {
+    char: string;
+    length: number;
+    lineNumber: number;
+    rawLine: string;
+  } | null = null;
   let insideHtmlComment = false;
 
   for (let idx = bodyStartIdx; idx < totalLines; idx++) {
     const rawLine = rawLines[idx];
-    const fenceMatch = rawLine.match(FENCE_LINE_REGEX);
-    if (fenceMatch) {
-      const marker = fenceMatch[1];
-      if (!activeFence) {
-        activeFence = { char: marker[0], length: marker.length };
-      } else if (
-        marker[0] === activeFence.char &&
-        marker.length >= activeFence.length &&
-        rawLine.trim().length === marker.length
-      ) {
-        activeFence = null;
+    if (!insideHtmlComment) {
+      const fenceMatch = rawLine.match(FENCE_LINE_REGEX);
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        if (!activeFence) {
+          const restAfterMarker = rawLine.slice(fenceMatch[0].length);
+          if (marker[0] !== "`" || !restAfterMarker.includes("`")) {
+            activeFence = {
+              char: marker[0],
+              length: marker.length,
+              lineNumber: idx + 1,
+              rawLine,
+            };
+            continue;
+          }
+        } else if (
+          marker[0] === activeFence.char &&
+          marker.length >= activeFence.length &&
+          rawLine.trim().length === marker.length
+        ) {
+          activeFence = null;
+          continue;
+        }
       }
-      continue;
     }
 
     if (activeFence) {
@@ -232,6 +273,12 @@ function collectScannableLines(markdown: string): {
     }
 
     const cleaned = maskInlineCode(withoutComments);
+    bodyLines.push({
+      lineNumber: idx + 1,
+      rawLine,
+      withoutComments,
+      cleaned,
+    });
     if (cleaned.trim()) {
       scannable.push({
         lineNumber: idx + 1,
@@ -241,7 +288,14 @@ function collectScannableLines(markdown: string): {
     }
   }
 
-  return { lines: scannable, frontmatterFieldLines };
+  return {
+    lines: scannable,
+    bodyLines,
+    unclosedFence: activeFence
+      ? { lineNumber: activeFence.lineNumber, rawLine: activeFence.rawLine }
+      : null,
+    frontmatterFieldLines,
+  };
 }
 
 function resolveAssetStatus(
@@ -298,7 +352,8 @@ export function runPreflightCheck(
   const { frontmatter } = parseMarkdownDocument(markdown);
   const summary = buildPreflightSummary(frontmatter, assets, locale);
   const issues: PreflightIssue[] = [];
-  const { lines, frontmatterFieldLines } = collectScannableLines(markdown);
+  const { lines, bodyLines, unclosedFence, frontmatterFieldLines } =
+    collectScannableLines(markdown);
 
   let seq = 0;
   const pushIssue = (issue: Omit<PreflightIssue, "id">) => {
@@ -412,6 +467,105 @@ export function runPreflightCheck(
         });
       }
     }
+  }
+
+  // 5. Markdown syntax checks (body lines excluding frontmatter & fenced code blocks)
+  let syntaxCount = 0;
+  const pushSyntaxIssue = (
+    label: string,
+    message: string,
+    line: number,
+    rawLine: string
+  ) => {
+    if (syntaxCount >= MAX_ISSUES_PER_CATEGORY) return;
+    syntaxCount += 1;
+    pushIssue({
+      category: "syntax",
+      label,
+      message,
+      line,
+      snippet: buildSnippet(rawLine),
+    });
+  };
+
+  let prevHeadingLevel: number | null = null;
+  let consecutiveBlankLines = 0;
+  let prevBodyLineNumber = -1;
+
+  for (const entry of bodyLines) {
+    if (syntaxCount >= MAX_ISSUES_PER_CATEGORY) break;
+
+    if (prevBodyLineNumber !== -1 && entry.lineNumber !== prevBodyLineNumber + 1) {
+      consecutiveBlankLines = 0;
+    }
+    prevBodyLineNumber = entry.lineNumber;
+
+    // 5a. Consecutive blank lines (3 or more)
+    if (entry.rawLine.trim() === "") {
+      consecutiveBlankLines += 1;
+      if (consecutiveBlankLines === 3) {
+        pushSyntaxIssue(
+          pf.syntaxConsecutiveBlankLinesLabel,
+          pf.syntaxConsecutiveBlankLinesMessage,
+          entry.lineNumber,
+          entry.rawLine
+        );
+      }
+    } else {
+      consecutiveBlankLines = 0;
+    }
+
+    // 5b. Skipped heading levels (e.g., ## -> ####)
+    const headingMatch = entry.withoutComments.match(ATX_HEADING_REGEX);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      if (prevHeadingLevel !== null && level > prevHeadingLevel + 1) {
+        pushSyntaxIssue(
+          pf.syntaxHeadingSkipLabel,
+          formatMessage(pf.syntaxHeadingSkipMessage, {
+            prev: prevHeadingLevel,
+            current: level,
+          }),
+          entry.lineNumber,
+          entry.rawLine
+        );
+      }
+      prevHeadingLevel = level;
+    }
+
+    // 5c. Trailing whitespace (excluding Markdown hard break: exact 2 half-width spaces)
+    const trailingMatch = entry.rawLine.match(TRAILING_WHITESPACE_REGEX);
+    if (
+      trailingMatch &&
+      (trailingMatch[0] !== "  " || entry.rawLine.trim().length === 0)
+    ) {
+      pushSyntaxIssue(
+        pf.syntaxTrailingWhitespaceLabel,
+        pf.syntaxTrailingWhitespaceMessage,
+        entry.lineNumber,
+        entry.rawLine
+      );
+    }
+
+    // 5d. Empty link / image destination (inline code already masked)
+    if (EMPTY_LINK_REGEX.test(entry.cleaned)) {
+      pushSyntaxIssue(
+        pf.syntaxEmptyLinkLabel,
+        pf.syntaxEmptyLinkMessage,
+        entry.lineNumber,
+        entry.rawLine
+      );
+    }
+  }
+
+  // 5e. Unclosed fenced code block
+  if (unclosedFence) {
+    pushSyntaxIssue(
+      pf.syntaxUnclosedFenceLabel,
+      pf.syntaxUnclosedFenceMessage,
+      unclosedFence.lineNumber,
+      unclosedFence.rawLine
+    );
   }
 
   return { issues, summary };
