@@ -83,12 +83,12 @@ describe("i18n dictionaries, locale detection, and localized libraries (#71)", (
 
     const compiledEn = await compileMarkdownToHtml(md, {}, { locale: "en" });
     expect(compiledEn.html).toContain('<h2 class="toc-heading">Table of Contents</h2>');
-    expect(compiledEn.html).toContain("Drop image to restore");
+    expect(compiledEn.html).toContain("Click or drop image to restore");
     expect(compiledEn.html).not.toContain(">目次<");
 
     const compiledJa = await compileMarkdownToHtml(md, {}, { locale: "ja" });
     expect(compiledJa.html).toContain('<h2 class="toc-heading">目次</h2>');
-    expect(compiledJa.html).toContain("画像をドロップして復元");
+    expect(compiledJa.html).toContain("クリックまたは画像をドロップして復元");
   });
 
   it("runs preflight checks, image validation, table presets, and sample markdown in English", async () => {

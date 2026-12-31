@@ -619,6 +619,118 @@ describe("PagedPreviewPane double buffering & scroll preservation", () => {
     expect(onDropFilesOnPreview).toHaveBeenCalledWith([fileA]);
   });
 
+  it("opens file picker on placeholder click and invokes onDropFileOnPlaceholder with selected file (#341)", async () => {
+    const onDropFileOnPlaceholder = vi.fn();
+
+    const { container } = renderPane({
+      unresolvedAssets: [
+        {
+          assetKey: "asset:diagram.png",
+          rawName: "diagram.png",
+          displayName: "diagram.png",
+          alt: "図1",
+          occurrences: 1,
+          source: "body",
+        },
+      ],
+      onDropFileOnPlaceholder,
+    });
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    await act(async () => {
+      previewQueue[0].resolve([{ id: "page-1", bodyText: "本文" }]);
+    });
+
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll(".paged-preview-canvas .pagedjs_page")
+      ).toHaveLength(1);
+    });
+
+    const pageContent = container.querySelector(
+      ".paged-preview-canvas .pagedjs_page_content"
+    )!;
+    const placeholder = document.createElement("span");
+    placeholder.className = "doc-asset-placeholder";
+    placeholder.setAttribute("data-asset-key", "asset:diagram.png");
+    const inner = document.createElement("span");
+    inner.className = "doc-asset-placeholder-inner";
+    inner.textContent = "diagram.png";
+    placeholder.appendChild(inner);
+    pageContent.appendChild(placeholder);
+
+    const fileInput = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+    expect(fileInput).toBeTruthy();
+    expect(fileInput.accept).toBe("image/*");
+    expect(fileInput.getAttribute("aria-hidden")).toBe("true");
+    expect(fileInput.tabIndex).toBe(-1);
+
+    const clickSpy = vi
+      .spyOn(fileInput, "click")
+      .mockImplementation(() => {});
+
+    fireEvent.click(inner);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    const selectedFile = new File(["png"], "restored.png", {
+      type: "image/png",
+    });
+    fireEvent.change(fileInput, { target: { files: [selectedFile] } });
+
+    expect(onDropFileOnPlaceholder).toHaveBeenCalledTimes(1);
+    expect(onDropFileOnPlaceholder).toHaveBeenCalledWith(
+      "asset:diagram.png",
+      selectedFile
+    );
+
+    // 選択後は保持していた assetKey がクリアされ、再度の change では呼ばれない
+    onDropFileOnPlaceholder.mockClear();
+    fireEvent.change(fileInput, { target: { files: [selectedFile] } });
+    expect(onDropFileOnPlaceholder).not.toHaveBeenCalled();
+
+    // プレースホルダ外クリックではファイル選択を起動しない
+    clickSpy.mockClear();
+    fireEvent.click(pageContent);
+    expect(clickSpy).not.toHaveBeenCalled();
+  });
+
+  it("does not open file picker on placeholder click when onDropFileOnPlaceholder is omitted (#341)", async () => {
+    const { container } = renderPane();
+
+    await waitFor(() => expect(previewQueue.length).toBe(1));
+    await act(async () => {
+      previewQueue[0].resolve([{ id: "page-1", bodyText: "本文" }]);
+    });
+
+    await waitFor(() => {
+      expect(
+        container.querySelectorAll(".paged-preview-canvas .pagedjs_page")
+      ).toHaveLength(1);
+    });
+
+    const pageContent = container.querySelector(
+      ".paged-preview-canvas .pagedjs_page_content"
+    )!;
+    const placeholder = document.createElement("span");
+    placeholder.className = "doc-asset-placeholder";
+    placeholder.setAttribute("data-asset-key", "asset:diagram.png");
+    pageContent.appendChild(placeholder);
+
+    const fileInput = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+    expect(fileInput).toBeTruthy();
+
+    const clickSpy = vi
+      .spyOn(fileInput, "click")
+      .mockImplementation(() => {});
+
+    fireEvent.click(placeholder);
+    expect(clickSpy).not.toHaveBeenCalled();
+  });
+
   it("syncs named-page columnWidth before page.layout and suppresses overflow splits on single-page cover/chapter/backcover pages (#25)", async () => {
     renderPane();
     await waitFor(() => expect(previewQueue.length).toBe(1));
