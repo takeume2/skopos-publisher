@@ -30,6 +30,55 @@ describe("preview-sync utilities (#64)", () => {
     expect(buildParentWindowName("sess-1")).toBe("skopos_editor_sess-1");
   });
 
+  it("extracts normalized basePath from pathname for buildPreviewPopoutUrl (#340)", () => {
+    const rootPaths = [
+      "",
+      "/",
+      "///",
+      "/index.html",
+      "/preview.html",
+      "/preview",
+      "/preview/",
+    ];
+    for (const pathname of rootPaths) {
+      expect(buildPreviewPopoutUrl("abc/123", pathname)).toBe(
+        "/preview?session=abc%2F123"
+      );
+    }
+
+    const subpathCases = [
+      "/skopos-publisher",
+      "/skopos-publisher/",
+      "/skopos-publisher///",
+      "/skopos-publisher/index.html",
+      "/skopos-publisher/preview",
+      "/skopos-publisher/preview/",
+      "/skopos-publisher/preview.html",
+      "/skopos-publisher/preview/index.html",
+      "skopos-publisher",
+      "skopos-publisher/index.html",
+    ];
+    for (const pathname of subpathCases) {
+      expect(buildPreviewPopoutUrl("abc/123", pathname)).toBe(
+        "/skopos-publisher/preview?session=abc%2F123"
+      );
+    }
+
+    expect(
+      buildPreviewPopoutUrl("abc/123", "//org//skopos-publisher/preview")
+    ).toBe("/org/skopos-publisher/preview?session=abc%2F123");
+
+    const originalPathname = window.location.pathname;
+    try {
+      window.history.replaceState({}, "", "/skopos-publisher/index.html");
+      expect(buildPreviewPopoutUrl("abc/123")).toBe(
+        "/skopos-publisher/preview?session=abc%2F123"
+      );
+    } finally {
+      window.history.replaceState({}, "", originalPathname);
+    }
+  });
+
   it("falls back cleanly if sessionStorage throws", () => {
     const spy = vi
       .spyOn(Storage.prototype, "getItem")

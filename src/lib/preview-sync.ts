@@ -98,8 +98,25 @@ export function getOrCreatePreviewSessionId(): string {
   return generateRandomSessionId();
 }
 
-export function buildPreviewPopoutUrl(sessionId: string): string {
-  return `/preview?session=${encodeURIComponent(sessionId)}`;
+function extractBasePath(pathname: string): string {
+  const collapsed = pathname.replace(/\/+/g, "/");
+  const normalized = collapsed.startsWith("/") ? collapsed : `/${collapsed}`;
+  const withoutTrailing = normalized.replace(/\/+$/, "");
+  return withoutTrailing
+    .replace(/\/index\.html$/, "")
+    .replace(/\/(?:preview\.html|preview)$/, "")
+    .replace(/\/+$/, "");
+}
+
+export function buildPreviewPopoutUrl(
+  sessionId: string,
+  pathname?: string
+): string {
+  const currentPathname =
+    pathname ??
+    (typeof window !== "undefined" ? window.location.pathname : "");
+  const basePath = extractBasePath(currentPathname);
+  return `${basePath}/preview?session=${encodeURIComponent(sessionId)}`;
 }
 
 export function buildParentWindowName(sessionId: string): string {
