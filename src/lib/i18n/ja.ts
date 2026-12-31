@@ -35,6 +35,8 @@ export const JA_DICTIONARY: LocaleDictionary = {
     exportZip: "ZIP保存",
     exportZipTitle: "ZIP保存（.md＋画像）",
     settings: "設定",
+    helpAria: "ヘルプ・このアプリについて",
+    helpTitle: "ヘルプ・このアプリについて",
     preparingPrint: "組版準備中...",
     printPdf: "PDF出力 / 印刷",
     languageGroupAria: "言語切替",
@@ -558,6 +560,12 @@ export const JA_DICTIONARY: LocaleDictionary = {
     deleteDocAssetTitle: "文書内画像を削除しますか？",
     deleteDocAssetBody: "文書内画像「{label}」（{bytes}）をこの文書から削除します。この操作は取り消せません。",
     deleteDocAssetNote: "※ 本文や設定に参照が残っている場合は、プレビュー上で未解決画像として表示されます。",
+    aboutTitle: "このアプリについて",
+    aboutDescription:
+      "Markdown から印刷品質の PDF・Word 文書を作成できるクライアント完結型の出版ツールです。文書や画像はすべてブラウザ内に保存されます。",
+    aboutOfficialWebsite: "公式ウェブサイト",
+    aboutGithubRepo: "GitHub リポジトリ",
+    aboutMarkdownGuide: "Markdown 記法ガイド",
   },
   storage: {
     quotaExceededError:

@@ -35,6 +35,8 @@ export const EN_DICTIONARY: LocaleDictionary = {
     exportZip: "Save ZIP",
     exportZipTitle: "Save ZIP (.md + images)",
     settings: "Settings",
+    helpAria: "Help & About",
+    helpTitle: "Help & About",
     preparingPrint: "Preparing...",
     printPdf: "PDF / Print",
     languageGroupAria: "Language",
@@ -561,6 +563,12 @@ export const EN_DICTIONARY: LocaleDictionary = {
     deleteDocAssetTitle: "Delete Document Image?",
     deleteDocAssetBody: 'Delete document image "{label}" ({bytes}) from this document. This action cannot be undone.',
     deleteDocAssetNote: "* Any remaining references in the document body or settings will appear as unresolved images in preview.",
+    aboutTitle: "About Skopos Publisher",
+    aboutDescription:
+      "A client-side publishing tool for creating print-ready PDF and Word documents from Markdown. All documents and images stay locally in your browser.",
+    aboutOfficialWebsite: "Official Website",
+    aboutGithubRepo: "GitHub Repository",
+    aboutMarkdownGuide: "Markdown Syntax Guide",
   },
   storage: {
     quotaExceededError:

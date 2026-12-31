@@ -11,6 +11,7 @@ import {
   FileCode2,
   FileText,
   FolderOpen,
+  HelpCircle,
   Loader2,
   PanelLeft,
   Printer,
@@ -47,6 +48,7 @@ interface TopToolbarProps {
   onToggleSidebar: () => void;
   isSettingsOpen: boolean;
   onToggleSettings: () => void;
+  onOpenAbout?: () => void;
   locale?: Locale;
   onLocaleChange?: (locale: Locale) => void;
 }
@@ -110,6 +112,7 @@ export const TopToolbar = React.memo(function TopToolbar({
   onToggleSidebar,
   isSettingsOpen,
   onToggleSettings,
+  onOpenAbout,
   locale: propLocale,
   onLocaleChange,
 }: TopToolbarProps) {
@@ -388,6 +391,18 @@ export const TopToolbar = React.memo(function TopToolbar({
           <Settings className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">{tb.settings}</span>
         </button>
+
+        {onOpenAbout && (
+          <button
+            type="button"
+            onClick={onOpenAbout}
+            aria-label={tb.helpAria}
+            title={tb.helpTitle}
+            className={`rounded-md border border-slate-700 bg-slate-800 p-1.5 text-slate-300 transition hover:bg-slate-700 hover:text-white ${FOCUS_RING}`}
+          >
+            <HelpCircle className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
 
         {onExportDocx && (
           <button

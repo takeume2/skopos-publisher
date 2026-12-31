@@ -2,6 +2,7 @@
 
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ExternalLink, Sparkles } from "lucide-react";
+import packageJson from "../../package.json";
 import {
   detectBadgeCandidates,
   type BadgeCandidate,
@@ -89,6 +90,7 @@ import { TopToolbar, ViewMode } from "./TopToolbar";
 
 const IMAGE_EXTENSIONS = /\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i;
 const MARKDOWN_EXTENSIONS = /\.(md|markdown)$/i;
+const APP_VERSION = `v${packageJson.version}`;
 
 type ModalState =
   | { kind: "notice"; title: string; message: string }
@@ -114,6 +116,7 @@ type ModalState =
   | { kind: "rename-doc-asset"; asset: DocumentAssetSummary; draftName: string; error: string | null }
   | { kind: "delete-doc-asset"; asset: DocumentAssetSummary }
   | { kind: "badge-autoconvert"; sourceMarkdown: string; candidates: BadgeCandidate[]; excludedIndices: number[] }
+  | { kind: "about" }
   | null;
 
 export interface IndexedBadgeCandidate { index: number; candidate: BadgeCandidate }
@@ -482,6 +485,10 @@ export function Workspace() {
     }
     setModalState(null);
   }, [clearStorageError, storageError]);
+
+  const handleOpenAbout = useCallback(() => {
+    setModalState({ kind: "about" });
+  }, []);
 
   const deferredMarkdown = useDeferredValue(markdown);
   const activeLocaleRef = useRef<Locale>(activeLocale);
@@ -1933,6 +1940,7 @@ export function Workspace() {
           onToggleSidebar={handleToggleSidebar}
           isSettingsOpen={isSettingsOpen}
           onToggleSettings={handleToggleSettings}
+          onOpenAbout={handleOpenAbout}
           locale={activeLocale}
           onLocaleChange={handleLocaleChange}
         />
@@ -2538,6 +2546,64 @@ export function Workspace() {
             </div>
           );
         })()}
+        {effectiveModal?.kind === "about" && (
+          <div className="p-5">
+            <h2
+              id="mdpub-dialog-title"
+              className="text-sm font-semibold text-white"
+            >
+              {md.aboutTitle}
+            </h2>
+            <div className="mt-2.5 flex items-baseline gap-2">
+              <span className="text-sm font-semibold text-slate-100">
+                Skopos Publisher
+              </span>
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-sky-300">
+                {APP_VERSION}
+              </span>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-slate-300">
+              {md.aboutDescription}
+            </p>
+            <ul className="mt-3 space-y-1.5">
+              {[
+                {
+                  href: "https://publisher.skopos-project.workers.dev/",
+                  label: md.aboutOfficialWebsite,
+                },
+                {
+                  href: "https://github.com/takeume2/skopos-publisher",
+                  label: md.aboutGithubRepo,
+                },
+                {
+                  href: "https://github.com/takeume2/skopos-publisher/blob/main/docs/markdown-guide.md",
+                  label: md.aboutMarkdownGuide,
+                },
+              ].map((link) => (
+                <li key={link.href}>
+                  <a
+                    href={link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs text-sky-400 transition hover:text-sky-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                  >
+                    <span>{link.label}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={closeModal}
+                className="rounded-md bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white transition hover:bg-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                {dict.common.close}
+              </button>
+            </div>
+          </div>
+        )}
       </dialog>
       </div>
     </I18nProvider>
