@@ -743,6 +743,7 @@ function remarkDirectives(skipFrontmatterMarkers = false) {
 function rehypeSafeHeadingIds(sharedUsedIds?: Set<string>) {
   return () => (tree: Root) => {
     const usedIds = sharedUsedIds ?? new Set<string>();
+    const idMap = new Map<string, string>();
     let fallbackIndex = usedIds.size + 1;
 
     visit(tree, "element", (node: Element, _index, parent) => {
@@ -776,10 +777,40 @@ function rehypeSafeHeadingIds(sharedUsedIds?: Set<string>) {
       }
 
       usedIds.add(uniqueId);
+      if (rawId && !idMap.has(rawId)) {
+        idMap.set(rawId, uniqueId);
+      }
       node.properties = {
         ...node.properties,
         id: uniqueId,
       };
+    });
+
+    if (idMap.size === 0) return;
+
+    visit(tree, "element", (node: Element) => {
+      if (node.tagName !== "a") return;
+      const href = node.properties?.href;
+      if (typeof href !== "string" || !href.startsWith("#") || href.length <= 1) {
+        return;
+      }
+
+      const rawFragment = href.slice(1);
+      let resolvedId = idMap.get(rawFragment);
+      if (!resolvedId && rawFragment.includes("%")) {
+        try {
+          resolvedId = idMap.get(decodeURIComponent(rawFragment));
+        } catch {
+          return;
+        }
+      }
+
+      if (resolvedId) {
+        node.properties = {
+          ...node.properties,
+          href: `#${resolvedId}`,
+        };
+      }
     });
   };
 }
