@@ -45,7 +45,7 @@
 }
 
 .paged-preview-canvas .doc-asset-placeholder {
-  cursor: copy;
+  cursor: pointer;
   transition:
     border-color 140ms ease,
     background-color 140ms ease,

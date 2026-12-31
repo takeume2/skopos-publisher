@@ -1426,6 +1426,8 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
   };
   const dragDepthRef = useRef<number>(0);
   const activeDropTargetRef = useRef<HTMLElement | null>(null);
+  const placeholderFileInputRef = useRef<HTMLInputElement>(null);
+  const pendingPlaceholderAssetKeyRef = useRef<string | null>(null);
   const coverCompositeCacheRef = useRef<CoverCompositeCache>({
     cover: null,
     backCover: null,
@@ -2001,6 +2003,42 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
     ]
   );
 
+  const handlePreviewClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!onDropFileOnPlaceholder) return;
+      const targetEl =
+        e.target instanceof Element
+          ? e.target
+          : e.target instanceof Node
+            ? e.target.parentElement
+            : null;
+      const placeholderEl = targetEl?.closest<HTMLElement>("[data-asset-key]");
+      const targetAssetKey =
+        placeholderEl?.getAttribute("data-asset-key")?.trim() || "";
+      if (!targetAssetKey) return;
+
+      const input = placeholderFileInputRef.current;
+      if (!input) return;
+
+      pendingPlaceholderAssetKeyRef.current = targetAssetKey;
+      input.value = "";
+      input.click();
+    },
+    [onDropFileOnPlaceholder]
+  );
+
+  const handlePlaceholderFileChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      const assetKey = pendingPlaceholderAssetKeyRef.current;
+      pendingPlaceholderAssetKeyRef.current = null;
+      e.target.value = "";
+      if (!file || !assetKey || !onDropFileOnPlaceholder) return;
+      void onDropFileOnPlaceholder(assetKey, file);
+    },
+    [onDropFileOnPlaceholder]
+  );
+
   const handleManualRender = useCallback(() => {
     if (debounceTimerRef.current) {
       clearTimeout(debounceTimerRef.current);
@@ -2422,9 +2460,20 @@ export const PagedPreviewPane = React.memo(function PagedPreviewPane({
         style={{ zoom: 1 }}
       />
 
+      <input
+        ref={placeholderFileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={handlePlaceholderFileChange}
+      />
+
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
+        onClick={handlePreviewClick}
         onDragEnter={handlePreviewDragEnter}
         onDragOver={handlePreviewDragOver}
         onDragLeave={handlePreviewDragLeave}

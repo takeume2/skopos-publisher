@@ -593,8 +593,8 @@ export const EN_DICTIONARY: LocaleDictionary = {
     footnoteLabel: "Footnotes",
     chartTotal: "Total",
     colorbarTotal: "Total {total}",
-    unresolvedPlaceholderHint: "Drop image to restore",
-    unresolvedPlaceholderAria: "Unresolved image: {name} (drop image to restore)",
+    unresolvedPlaceholderHint: "Click or drop image to restore",
+    unresolvedPlaceholderAria: "Unresolved image: {name} (click or drop image to restore)",
   },
   exportDocx: {
     buttonLabel: "Export Word",

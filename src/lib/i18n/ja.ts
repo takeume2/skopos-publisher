@@ -590,8 +590,8 @@ export const JA_DICTIONARY: LocaleDictionary = {
     footnoteLabel: "脚注",
     chartTotal: "合計",
     colorbarTotal: "計 {total}",
-    unresolvedPlaceholderHint: "画像をドロップして復元",
-    unresolvedPlaceholderAria: "未解決の画像: {name}（画像をドロップして復元）",
+    unresolvedPlaceholderHint: "クリックまたは画像をドロップして復元",
+    unresolvedPlaceholderAria: "未解決の画像: {name}（クリックまたは画像をドロップして復元）",
   },
   exportDocx: {
     buttonLabel: "Word出力",
