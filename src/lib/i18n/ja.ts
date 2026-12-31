@@ -615,4 +615,11 @@ export const JA_DICTIONARY: LocaleDictionary = {
     errorTitle: "Word出力エラー",
     errorFallback: "Word (.docx) ファイルの生成に失敗しました。",
   },
+  exportHtml: {
+    buttonLabel: "HTML出力",
+    buttonTitle: "現在の文書を単体 HTML (.html) として出力",
+    exporting: "HTML生成中...",
+    errorTitle: "HTML出力エラー",
+    errorFallback: "HTML ファイルの生成に失敗しました。",
+  },
 };

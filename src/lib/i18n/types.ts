@@ -575,4 +575,11 @@ export interface LocaleDictionary {
     errorTitle: string;
     errorFallback: string;
   };
+  exportHtml: {
+    buttonLabel: string;
+    buttonTitle: string;
+    exporting: string;
+    errorTitle: string;
+    errorFallback: string;
+  };
 }

@@ -9,7 +9,7 @@ export const DEFAULT_FILENAME_TEMPLATE = "{date}_{title}_{confidential}";
 export const FALLBACK_EXPORT_BASENAME = "document";
 export const MAX_EXPORT_BASENAME_LENGTH = 120;
 
-export type ExportArtifactExtension = "pdf" | "md" | "docx" | "zip";
+export type ExportArtifactExtension = "pdf" | "md" | "docx" | "zip" | "html";
 
 export const FILENAME_TEMPLATE_PRESETS = [
   {

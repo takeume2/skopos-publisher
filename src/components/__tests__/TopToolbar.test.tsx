@@ -142,6 +142,65 @@ describe("TopToolbar accessibility & motion preferences", () => {
     expect(busyBtn.getAttribute("aria-busy")).toBe("true");
   });
 
+  it("renders HTML export button with busy/disabled state when onExportHtml is provided (#343)", () => {
+    const onExportHtml = vi.fn();
+    const { rerender } = renderToolbar();
+
+    expect(screen.queryByRole("button", { name: "HTML出力" })).toBeNull();
+
+    rerender(
+      <TopToolbar
+        title="サンプル文書"
+        saveStatus="saved"
+        viewMode="split"
+        onViewModeChange={vi.fn()}
+        onImportMarkdown={vi.fn()}
+        onImportFolder={vi.fn()}
+        onExportMarkdown={vi.fn()}
+        onExportHtml={onExportHtml}
+        isExportingHtml={false}
+        onPrint={vi.fn()}
+        isSidebarOpen={true}
+        onToggleSidebar={vi.fn()}
+        isSettingsOpen={false}
+        onToggleSettings={vi.fn()}
+      />
+    );
+
+    const btn = screen.getByRole("button", { name: "HTML出力" });
+    expect(btn).toBeTruthy();
+    expect(btn.getAttribute("title")).toBe(
+      "現在の文書を単体 HTML (.html) として出力"
+    );
+    expect((btn as HTMLButtonElement).disabled).toBe(false);
+    expect(btn.getAttribute("aria-busy")).toBeNull();
+    btn.click();
+    expect(onExportHtml).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <TopToolbar
+        title="サンプル文書"
+        saveStatus="saved"
+        viewMode="split"
+        onViewModeChange={vi.fn()}
+        onImportMarkdown={vi.fn()}
+        onImportFolder={vi.fn()}
+        onExportMarkdown={vi.fn()}
+        onExportHtml={onExportHtml}
+        isExportingHtml={true}
+        onPrint={vi.fn()}
+        isSidebarOpen={true}
+        onToggleSidebar={vi.fn()}
+        isSettingsOpen={false}
+        onToggleSettings={vi.fn()}
+      />
+    );
+
+    const busyBtn = screen.getByRole("button", { name: "HTML生成中..." });
+    expect((busyBtn as HTMLButtonElement).disabled).toBe(true);
+    expect(busyBtn.getAttribute("aria-busy")).toBe("true");
+  });
+
   it("renders help/about icon button when onOpenAbout is provided and hides it when omitted (#342)", () => {
     const onOpenAbout = vi.fn();
     const { rerender } = renderToolbar();

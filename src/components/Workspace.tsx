@@ -407,6 +407,7 @@ export function Workspace() {
   const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
   const [assetRestoreNonce, setAssetRestoreNonce] = useState<number>(0);
   const [isPreparingPrint, setIsPreparingPrint] = useState<boolean>(false);
+  const [isExportingHtml, setIsExportingHtml] = useState<boolean>(false);
   const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
   const [skipPrintNoticeNextTime, setSkipPrintNoticeNextTime] =
     useState<boolean>(false);
@@ -419,6 +420,7 @@ export function Workspace() {
   const isResizingRef = useRef<boolean>(false);
   const previousDocumentTitleRef = useRef<string | null>(null);
   const isPreparingPrintRef = useRef<boolean>(false);
+  const isExportingHtmlRef = useRef<boolean>(false);
   const isExportingDocxRef = useRef<boolean>(false);
   const isMountedRef = useRef<boolean>(true);
   const flushPendingSaveRef = useRef(flushPendingSave);
@@ -1424,6 +1426,51 @@ export function Workspace() {
     downloadBlobFile(filename, blob);
   }, [importedFilename]);
 
+  const handleExportHtml = useCallback(async () => {
+    if (isExportingHtmlRef.current) return;
+    isExportingHtmlRef.current = true;
+    setIsExportingHtml(true);
+
+    try {
+      const currentMarkdown = markdownRef.current;
+      const { buildStandaloneHtmlDocument } = await import("@/lib/html-export");
+      const { html } = await buildStandaloneHtmlDocument(
+        currentMarkdown,
+        assetsRef.current,
+        { locale: activeLocaleRef.current }
+      );
+      const filename = buildExportFilename(currentMarkdown, "html", {
+        template: DEFAULT_FILENAME_TEMPLATE,
+        fallbackFilename: importedFilename,
+      });
+      downloadBlobFile(
+        filename,
+        new Blob([html], { type: "text/html;charset=utf-8" })
+      );
+    } catch (error) {
+      if (isMountedRef.current) {
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : dict.exportHtml.errorFallback;
+        setModalState({
+          kind: "notice",
+          title: dict.exportHtml.errorTitle,
+          message,
+        });
+      }
+    } finally {
+      isExportingHtmlRef.current = false;
+      if (isMountedRef.current) {
+        setIsExportingHtml(false);
+      }
+    }
+  }, [
+    dict.exportHtml.errorFallback,
+    dict.exportHtml.errorTitle,
+    importedFilename,
+  ]);
+
   const handleAddSharedAsset = useCallback(
     async (file: File) => {
       try {
@@ -1932,6 +1979,8 @@ export function Workspace() {
           onImportFolder={handleImportFolder}
           onExportMarkdown={handleExportMarkdown}
           onExportZip={handleExportZip}
+          onExportHtml={handleExportHtml}
+          isExportingHtml={isExportingHtml}
           onExportDocx={handleExportDocx}
           isExportingDocx={isExportingDocx}
           onPrint={handlePrint}
