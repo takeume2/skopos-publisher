@@ -1525,8 +1525,23 @@ export function buildPagedMediaCss(
       border-radius: 1.5mm;
       border-left: 3pt solid #3b82f6;
       background-color: #eff6ff;
-      break-inside: avoid;
-      page-break-inside: avoid;
+      break-inside: auto;
+      page-break-inside: auto;
+    }
+
+    .callout[data-split-to] {
+      margin-bottom: 0;
+      padding-bottom: 0 !important;
+      border-bottom-left-radius: 0;
+      border-bottom-right-radius: 0;
+      orphans: 1;
+      widows: 1;
+    }
+
+    .callout[data-split-from] {
+      margin-top: 0;
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
     }
 
     .callout-title {
@@ -1536,6 +1551,8 @@ export function buildPagedMediaCss(
       letter-spacing: 0.04em;
       margin-bottom: 1.5mm;
       color: #1d4ed8;
+      break-after: avoid;
+      page-break-after: avoid;
     }
 
     .callout-title:last-child {
