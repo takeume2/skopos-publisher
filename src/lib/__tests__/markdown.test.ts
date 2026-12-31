@@ -1852,4 +1852,83 @@ back_cover: false
     expect(compiled.html).not.toContain("javascript:");
     expect(compiled.html).not.toContain("rel:javascript:alert(1)");
   });
+
+  it("rewrites in-body heading anchor links to match sec- prefixed heading IDs while preserving footnotes and non-matching links (#345)", async () => {
+    const md = `---
+title: "見出しアンカーリンク検証"
+cover: false
+toc: false
+back_cover: false
+---
+
+[はじめにへ](#はじめに)
+<a href="#はじめに">生HTML日本語リンク</a>
+[エンコード済み日本語](#%E3%81%AF%E3%81%98%E3%82%81%E3%81%AB)
+[Section 1へ](#section-1)
+[2026 Reportへ](#2026-report)
+[1つ目のfoo](#foo)
+[2つ目のfoo](#foo-1)
+[空リンク](#)
+[未一致アンカー](#missing-heading)
+[プロトタイプキー](#constructor)
+[外部URL](https://example.com/#section-1)
+<a href="#%E0%A4%A">不正エスケープ</a>
+
+本文の脚注参照[^1]。
+
+# はじめに
+
+## Section 1
+
+## 2026 Report
+
+## foo
+
+最初の foo。
+
+## foo
+
+2つ目の foo。
+
+[^1]: 脚注の説明テキスト
+`;
+    const compiled = await compileMarkdownToHtml(md);
+
+    // 見出し ID に sec- 接頭辞が付与されていること
+    expect(compiled.html).toContain('<h1 id="sec-はじめに">はじめに</h1>');
+    expect(compiled.html).toContain('<h2 id="sec-section-1">Section 1</h2>');
+    expect(compiled.html).toContain('<h2 id="sec-2026-report">2026 Report</h2>');
+    expect(compiled.html).toContain('<h2 id="sec-foo">foo</h2>');
+    expect(compiled.html).toContain('<h2 id="sec-foo-1">foo</h2>');
+
+    // 日本語見出し・生HTML・パーセントエンコード済みアンカーが一致する uniqueId へ書き換わること
+    expect(compiled.html).toContain('<a href="#sec-はじめに">はじめにへ</a>');
+    expect(compiled.html).toContain('<a href="#sec-はじめに">生HTML日本語リンク</a>');
+    expect(compiled.html).toContain('<a href="#sec-はじめに">エンコード済み日本語</a>');
+
+    // 英数字・数字始まり見出しリンクが書き換わること
+    expect(compiled.html).toContain('<a href="#sec-section-1">Section 1へ</a>');
+    expect(compiled.html).toContain('<a href="#sec-2026-report">2026 Reportへ</a>');
+
+    // 重複見出し（foo / foo-1）がそれぞれの uniqueId へ一意に解決すること
+    expect(compiled.html).toContain('<a href="#sec-foo">1つ目のfoo</a>');
+    expect(compiled.html).toContain('<a href="#sec-foo-1">2つ目のfoo</a>');
+
+    // 脚注リンクが非破壊で維持されること
+    expect(compiled.html).toContain('href="#user-content-fn-1"');
+    expect(compiled.html).toContain('id="user-content-fn-1"');
+    expect(compiled.html).toContain('href="#user-content-fnref-1"');
+    expect(compiled.html).toContain('id="user-content-fnref-1"');
+    expect(compiled.html).toContain('id="user-content-footnote-label"');
+    expect(compiled.html).not.toContain('href="#sec-user-content-fn-1"');
+
+    // 空リンク・未一致アンカー・プロトタイプキー・外部 URL・不正パーセントエンコードが変更されないこと
+    expect(compiled.html).toContain('<a href="#">空リンク</a>');
+    expect(compiled.html).toContain('<a href="#missing-heading">未一致アンカー</a>');
+    expect(compiled.html).toContain('<a href="#constructor">プロトタイプキー</a>');
+    expect(compiled.html).toContain(
+      '<a href="https://example.com/#section-1">外部URL</a>'
+    );
+    expect(compiled.html).toContain('<a href="#%E0%A4%A">不正エスケープ</a>');
+  });
 });
