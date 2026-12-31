@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import packageJson from "../../../package.json";
 import type { DocumentAssetSummary } from "@/hooks/useIndexedDbStorage";
 import type { EditorTransformRequest } from "../EditorPane";
 
@@ -58,8 +59,13 @@ vi.mock("@/lib/preview-sync", () => ({
   parsePreviewSyncMessage: vi.fn(() => null),
 }));
 
+let capturedOnOpenAbout: (() => void) | undefined;
+
 vi.mock("../TopToolbar", () => ({
-  TopToolbar: () => <div data-testid="top-toolbar" />,
+  TopToolbar: ({ onOpenAbout }: { onOpenAbout?: () => void }) => {
+    capturedOnOpenAbout = onOpenAbout;
+    return <div data-testid="top-toolbar" />;
+  },
 }));
 
 let capturedOnInsertDocAsset: ((asset: DocumentAssetSummary) => void) | undefined;
@@ -738,6 +744,66 @@ describe("Workspace badge autoconvert preview UI and apply/undo", () => {
         "asset.insert",
         "asset.insert",
       ]);
+    });
+  });
+
+  describe("about modal commit SHA display", () => {
+    const originalCommitSha = process.env.NEXT_PUBLIC_COMMIT_SHA;
+
+    beforeEach(() => {
+      initialLocale = "ja";
+      capturedOnOpenAbout = undefined;
+    });
+
+    afterEach(() => {
+      cleanup();
+      if (originalCommitSha === undefined) {
+        delete process.env.NEXT_PUBLIC_COMMIT_SHA;
+      } else {
+        process.env.NEXT_PUBLIC_COMMIT_SHA = originalCommitSha;
+      }
+    });
+
+    it("displays version with linked commit SHA when NEXT_PUBLIC_COMMIT_SHA is non-empty", () => {
+      process.env.NEXT_PUBLIC_COMMIT_SHA = " 3f76849 ";
+
+      render(<Workspace />);
+      expect(capturedOnOpenAbout).toBeDefined();
+
+      act(() => {
+        capturedOnOpenAbout?.();
+      });
+
+      const commitLink = screen.getByRole("link", { name: "3f76849" });
+      expect(commitLink.getAttribute("href")).toBe(
+        "https://github.com/takeume2/skopos-publisher/commit/3f76849"
+      );
+      expect(commitLink.getAttribute("target")).toBe("_blank");
+      expect(commitLink.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(commitLink.parentElement?.textContent).toBe(
+        `v${packageJson.version} (3f76849)`
+      );
+    });
+
+    it("displays only version without empty parentheses when NEXT_PUBLIC_COMMIT_SHA is unset or blank", () => {
+      for (const value of [undefined, "", "   "]) {
+        if (value === undefined) {
+          delete process.env.NEXT_PUBLIC_COMMIT_SHA;
+        } else {
+          process.env.NEXT_PUBLIC_COMMIT_SHA = value;
+        }
+
+        render(<Workspace />);
+        act(() => {
+          capturedOnOpenAbout?.();
+        });
+
+        const versionBadge = screen.getByText(`v${packageJson.version}`);
+        expect(versionBadge.textContent).toBe(`v${packageJson.version}`);
+        expect(versionBadge.textContent).not.toContain("(");
+        expect(versionBadge.querySelector("a")).toBeNull();
+        cleanup();
+      }
     });
   });
 });
