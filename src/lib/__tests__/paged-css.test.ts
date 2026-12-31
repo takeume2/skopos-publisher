@@ -593,6 +593,50 @@ describe("buildPagedMediaCss", () => {
     expect(enTechCss).not.toContain('"Yu Gothic"');
     expect(enTechCss).not.toContain('"Yu Gothic UI"');
   });
+
+  it("allows callouts to split across pages while keeping callout titles attached and styling split boundaries (#335)", () => {
+    const css = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+
+    const calloutMatch = css.match(/\.callout \{[\s\S]*?\n    \}/);
+    expect(calloutMatch).not.toBeNull();
+    const calloutRule = calloutMatch![0];
+    expect(calloutRule).toContain("break-inside: auto;");
+    expect(calloutRule).toContain("page-break-inside: auto;");
+    expect(calloutRule).not.toContain("break-inside: avoid;");
+    expect(calloutRule).not.toContain("page-break-inside: avoid;");
+    expect(calloutRule).toContain("margin: 4.5mm 0;");
+    expect(calloutRule).toContain("padding: 3mm 4mm;");
+    expect(calloutRule).toContain("border-radius: 1.5mm;");
+    expect(calloutRule).toContain("border-left: 3pt solid #3b82f6;");
+    expect(calloutRule).toContain("background-color: #eff6ff;");
+
+    const titleMatch = css.match(/\.callout-title \{[\s\S]*?\n    \}/);
+    expect(titleMatch).not.toBeNull();
+    const titleRule = titleMatch![0];
+    expect(titleRule).toContain("break-after: avoid;");
+    expect(titleRule).toContain("page-break-after: avoid;");
+
+    const splitToMatch = css.match(
+      /\.callout\[data-split-to\] \{[\s\S]*?\n    \}/
+    );
+    expect(splitToMatch).not.toBeNull();
+    const splitToRule = splitToMatch![0];
+    expect(splitToRule).toContain("margin-bottom: 0;");
+    expect(splitToRule).toContain("padding-bottom: 0 !important;");
+    expect(splitToRule).toContain("border-bottom-left-radius: 0;");
+    expect(splitToRule).toContain("border-bottom-right-radius: 0;");
+    expect(splitToRule).toContain("orphans: 1;");
+    expect(splitToRule).toContain("widows: 1;");
+
+    const splitFromMatch = css.match(
+      /\.callout\[data-split-from\] \{[\s\S]*?\n    \}/
+    );
+    expect(splitFromMatch).not.toBeNull();
+    const splitFromRule = splitFromMatch![0];
+    expect(splitFromRule).toContain("margin-top: 0;");
+    expect(splitFromRule).toContain("border-top-left-radius: 0;");
+    expect(splitFromRule).toContain("border-top-right-radius: 0;");
+  });
 });
 
 describe("buildZonePagedCss (#160, #191)", () => {
@@ -1245,9 +1289,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47717,
+        expectedLength: 48104,
         expectedSha256:
-          "296c83d4bd8fe6b4ea2e33592d9fdcc08be0cc16104e8813be3ae43eec5acca0",
+          "cc953f32d5a261ee758ec0b0d3fbac8e3fc28d14fa883995233b9d4e22bd1a59",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -1262,9 +1306,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47725,
+        expectedLength: 48112,
         expectedSha256:
-          "af50dfa348eaa648327a241735e4cd9a432d5999149f7c105ecf63b7f490973d",
+          "59ddf72d71c79fc5c73d30d8567162cdbb980920946f334ae0ca342efb435616",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -1281,9 +1325,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 47938,
+        expectedLength: 48325,
         expectedSha256:
-          "5794b6d5598349f0bd2b763c4d168d1541a2ded016da066521f93526107cde7a",
+          "325bc82150ad24a6502297553d04bb0a0ebef1c54e43675479ca8fcaf85b0a5e",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1299,9 +1343,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 47755,
+        expectedLength: 48142,
         expectedSha256:
-          "5a44f67552e32ae27dfba2ac962c2b9dfef80e0937044fddb23475e8e9be79e9",
+          "ffe10dfe43b20df1b669a5d74e7af36b2e81b0856045ad79ebdcb6d1622c33cb",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1314,9 +1358,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 47746,
+        expectedLength: 48133,
         expectedSha256:
-          "9b57e0daa1d7cec16d57a88ef411f553eb5599ad46ce8ac013e5e93f5b9301f6",
+          "9f64a526a9d720884c69b553bb2517796e3b0443b672a7e15bc81267cea3d8ff",
       },
     ];
 
