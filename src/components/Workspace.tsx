@@ -2595,7 +2595,9 @@ export function Workspace() {
             </div>
           );
         })()}
-        {effectiveModal?.kind === "about" && (
+        {effectiveModal?.kind === "about" && (() => {
+          const commitSha = process.env.NEXT_PUBLIC_COMMIT_SHA?.trim() ?? "";
+          return (
           <div className="p-5">
             <h2
               id="mdpub-dialog-title"
@@ -2609,6 +2611,20 @@ export function Workspace() {
               </span>
               <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-sky-300">
                 {APP_VERSION}
+                {commitSha && (
+                  <>
+                    {" ("}
+                    <a
+                      href={`https://github.com/takeume2/skopos-publisher/commit/${encodeURIComponent(commitSha)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline decoration-sky-400/50 underline-offset-2 transition hover:text-sky-200 hover:decoration-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                    >
+                      {commitSha}
+                    </a>
+                    {")"}
+                  </>
+                )}
               </span>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-slate-300">
@@ -2652,7 +2668,8 @@ export function Workspace() {
               </button>
             </div>
           </div>
-        )}
+          );
+        })()}
       </dialog>
       </div>
     </I18nProvider>
