@@ -876,7 +876,7 @@ export function buildPagedMediaCss(
     @page chapter {
       margin: 0;
       background-color: var(--doc-bg-subtle);
-      background-image: none !important;
+      ${strictWatermarkRule || "background-image: none !important;"}
       @top-left { content: none; }
       @top-center { content: none; }
       @top-right { content: none; }
@@ -933,7 +933,7 @@ export function buildPagedMediaCss(
       height: ${fullPageHeight};
       max-height: 100%;
       overflow: hidden;
-      background-color: var(--doc-bg-subtle);
+      background-color: transparent;
       border-left: 7mm solid var(--doc-primary);
       display: flex;
       flex-direction: column;
