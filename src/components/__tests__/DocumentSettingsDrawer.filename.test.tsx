@@ -191,7 +191,7 @@ describe("DocumentSettingsDrawer tabs and print notice (#10, #263, #264, #309)",
     expect(pagePanel.getAttribute("aria-labelledby")).toBe("settings-tab-pageStructure");
     expect(
       Array.from(pagePanel.querySelectorAll("h4")).map((el) => el.textContent?.trim())
-    ).toEqual(["表紙", "目次", "裏表紙（奥付）", "ロゴ"]);
+    ).toEqual(["表紙", "目次", "裏表紙（奥付）", "ロゴ", "脚注"]);
     const backCoverTextarea = pagePanel.querySelector("textarea")!;
     expect(backCoverTextarea.classList.contains("mdpub-auto-textarea")).toBe(true);
 

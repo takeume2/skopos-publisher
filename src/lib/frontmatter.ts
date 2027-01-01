@@ -18,6 +18,7 @@ import {
   DocumentLang,
   DocumentTheme,
   FontFamilyOption,
+  FootnotePlacement,
   getDefaultLineHeight,
   HeadingHighlightMode,
   HeadingNumberingMode,
@@ -68,6 +69,7 @@ const VALID_LOGO_POSITIONS: LogoPosition[] = [
 ];
 const VALID_PAGE_NUMBER_STYLES: readonly PageNumberStyle[] = ["none", "decimal", "lower-roman", "upper-roman"];
 const VALID_PAGE_NUMBER_MODES: readonly PageNumberMode[] = ["body-reset", "continuous"];
+const VALID_FOOTNOTE_PLACEMENTS: readonly FootnotePlacement[] = ["footnote", "endnote"];
 
 function asString(value: unknown, fallback: string): string {
   if (typeof value === "string") return value;
@@ -151,6 +153,16 @@ function asPageNumberMode(value: unknown): PageNumberMode {
     if (VALID_PAGE_NUMBER_MODES.includes(v as PageNumberMode)) return v as PageNumberMode;
   }
   return DEFAULT_FRONTMATTER.page_number_mode;
+}
+
+function asFootnotePlacement(value: unknown): FootnotePlacement {
+  if (typeof value === "string") {
+    const v = value.trim().toLowerCase();
+    if (VALID_FOOTNOTE_PLACEMENTS.includes(v as FootnotePlacement)) {
+      return v as FootnotePlacement;
+    }
+  }
+  return DEFAULT_FRONTMATTER.footnote_placement;
 }
 
 function asClampedInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -341,6 +353,7 @@ function normalizeFrontmatter(
     frontmatter_page_number: frontmatterPageNumber,
     page_number_mode: pageNumberMode,
     body_page_start: bodyPageStart,
+    footnote_placement: asFootnotePlacement(raw.footnote_placement),
     ...(zonePageNumbering ? { zone_page_numbering: zonePageNumbering } : {}),
   };
 }
@@ -440,6 +453,7 @@ export function serializeFrontmatter(frontmatter: DocumentFrontmatter): string {
     body_page_start: compressedExplicitZone
       ? DEFAULT_ZONE_PAGE_NUMBERING.main.start
       : frontmatter.body_page_start,
+    footnote_placement: asFootnotePlacement(frontmatter.footnote_placement),
     ...(zonePageNumbering ? { zone_page_numbering: zonePageNumbering } : {}),
   };
 

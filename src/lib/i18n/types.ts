@@ -156,6 +156,7 @@ export interface LocaleDictionary {
     subheadingToc: string;
     subheadingBackCover: string;
     subheadingLogo: string;
+    subheadingFootnote: string;
     subheadingThemeSelect: string;
     subheadingColorHeading: string;
     subheadingTypography: string;
@@ -238,6 +239,9 @@ export interface LocaleDictionary {
     logoPosCoverAndHeader: string;
     logoPosCoverOnly: string;
     logoPosHeaderOnly: string;
+    footnotePlacement: string;
+    footnotePlacementFootnote: string;
+    footnotePlacementEndnote: string;
     imageDropHint: string;
     imageDropAria: string;
     imageRemoveTitle: string;
