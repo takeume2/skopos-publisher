@@ -14,6 +14,9 @@ export const EN_DICTIONARY: LocaleDictionary = {
   },
   toolbar: {
     toggleSidebarAria: "Toggle sidebar (Documents, Outline, Images)",
+    toggleSettingsAria: "Toggle document settings panel",
+    fileMenu: "File",
+    exportMenu: "Export",
     editingStatus: "Saving...",
     savedStatus: "Saved",
     popoutActiveLabel: "Detached",

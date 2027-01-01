@@ -108,7 +108,12 @@ describe("Workspace i18n JA/EN switching (#71)", () => {
     render(<Workspace />);
 
     // 初期状態は日本語
+    expect(screen.getByRole("button", { name: "ファイル" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "出力" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "PDF出力 / 印刷" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "ドキュメント設定パネルを開閉" })
+    ).toBeTruthy();
     expect(screen.getByText("ドキュメント設定")).toBeTruthy();
     expect(screen.getByText("行 1, 列 1")).toBeTruthy();
     expect(document.documentElement.lang).toBe("ja");
@@ -118,7 +123,12 @@ describe("Workspace i18n JA/EN switching (#71)", () => {
 
     expect(mockUpdatePrefsSpy).toHaveBeenCalledWith({ locale: "en" });
     expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByRole("button", { name: "File" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Export" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "PDF / Print" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Toggle document settings panel" })
+    ).toBeTruthy();
     expect(screen.getByText("Document Settings")).toBeTruthy();
     expect(screen.getByRole("button", { name: "New Document" })).toBeTruthy();
     expect(screen.getByText("Ln 1, Col 1")).toBeTruthy();
@@ -143,6 +153,7 @@ describe("Workspace i18n JA/EN switching (#71)", () => {
     // JA ボタンで日本語へ戻せること
     fireEvent.click(screen.getByRole("button", { name: "JA" }));
     expect(document.documentElement.lang).toBe("ja");
+    expect(screen.getByRole("button", { name: "ファイル" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "PDF出力 / 印刷" })).toBeTruthy();
   });
 });

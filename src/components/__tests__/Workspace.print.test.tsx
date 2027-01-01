@@ -305,7 +305,8 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
       const { container } = render(<Workspace />);
 
       // デフォルト形式での .md 保存
-      fireEvent.click(screen.getByRole("button", { name: ".md保存" }));
+      fireEvent.click(screen.getByRole("button", { name: "ファイル" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: ".md保存" }));
       await waitFor(() => {
         expect(capturedDownload).toBe(
           "20261114_セキュリティ監査報告書2026年度版_CONFIDENTIAL.md"
@@ -317,7 +318,8 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
       expect(screen.queryByRole("button", { name: /タイトルのみ/ })).toBeNull();
 
       // デフォルト形式での Word (.docx) 出力
-      fireEvent.click(screen.getByRole("button", { name: "Word出力" }));
+      fireEvent.click(screen.getByRole("button", { name: "出力" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Word出力" }));
       await waitFor(() => {
         expect(capturedDownload).toBe(
           "20261114_セキュリティ監査報告書2026年度版_CONFIDENTIAL.docx"
@@ -710,7 +712,8 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
       ].join("\n");
 
       render(<Workspace />);
-      fireEvent.click(screen.getByRole("button", { name: "Word出力" }));
+      fireEvent.click(screen.getByRole("button", { name: "出力" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Word出力" }));
 
       await waitFor(() => {
         expect(mockExportMarkdownToDocxBlob).toHaveBeenCalledTimes(1);
@@ -735,7 +738,8 @@ describe("Workspace PDF print document.title & export filename handling (#19, #1
       ].join("\n");
 
       render(<Workspace />);
-      fireEvent.click(screen.getByRole("button", { name: "Word出力" }));
+      fireEvent.click(screen.getByRole("button", { name: "出力" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Word出力" }));
 
       await waitFor(() => {
         expect(mockExportMarkdownToDocxBlob).toHaveBeenCalledTimes(1);
