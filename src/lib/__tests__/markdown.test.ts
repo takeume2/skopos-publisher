@@ -1931,4 +1931,80 @@ back_cover: false
     );
     expect(compiled.html).toContain('<a href="#%E0%A4%A">不正エスケープ</a>');
   });
+
+  it("allows safe data:image/svg+xml;utf8 data URIs while rejecting dangerous SVG payloads (#356)", async () => {
+    const safeRawSvg =
+      "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='#0284c7'/></svg>";
+    const safeEncodedSvgUri = `data:image/svg+xml;utf8,${encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="8" fill="#0284c7"/></svg>'
+    )}`;
+    const safeRawSvgUri = `data:image/svg+xml;utf8,${safeRawSvg}`;
+    const safeCaseWhitespaceSvgUri = `data:image/svg+xml ; UTF8,${encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12"/></svg>'
+    )}`;
+
+    const dangerousScriptRawUri =
+      "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>";
+    const dangerousScriptEncodedUri = `data:image/svg+xml;utf8,${encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(2)</script></svg>'
+    )}`;
+    const dangerousOnloadRawUri =
+      "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' onload='alert(3)'><rect width='10' height='10'/></svg>";
+    const dangerousOnloadEncodedUri = `data:image/svg+xml;utf8,${encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(4)"><rect width="10" height="10"/></svg>'
+    )}`;
+
+    const md = `---
+title: "SVG UTF8 Data URI Test"
+cover: false
+toc: false
+back_cover: false
+---
+
+<img src="${safeEncodedSvgUri}" alt="safe-utf8-encoded" />
+<img src="${safeRawSvgUri}" alt="safe-utf8-raw" />
+<img src="${safeCaseWhitespaceSvgUri}" alt="safe-utf8-case-ws" />
+<img src="${dangerousScriptRawUri}" alt="bad-utf8-script-raw" />
+<img src="${dangerousScriptEncodedUri}" alt="bad-utf8-script-encoded" />
+<img src="${dangerousOnloadRawUri}" alt="bad-utf8-onload-raw" />
+<img src="${dangerousOnloadEncodedUri}" alt="bad-utf8-onload-encoded" />
+`;
+
+    const compiled = await compileMarkdownToHtml(md);
+
+    // 安全な data:image/svg+xml;utf8,...（URL エンコード済み・生 SVG・大文字小文字/空白揺れ）が画像として保持されること
+    expect(compiled.html).toContain(
+      `<img src="${safeEncodedSvgUri}" alt="safe-utf8-encoded">`
+    );
+    expect(compiled.html).toContain(
+      `<img src="${safeRawSvgUri.replace(/'/g, "&#x27;")}" alt="safe-utf8-raw">`
+    );
+    expect(compiled.html).toContain(
+      `<img src="${safeCaseWhitespaceSvgUri}" alt="safe-utf8-case-ws">`
+    );
+
+    // 危険要素（<script>・onload=）を含む data:image/svg+xml;utf8,... は src が除去・拒否されること
+    expect(compiled.html).not.toContain("alert(1)");
+    expect(compiled.html).not.toContain("alert(2)");
+    expect(compiled.html).not.toContain("alert(3)");
+    expect(compiled.html).not.toContain("alert(4)");
+    expect(compiled.html).not.toContain("<script");
+    expect(compiled.html).not.toContain("onload=");
+    expect(compiled.html).not.toContain("onload%3D");
+    expect(compiled.html).toContain('<img alt="bad-utf8-script-raw">');
+    expect(compiled.html).toContain('<img alt="bad-utf8-script-encoded">');
+    expect(compiled.html).toContain('<img alt="bad-utf8-onload-raw">');
+    expect(compiled.html).toContain('<img alt="bad-utf8-onload-encoded">');
+
+    // sanitizeImageUrl 直接検証
+    expect(sanitizeImageUrl(safeEncodedSvgUri)).toBe(safeEncodedSvgUri);
+    expect(sanitizeImageUrl(safeRawSvgUri)).toBe(safeRawSvgUri);
+    expect(sanitizeImageUrl(safeCaseWhitespaceSvgUri)).toBe(
+      safeCaseWhitespaceSvgUri
+    );
+    expect(sanitizeImageUrl(dangerousScriptRawUri)).toBe("");
+    expect(sanitizeImageUrl(dangerousScriptEncodedUri)).toBe("");
+    expect(sanitizeImageUrl(dangerousOnloadRawUri)).toBe("");
+    expect(sanitizeImageUrl(dangerousOnloadEncodedUri)).toBe("");
+  });
 });
