@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Archive,
   CheckCircle2,
+  ChevronDown,
   Columns2,
   Download,
   ExternalLink,
@@ -14,8 +15,8 @@ import {
   HelpCircle,
   Loader2,
   PanelLeft,
+  PanelRight,
   Printer,
-  Settings,
   Upload,
 } from "lucide-react";
 import type { SaveStatus } from "@/hooks/useIndexedDbStorage";
@@ -57,6 +58,22 @@ interface TopToolbarProps {
 
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400";
+
+const MENU_PANEL_CLASS =
+  "absolute right-0 top-full z-50 mt-1.5 min-w-[180px] rounded-lg border border-slate-700 bg-slate-900 py-1 shadow-xl";
+const MENU_ITEM_CLASS = `flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-medium text-slate-200 transition hover:bg-slate-800 hover:text-white disabled:cursor-wait disabled:opacity-60 ${FOCUS_RING}`;
+const paneToggleClass = (isOpen: boolean) =>
+  `rounded-md border p-1.5 transition ${FOCUS_RING} ${
+    isOpen
+      ? "border-sky-500/60 bg-sky-600/20 text-sky-300"
+      : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white"
+  }`;
+const menuTriggerClass = (isOpen: boolean) =>
+  `inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${FOCUS_RING} ${
+    isOpen
+      ? "border-sky-500/60 bg-sky-600/20 text-sky-200"
+      : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+  }`;
 
 interface StaticImageAsset {
   readonly src: string;
@@ -126,6 +143,43 @@ export const TopToolbar = React.memo(function TopToolbar({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const fileMenuRef = useRef<HTMLDivElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+  const fileTriggerRef = useRef<HTMLButtonElement>(null);
+  const exportTriggerRef = useRef<HTMLButtonElement>(null);
+
+  const [openMenu, setOpenMenu] = useState<"file" | "export" | null>(null);
+  const hasSecondaryExports = Boolean(onExportHtml || onExportDocx);
+  const activeMenu = openMenu === "export" && !hasSecondaryExports ? null : openMenu;
+  const isExportingSecondary = isExportingHtml || isExportingDocx;
+  const runAndClose = (action: () => void) => () => {
+    setOpenMenu(null);
+    action();
+  };
+
+  useEffect(() => {
+    if (!activeMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (e.target instanceof Node && !fileMenuRef.current?.contains(e.target) && !exportMenuRef.current?.contains(e.target)) {
+        setOpenMenu(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      const trigger = activeMenu === "file" ? fileTriggerRef.current : exportTriggerRef.current;
+      setOpenMenu(null);
+      trigger?.focus();
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("click", handleOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("click", handleOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [activeMenu]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -147,7 +201,7 @@ export const TopToolbar = React.memo(function TopToolbar({
   };
 
   return (
-    <header className="no-print flex h-[52px] shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900 px-4 text-slate-100">
+    <header className="no-print flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-900 px-4 text-slate-100">
       <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
@@ -155,13 +209,9 @@ export const TopToolbar = React.memo(function TopToolbar({
           aria-expanded={isSidebarOpen}
           aria-label={tb.toggleSidebarAria}
           title={tb.toggleSidebarAria}
-          className={`rounded-md border p-1.5 transition ${FOCUS_RING} ${
-            isSidebarOpen
-              ? "border-sky-500/60 bg-sky-600/20 text-sky-300"
-              : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white"
-          }`}
+          className={paneToggleClass(isSidebarOpen)}
         >
-          <PanelLeft className="h-4 w-4" />
+          <PanelLeft className="h-4 w-4" aria-hidden="true" />
         </button>
 
         <div className="flex items-center">
@@ -172,13 +222,13 @@ export const TopToolbar = React.memo(function TopToolbar({
           />
         </div>
 
-        <span className="text-slate-700">/</span>
+        <span className="shrink-0 text-slate-700">/</span>
 
-        <span className="max-w-[200px] truncate text-sm font-medium text-slate-200">
+        <span className="max-w-[280px] truncate text-sm font-medium text-slate-200 xl:max-w-[380px]">
           {title || dict.common.untitledDocument}
         </span>
 
-        <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
           {saveStatus === "saving" || saveStatus === "loading" ? (
             <>
               <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none text-amber-400" />
@@ -285,7 +335,7 @@ export const TopToolbar = React.memo(function TopToolbar({
         )}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2">
         <input
           ref={fileInputRef}
           type="file"
@@ -306,46 +356,44 @@ export const TopToolbar = React.memo(function TopToolbar({
           } as React.InputHTMLAttributes<HTMLInputElement>)}
         />
 
-        <button
-          type="button"
-          onClick={() => folderInputRef.current?.click()}
-          title={tb.importFolderTitle}
-          className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 ${FOCUS_RING}`}
-        >
-          <FolderOpen className="h-3.5 w-3.5 text-sky-400" />
-          <span className="hidden sm:inline">{tb.importFolder}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          title={tb.importMdTitle}
-          className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 ${FOCUS_RING}`}
-        >
-          <Upload className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{tb.importMd}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onExportMarkdown}
-          className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 ${FOCUS_RING}`}
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{tb.exportMd}</span>
-        </button>
-
-        {onExportZip && (
+        <div ref={fileMenuRef} className="relative">
           <button
+            ref={fileTriggerRef}
             type="button"
-            onClick={onExportZip}
-            title={tb.exportZipTitle}
-            className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 ${FOCUS_RING}`}
+            aria-haspopup="menu"
+            aria-expanded={activeMenu === "file"}
+            onClick={() => setOpenMenu((p) => (p === "file" ? null : "file"))}
+            className={menuTriggerClass(activeMenu === "file")}
           >
-            <Archive className="h-3.5 w-3.5 text-sky-400" />
-            <span className="hidden sm:inline">{tb.exportZip}</span>
+            <FolderOpen className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+            <span>{tb.fileMenu}</span>
+            <ChevronDown className="h-3 w-3 opacity-70" aria-hidden="true" />
           </button>
-        )}
+
+          {activeMenu === "file" && (
+            <div role="menu" aria-label={tb.fileMenu} className={MENU_PANEL_CLASS}>
+              <button type="button" role="menuitem" title={tb.importFolderTitle} onClick={runAndClose(() => folderInputRef.current?.click())} className={MENU_ITEM_CLASS}>
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
+                <span>{tb.importFolder}</span>
+              </button>
+              <button type="button" role="menuitem" title={tb.importMdTitle} onClick={runAndClose(() => fileInputRef.current?.click())} className={MENU_ITEM_CLASS}>
+                <Upload className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                <span>{tb.importMd}</span>
+              </button>
+              <div role="separator" className="my-1 h-px bg-slate-800" />
+              <button type="button" role="menuitem" onClick={runAndClose(onExportMarkdown)} className={MENU_ITEM_CLASS}>
+                <Download className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                <span>{tb.exportMd}</span>
+              </button>
+              {onExportZip && (
+                <button type="button" role="menuitem" title={tb.exportZipTitle} onClick={runAndClose(onExportZip)} className={MENU_ITEM_CLASS}>
+                  <Archive className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />
+                  <span>{tb.exportZip}</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
         {onLocaleChange && (
           <div
@@ -382,20 +430,6 @@ export const TopToolbar = React.memo(function TopToolbar({
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={onToggleSettings}
-          aria-expanded={isSettingsOpen}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${FOCUS_RING} ${
-            isSettingsOpen
-              ? "border-sky-500 bg-sky-600/20 text-sky-300"
-              : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
-          }`}
-        >
-          <Settings className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">{tb.settings}</span>
-        </button>
-
         {onOpenAbout && (
           <button
             type="button"
@@ -408,48 +442,59 @@ export const TopToolbar = React.memo(function TopToolbar({
           </button>
         )}
 
-        {onExportHtml && (
-          <button
-            type="button"
-            onClick={onExportHtml}
-            disabled={isExportingHtml}
-            aria-busy={isExportingHtml || undefined}
-            title={dict.exportHtml.buttonTitle}
-            className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:cursor-wait disabled:opacity-70 ${FOCUS_RING}`}
-          >
-            {isExportingHtml ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
-            ) : (
-              <FileCode2 className="h-3.5 w-3.5 text-sky-400" />
-            )}
-            <span className="hidden sm:inline">
-              {isExportingHtml
-                ? dict.exportHtml.exporting
-                : dict.exportHtml.buttonLabel}
-            </span>
-          </button>
-        )}
+        {hasSecondaryExports && (
+          <div ref={exportMenuRef} className="relative">
+            <button
+              ref={exportTriggerRef}
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={activeMenu === "export"}
+              aria-busy={isExportingSecondary || undefined}
+              onClick={() => setOpenMenu((p) => (p === "export" ? null : "export"))}
+              className={menuTriggerClass(activeMenu === "export")}
+            >
+              {isExportingSecondary ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none text-sky-400" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+              )}
+              <span>{tb.exportMenu}</span>
+              <ChevronDown className="h-3 w-3 opacity-70" aria-hidden="true" />
+            </button>
 
-        {onExportDocx && (
-          <button
-            type="button"
-            onClick={onExportDocx}
-            disabled={isExportingDocx}
-            aria-busy={isExportingDocx || undefined}
-            title={dict.exportDocx.buttonTitle}
-            className={`inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:cursor-wait disabled:opacity-70 ${FOCUS_RING}`}
-          >
-            {isExportingDocx ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
-            ) : (
-              <FileText className="h-3.5 w-3.5 text-sky-400" />
+            {activeMenu === "export" && (
+              <div role="menu" aria-label={tb.exportMenu} className={MENU_PANEL_CLASS}>
+                {onExportHtml && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={runAndClose(onExportHtml)}
+                    disabled={isExportingHtml}
+                    aria-busy={isExportingHtml || undefined}
+                    title={dict.exportHtml.buttonTitle}
+                    className={MENU_ITEM_CLASS}
+                  >
+                    {isExportingHtml ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <FileCode2 className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />}
+                    <span>{isExportingHtml ? dict.exportHtml.exporting : dict.exportHtml.buttonLabel}</span>
+                  </button>
+                )}
+                {onExportDocx && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={runAndClose(onExportDocx)}
+                    disabled={isExportingDocx}
+                    aria-busy={isExportingDocx || undefined}
+                    title={dict.exportDocx.buttonTitle}
+                    className={MENU_ITEM_CLASS}
+                  >
+                    {isExportingDocx ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <FileText className="h-3.5 w-3.5 shrink-0 text-sky-400" aria-hidden="true" />}
+                    <span>{isExportingDocx ? dict.exportDocx.exporting : dict.exportDocx.buttonLabel}</span>
+                  </button>
+                )}
+              </div>
             )}
-            <span className="hidden sm:inline">
-              {isExportingDocx
-                ? dict.exportDocx.exporting
-                : dict.exportDocx.buttonLabel}
-            </span>
-          </button>
+          </div>
         )}
 
         <button
@@ -465,6 +510,19 @@ export const TopToolbar = React.memo(function TopToolbar({
             <Printer className="h-3.5 w-3.5" />
           )}
           <span>{isPreparingPrint ? tb.preparingPrint : tb.printPdf}</span>
+        </button>
+
+        <span aria-hidden="true" className="h-5 w-px bg-slate-700" />
+
+        <button
+          type="button"
+          onClick={onToggleSettings}
+          aria-expanded={isSettingsOpen}
+          aria-label={tb.toggleSettingsAria}
+          title={tb.toggleSettingsAria}
+          className={paneToggleClass(isSettingsOpen)}
+        >
+          <PanelRight className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
     </header>

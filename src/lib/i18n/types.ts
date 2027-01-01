@@ -14,6 +14,9 @@ export interface LocaleDictionary {
   };
   toolbar: {
     toggleSidebarAria: string;
+    toggleSettingsAria: string;
+    fileMenu: string;
+    exportMenu: string;
     editingStatus: string;
     savedStatus: string;
     popoutActiveLabel: string;

@@ -14,6 +14,9 @@ export const JA_DICTIONARY: LocaleDictionary = {
   },
   toolbar: {
     toggleSidebarAria: "サイドバー（文書・見出し・画像）を開閉",
+    toggleSettingsAria: "ドキュメント設定パネルを開閉",
+    fileMenu: "ファイル",
+    exportMenu: "出力",
     editingStatus: "編集中...",
     savedStatus: "保存済み",
     popoutActiveLabel: "別ウィンドウ表示中",
