@@ -136,7 +136,7 @@ back_cover: false
     const docXml = getZipText(entries, "word/document.xml");
 
     // 3 sections: cover (unnumbered, 1x1 centered table) + standalone TOC (lowerRoman) + body (nextPage, starts at 1)
-    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    const sectPrs: string[] = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
     expect(sectPrs.length).toBe(3);
     expect(sectPrs[0]).toContain("<w:pgNumType/>");
     expect(sectPrs[0]).not.toContain("<w:vAlign");
@@ -273,7 +273,7 @@ back_cover_text: |
     const entries = readZipEntries(buf);
     const docXml = getZipText(entries, "word/document.xml");
 
-    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    const sectPrs: string[] = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
     expect(sectPrs.length).toBe(3); // standalone TOC + body + back cover
     expect(sectPrs[0]).toContain('w:fmt="lowerRoman"');
     expect(sectPrs[1]).toContain('w:start="1"');
@@ -321,7 +321,7 @@ back_cover_text: "連絡先テスト"
     const docXml = getZipText(entries, "word/document.xml");
     const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
 
-    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    const sectPrs: string[] = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
     expect(sectPrs.length).toBe(4); // cover + standalone TOC + body + back cover
     expect(sectPrs[0]).toContain("<w:pgNumType/>");
     expect(sectPrs[1]).toContain('w:fmt="lowerRoman"');
@@ -368,7 +368,7 @@ back_cover_text: "奥付テキスト"
     const entries = readZipEntries(buf);
     const docXml = getZipText(entries, "word/document.xml");
 
-    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    const sectPrs: string[] = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
     expect(sectPrs.length).toBe(4); // cover + standalone TOC + body + back_cover
 
     // Corrupted cover/back images fall back to solid theme backgrounds (not "Cover Background" / "Back Cover Background" / "Logo")
@@ -417,7 +417,7 @@ back_cover_text: "裏表紙テキスト"
     const docXml = getZipText(entries, "word/document.xml");
     const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
 
-    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    const sectPrs: string[] = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
     expect(sectPrs.length).toBe(5);
 
     const resolveTarget = (sectPr: string, tag: "headerReference" | "footerReference"): string => {
