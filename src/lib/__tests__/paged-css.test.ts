@@ -29,6 +29,58 @@ describe("buildPagedMediaCss", () => {
     expect(css).toContain("background-image: none !important;");
   });
 
+  it("applies strict watermark to @page chapter while keeping cover and backcover watermark-free (#357)", () => {
+    const css = buildPagedMediaCss({
+      ...DEFAULT_FRONTMATTER,
+      confidential_mode: "strict",
+      confidential_label: "INTERNAL ONLY",
+    });
+
+    const chapterMatch = css.match(/@page chapter \{[\s\S]*?\n    \}/);
+    expect(chapterMatch).not.toBeNull();
+    const chapterBlock = chapterMatch![0];
+    expect(chapterBlock).toContain("background-color: var(--doc-bg-subtle);");
+    expect(chapterBlock).toContain('background-image: url("data:image/svg+xml');
+    expect(chapterBlock).toContain("INTERNAL%20ONLY");
+    expect(chapterBlock).not.toContain("background-image: none !important;");
+
+    const chapterCoverMatch = css.match(
+      /\.doc-chapter-cover \{[\s\S]*?\n    \}/
+    );
+    expect(chapterCoverMatch).not.toBeNull();
+    const chapterCoverBlock = chapterCoverMatch![0];
+    expect(chapterCoverBlock).toContain("background-color: transparent;");
+    expect(chapterCoverBlock).not.toContain(
+      "background-color: var(--doc-bg-subtle);"
+    );
+
+    const coverMatch = css.match(/@page cover \{[\s\S]*?\n    \}/);
+    expect(coverMatch).not.toBeNull();
+    expect(coverMatch![0]).toContain("background-image: none !important;");
+    expect(coverMatch![0]).not.toContain("data:image/svg+xml");
+
+    const backcoverMatch = css.match(/@page backcover \{[\s\S]*?\n    \}/);
+    expect(backcoverMatch).not.toBeNull();
+    expect(backcoverMatch![0]).toContain("background-image: none !important;");
+    expect(backcoverMatch![0]).not.toContain("data:image/svg+xml");
+  });
+
+  it("keeps background-image: none !important on @page chapter for standard and none confidential modes (#357)", () => {
+    for (const mode of ["standard", "none"] as const) {
+      const css = buildPagedMediaCss({
+        ...DEFAULT_FRONTMATTER,
+        confidential_mode: mode,
+        confidential_label: "INTERNAL ONLY",
+      });
+
+      const chapterMatch = css.match(/@page chapter \{[\s\S]*?\n    \}/);
+      expect(chapterMatch).not.toBeNull();
+      const chapterBlock = chapterMatch![0];
+      expect(chapterBlock).toContain("background-image: none !important;");
+      expect(chapterBlock).not.toContain("data:image/svg+xml");
+    }
+  });
+
   it("generates left-aligned paragraphs, URL wrapping without mid-word breaks, and heading highlight rules (#74)", () => {
     const css = buildPagedMediaCss({
       ...DEFAULT_FRONTMATTER,
@@ -1289,9 +1341,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 48104,
+        expectedLength: 48095,
         expectedSha256:
-          "cc953f32d5a261ee758ec0b0d3fbac8e3fc28d14fa883995233b9d4e22bd1a59",
+          "4a08678ca191b881c0b850803085ec3fc9a2c8e2f31574d86475d5777dd3b76e",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -1306,9 +1358,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 48112,
+        expectedLength: 48103,
         expectedSha256:
-          "59ddf72d71c79fc5c73d30d8567162cdbb980920946f334ae0ca342efb435616",
+          "d434bd95c56dc630c3518703ca21e893a0acfcc3360b0bac7952dd2cc0bb957a",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -1325,9 +1377,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 48325,
+        expectedLength: 48316,
         expectedSha256:
-          "325bc82150ad24a6502297553d04bb0a0ebef1c54e43675479ca8fcaf85b0a5e",
+          "2922654603e8498db9594bc8195e71a3ed3b4b09ac650604d1f3cf1f583f055d",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1343,9 +1395,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 48142,
+        expectedLength: 48133,
         expectedSha256:
-          "ffe10dfe43b20df1b669a5d74e7af36b2e81b0856045ad79ebdcb6d1622c33cb",
+          "28c700def89393c0839893c1b2d9da28a2f866850f773525fa509a940fb21b4f",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1358,9 +1410,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 48133,
+        expectedLength: 48124,
         expectedSha256:
-          "9f64a526a9d720884c69b553bb2517796e3b0443b672a7e15bc81267cea3d8ff",
+          "cef9092af56d521429fd94f8ca746b085368b49ca23845d58b58f291540469fd",
       },
     ];
 
