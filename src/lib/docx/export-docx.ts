@@ -17,6 +17,7 @@ import type { Locale } from "@/lib/i18n";
 import {
   buildDocxNumberingConfig,
   collectFootnoteDefinitions,
+  collectLinkDefinitions,
   convertMdastToDocxBlocks,
   parseMarkdownToMdast,
   type DocxBodyConversionContext,
@@ -75,13 +76,31 @@ function buildFootnoteDefinitionStubs(
   return stubs.length > 0 ? `\n\n${stubs.join("\n\n")}\n` : "";
 }
 
+function buildLinkDefinitionStubs(
+  linkDefinitions: DocxBodyConversionContext["linkDefinitions"]
+): string {
+  if (!linkDefinitions || linkDefinitions.size === 0) return "";
+  const stubs: string[] = [];
+  for (const id of linkDefinitions.keys()) {
+    if (
+      id.length === 0 ||
+      /[\r\n]/.test(id) ||
+      /(?<!\\)(?:\\\\)*[\[\]]/.test(id)
+    ) {
+      continue;
+    }
+    stubs.push(`[${id}]: #`);
+  }
+  return stubs.length > 0 ? `\n\n${stubs.join("\n\n")}\n` : "";
+}
+
 function buildSectionBlocks(
   markdownSlice: string,
   ctx: DocxBodyConversionContext
 ): FileChild[] {
   const stubs =
     markdownSlice.trim().length > 0
-      ? buildFootnoteDefinitionStubs(ctx.footnoteDefinitions)
+      ? `${buildFootnoteDefinitionStubs(ctx.footnoteDefinitions)}${buildLinkDefinitionStubs(ctx.linkDefinitions)}`
       : "";
   const mdast = parseMarkdownToMdast(
     stubs ? `${markdownSlice}${stubs}` : markdownSlice
@@ -138,15 +157,17 @@ export function buildDocxDocument(
   const useExplicitZones = hasExplicitDocumentZones(zones);
   const zoneRules = resolvePageNumberingConfig(fm);
 
-  // Pre-collect all footnote definitions from the full document body so references
+  // Pre-collect all footnote and link definitions from the full document body so references
   // in an earlier zone can resolve definitions placed at the end of the document.
   const fullBodyMdast = parseMarkdownToMdast(parsed.body);
   const footnoteDefinitions = collectFootnoteDefinitions(fullBodyMdast);
+  const linkDefinitions = collectLinkDefinitions(fullBodyMdast);
 
   const conversionCtx: DocxBodyConversionContext = {
     theme,
     assets,
     footnoteDefinitions,
+    linkDefinitions,
     footnotes: {},
     nextFootnoteId: 0,
     nextOrderedListInstance: 0,

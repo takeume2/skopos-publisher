@@ -18,7 +18,13 @@ import {
   decodeDocxRasterDataUrl,
   scaleImageDimensions,
 } from "@/lib/docx/assets";
-import { isJapaneseChar, joinSoftLineBreaks } from "@/lib/docx/convert-body";
+import {
+  collectLinkDefinitions,
+  convertMdastToDocxBlocks,
+  isJapaneseChar,
+  joinSoftLineBreaks,
+  parseMarkdownToMdast,
+} from "@/lib/docx/convert-body";
 import { buildUnnumberedCoverSectionProperties } from "@/lib/docx/header-footer";
 import {
   DEFAULT_FRONTMATTER,
@@ -1835,5 +1841,211 @@ line_height: ${lineHeight}
     expect(brPara).toBeDefined();
     expect(brPara).toContain("<w:br/>");
     expect(extractText(brPara!)).toBe("明示改行の一行目明示改行の二行目");
+  });
+
+  it("resolves Markdown reference links (full, collapsed, shortcut, case-insensitive, first-wins, and cross-zone) in DOCX output (#354)", async () => {
+    const dupTree = parseMarkdownToMdast(
+      [
+        "[Dup]: https://example.com/first \"First Title\"",
+        "[dup]: https://example.com/second",
+      ].join("\n")
+    );
+    const defs = collectLinkDefinitions(dupTree);
+    expect(defs.size).toBe(1);
+    expect(defs.get("dup")).toEqual({
+      url: "https://example.com/first",
+      title: "First Title",
+    });
+
+    const md = `---
+title: "参照リンクテスト"
+cover: false
+back_cover: false
+toc: false
+---
+
+# はじめに
+
+前付からのゾーン跨ぎ参照: [付録ガイド][Back-Guide]
+
+<!-- mainmatter -->
+
+# 本論
+
+- フル参照: [公式ドキュメント][docs-id]
+- 省略参照: [Skopos][]
+- 短縮参照: [ShortRef]
+- 大文字小文字混在: [大文字参照][UPPER-ID]
+- 重複定義の先勝ち: [先勝ち確認][dup-id]
+
+<!-- backmatter -->
+
+# 付録
+
+定義一覧を後付けに配置します。
+
+[back-guide]: https://example.com/back-guide
+[docs-id]: https://example.com/docs
+[skopos]: https://example.com/skopos
+[shortref]: https://example.com/short
+[upper-id]: https://example.com/upper
+[dup-id]: https://example.com/winner
+[DUP-ID]: https://example.com/loser
+`;
+
+    const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+    const docXml = getZipText(entries, "word/document.xml");
+    const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
+    assertWellFormedXml(docXml, "word/document.xml");
+    assertWellFormedXml(relsXml, "word/_rels/document.xml.rels");
+
+    const hyperlinks = docXml.match(/<w:hyperlink\b/g) ?? [];
+    expect(hyperlinks.length).toBe(6);
+
+    expect(docXml).toContain("付録ガイド");
+    expect(docXml).toContain("公式ドキュメント");
+    expect(docXml).toContain("Skopos");
+    expect(docXml).toContain("ShortRef");
+    expect(docXml).toContain("大文字参照");
+    expect(docXml).toContain("先勝ち確認");
+
+    expect(relsXml).toContain("https://example.com/back-guide");
+    expect(relsXml).toContain("https://example.com/docs");
+    expect(relsXml).toContain("https://example.com/skopos");
+    expect(relsXml).toContain("https://example.com/short");
+    expect(relsXml).toContain("https://example.com/upper");
+    expect(relsXml).toContain("https://example.com/winner");
+    expect(relsXml).not.toContain("https://example.com/loser");
+    expect(relsXml).not.toContain('Target="#"');
+  });
+
+  it("embeds Markdown imageReference from assets data URLs (standalone, inline, and cross-zone) and falls back for unresolved references (#354)", async () => {
+    const md = `---
+title: "参照画像テスト"
+cover: false
+back_cover: false
+toc: false
+---
+
+# はじめに
+
+![単独参照画像][hero-img]
+
+インライン参照画像 ![インライン図][INLINE-IMG] の確認です。
+
+![未解決参照画像][missing-img]
+
+<!-- mainmatter -->
+
+# 本論
+
+[hero-img]: asset:hero.png
+[inline-img]: asset:inline.png
+[missing-img]: asset:not-found.png
+`;
+
+    const entries = readZipEntries(
+      await exportMarkdownToDocxBuffer(
+        md,
+        {
+          "asset:hero.png": SAMPLE_PNG_DATA_URL,
+          "asset:inline.png": buildSolidPngDataUrl(2, 2),
+        },
+        { locale: "ja" }
+      )
+    );
+    const docXml = getZipText(entries, "word/document.xml");
+    assertWellFormedXml(docXml, "word/document.xml");
+
+    const mediaKeys = Array.from(entries.keys()).filter((k) =>
+      k.startsWith("word/media/")
+    );
+    expect(mediaKeys.length).toBe(2);
+
+    const drawings = docXml.match(/<w:drawing>/g) ?? [];
+    expect(drawings.length).toBe(2);
+    expect(docXml).toContain("インライン参照画像");
+    expect(docXml).toContain("[Image: not-found.png (未解決参照画像)]");
+  });
+
+  it("safely falls back for undefined references and dangerous URL schemes in reference links and images (#354)", async () => {
+    const md = `---
+title: "危険参照URLテスト"
+cover: false
+back_cover: false
+toc: false
+---
+
+- 危険JS参照: [JS参照][js-ref]
+- 危険Data参照: [Data参照][data-ref]
+- 未定義参照: [未定義表示][undefined-ref]
+- 安全参照: [安全リンク][safe-ref]
+
+[js-ref]: javascript:alert(1)
+[data-ref]: data:text/html,<script>alert(1)</script>
+[safe-ref]: https://example.com/safe-ref
+`;
+
+    const entries = readZipEntries(await exportMarkdownToDocxBuffer(md, {}, { locale: "ja" }));
+    const docXml = getZipText(entries, "word/document.xml");
+    const relsXml = getZipText(entries, "word/_rels/document.xml.rels");
+    assertWellFormedXml(docXml, "word/document.xml");
+
+    const hyperlinks = docXml.match(/<w:hyperlink\b/g) ?? [];
+    expect(hyperlinks.length).toBe(1);
+    expect(docXml).toContain("JS参照");
+    expect(docXml).toContain("Data参照");
+    expect(docXml).toContain("未定義表示");
+    expect(docXml).toContain("安全リンク");
+    expect(relsXml).toContain("https://example.com/safe-ref");
+    expect(relsXml).not.toContain("javascript:");
+    expect(relsXml).not.toContain("data:text/html");
+
+    // Verify fallback behavior when linkDefinitions is omitted or missing identifier on mdast nodes
+    const theme = resolveDocxTheme(DEFAULT_FRONTMATTER, "ja");
+    const syntheticTree = {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            {
+              type: "linkReference",
+              identifier: "missing-with-child",
+              label: "MissingChild",
+              children: [{ type: "text", value: "子ノードテキスト" }],
+            },
+            { type: "text", value: " / " },
+            {
+              type: "linkReference",
+              identifier: "missing-empty",
+              label: "EmptyLabel",
+              children: [],
+            },
+            { type: "text", value: " / " },
+            {
+              type: "imageReference",
+              identifier: "missing-img-ref",
+              label: "MissingImg",
+              alt: "未定義図",
+            },
+          ],
+        },
+      ],
+    };
+    const blocks = convertMdastToDocxBlocks(syntheticTree, {
+      theme,
+      assets: {},
+      footnoteDefinitions: new Map(),
+      footnotes: {},
+      nextFootnoteId: 0,
+      nextOrderedListInstance: 0,
+    });
+    expect(blocks.length).toBe(1);
+    const serialized = JSON.stringify(blocks);
+    expect(serialized).toContain("子ノードテキスト");
+    expect(serialized).toContain("[EmptyLabel]");
+    expect(serialized).toContain("[Image: 未定義図]");
+    expect(serialized).not.toContain("ExternalHyperlink");
   });
 });
