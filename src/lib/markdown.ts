@@ -277,7 +277,7 @@ function rehypeDocumentZones(markerToken?: string) {
 const SAFE_RASTER_DATA_URI_REGEX =
   /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=_\-\s]+$/i;
 const SVG_DATA_URI_REGEX =
-  /^data:image\/svg\+xml(?:\s*;\s*charset=[a-zA-Z0-9._-]+)?(?:\s*;\s*(base64))?,([\s\S]*)$/i;
+  /^data:image\/svg\+xml(?:\s*;\s*(?:charset=[a-zA-Z0-9._-]+|utf8))?(?:\s*;\s*(base64))?,([\s\S]*)$/i;
 const DANGEROUS_SVG_PATTERN =
   /<\s*(?:script|foreignObject|iframe|object|embed|applet|meta|link|base|animate|set|handler)\b|\bon[a-z]+\s*=|(?:javascript|vbscript|data\s*:\s*text\/html)\s*:|@import\b|expression\s*\(/i;
 
