@@ -65,6 +65,7 @@ export interface DocxBodyConversionContext {
   theme: ResolvedDocxTheme;
   assets: Record<string, string>;
   footnoteDefinitions: Map<string, MdastNode>;
+  linkDefinitions?: Map<string, { url: string; title?: string }>;
   footnotes: Record<number, DocxFootnoteEntry>;
   nextFootnoteId: number;
   nextOrderedListInstance: number;
@@ -175,6 +176,34 @@ export function collectFootnoteDefinitions(
     }
   };
   walk(root);
+  return target;
+}
+
+export function collectLinkDefinitions(
+  tree: MdastNode,
+  target: Map<string, { url: string; title?: string }> = new Map()
+): Map<string, { url: string; title?: string }> {
+  const walk = (node: MdastNode) => {
+    if (
+      node.type === "definition" &&
+      typeof node.identifier === "string" &&
+      typeof node.url === "string"
+    ) {
+      const key = node.identifier.toLowerCase();
+      if (!target.has(key)) {
+        target.set(key, {
+          url: node.url,
+          title: typeof node.title === "string" ? node.title : undefined,
+        });
+      }
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        walk(child);
+      }
+    }
+  };
+  walk(tree);
   return target;
 }
 
@@ -403,6 +432,7 @@ function getInlineNodeEdgeChar(node: MdastNode, edge: "first" | "last"): string 
     case "footnoteReference":
       return null;
     case "image":
+    case "imageReference":
     case "inlineMath":
       return "a";
     default: {
@@ -548,6 +578,60 @@ function convertInlineNodes(
         }
         break;
       }
+      case "linkReference": {
+        const def =
+          typeof node.identifier === "string"
+            ? ctx.linkDefinitions?.get(node.identifier.toLowerCase())
+            : undefined;
+        const safeUrl = def && isSafeExternalUrl(def.url) ? def.url.trim() : null;
+        const children = node.children ?? [];
+        if (safeUrl && children.length > 0) {
+          const linkRuns = convertInlineNodes(
+            children,
+            {
+              ...style,
+              color: ctx.theme.colors.link,
+              underline: true,
+            },
+            ctx,
+            options
+          );
+          const hyperlinkChildren: ParagraphChild[] = [];
+          const trailingChildren: ParagraphChild[] = [];
+          for (const child of linkRuns) {
+            if (child instanceof TextRun || child instanceof ImageRun) {
+              hyperlinkChildren.push(child);
+            } else {
+              trailingChildren.push(child);
+            }
+          }
+          if (hyperlinkChildren.length > 0) {
+            out.push(
+              new ExternalHyperlink({
+                link: safeUrl,
+                children: hyperlinkChildren,
+              })
+            );
+            if (trailingChildren.length > 0) {
+              out.push(...trailingChildren);
+            }
+            break;
+          }
+          if (linkRuns.length > 0) {
+            out.push(...linkRuns);
+            break;
+          }
+        }
+        if (children.length > 0) {
+          out.push(...convertInlineNodes(children, style, ctx, options));
+        } else {
+          const fallbackLabel = node.label ?? node.identifier ?? "";
+          if (fallbackLabel) {
+            out.push(...buildTextRunsFromString(`[${fallbackLabel}]`, style));
+          }
+        }
+        break;
+      }
       case "footnoteReference": {
         if (allowFootnotes && typeof node.identifier === "string") {
           const id = registerFootnoteForReference(node.identifier, ctx);
@@ -583,6 +667,42 @@ function convertInlineNodes(
           );
         } else {
           const fallbackLabel = resolved.displayName || node.alt || "image";
+          out.push(
+            new TextRun({
+              text: `[Image: ${fallbackLabel}]`,
+              font: ctx.theme.fonts.mono,
+              size: Math.max(16, style.size - 2),
+              color: ctx.theme.colors.muted,
+            })
+          );
+        }
+        break;
+      }
+      case "imageReference": {
+        const def =
+          typeof node.identifier === "string"
+            ? ctx.linkDefinitions?.get(node.identifier.toLowerCase())
+            : undefined;
+        const src = def ? def.url : "";
+        const resolved = src ? resolveDocxAssetDataUrl(src, ctx.assets) : null;
+        const decoded = resolved?.dataUrl
+          ? decodeDocxRasterDataUrl(resolved.dataUrl)
+          : null;
+        if (decoded) {
+          out.push(
+            buildDocxImageRun(
+              decoded,
+              ctx.theme.pageLayout.contentWidthPx,
+              node.alt ?? undefined
+            )
+          );
+        } else {
+          const fallbackLabel =
+            resolved?.displayName ||
+            node.alt ||
+            node.label ||
+            node.identifier ||
+            "image";
           out.push(
             new TextRun({
               text: `[Image: ${fallbackLabel}]`,
@@ -804,6 +924,14 @@ function tryBuildStandaloneImageBlock(
 
   if (only.type === "image") {
     src = typeof only.url === "string" ? only.url : "";
+    alt = typeof only.alt === "string" ? only.alt : "";
+  } else if (only.type === "imageReference") {
+    const def =
+      typeof only.identifier === "string"
+        ? ctx.linkDefinitions?.get(only.identifier.toLowerCase())
+        : undefined;
+    if (!def) return null;
+    src = def.url;
     alt = typeof only.alt === "string" ? only.alt : "";
   } else if (only.type === "html" && typeof only.value === "string") {
     const parsed = parseHtmlImgAttributes(only.value);
