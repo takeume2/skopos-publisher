@@ -909,7 +909,7 @@ zone_page_numbering:
     const footnotesXml = getZipText(entries, "word/footnotes.xml");
 
     // 5 sections: cover -> front -> main -> back -> back_cover
-    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    const sectPrs: string[] = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
     expect(sectPrs.length).toBe(5);
 
     const [coverSect, frontSect, mainSect, backSect, backCoverSect] = sectPrs;
@@ -1006,7 +1006,7 @@ confidential_label: "取扱注意"
     const relsMap = parseRelationshipsMap(
       getZipText(entries, "word/_rels/document.xml.rels")
     );
-    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    const sectPrs: string[] = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
     expect(sectPrs.length).toBe(5);
 
     const [coverSect, frontSect, mainSect, backSect, backCoverSect] = sectPrs;
@@ -1051,7 +1051,7 @@ back_cover: true
     const docXml = getZipText(entries, "word/document.xml");
 
     // Empty front/back zones are dropped -> cover + main + back_cover = 3 sections
-    const sectPrs = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
+    const sectPrs: string[] = docXml.match(/<w:sectPr[\s\S]*?<\/w:sectPr>/g) ?? [];
     expect(sectPrs.length).toBe(3);
     expect(sectPrs[0]).not.toContain("w:fmt=");
     expect(sectPrs[1]).toContain('w:fmt="decimal"');

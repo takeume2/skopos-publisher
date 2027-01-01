@@ -621,7 +621,7 @@ describe("buildPagedMediaCss", () => {
     const jaTechCss = buildPagedMediaCss({
       ...DEFAULT_FRONTMATTER,
       theme: "technical",
-      font_family: "default",
+      font_family: "theme",
       lang: "ja",
     });
 
@@ -633,7 +633,7 @@ describe("buildPagedMediaCss", () => {
     const enTechCss = buildPagedMediaCss({
       ...DEFAULT_FRONTMATTER,
       theme: "technical",
-      font_family: "default",
+      font_family: "theme",
       lang: "en",
     });
     expect(enTechCss).toContain(

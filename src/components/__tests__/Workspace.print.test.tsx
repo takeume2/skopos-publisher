@@ -121,7 +121,7 @@ vi.mock("@/hooks/useIndexedDbStorage", () => ({
 }));
 
 const mockExportMarkdownToDocxBlob = vi.fn(
-  async () => new Blob(["docx"], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })
+  async (..._args: unknown[]) => new Blob(["docx"], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" })
 );
 
 vi.mock("@/lib/docx/export-docx", () => ({
