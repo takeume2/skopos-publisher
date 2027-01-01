@@ -18,6 +18,7 @@ export type HeadingNumberingMode =
   | "chapter-section";
 export type PageNumberStyle = "none" | "decimal" | "lower-roman" | "upper-roman";
 export type PageNumberMode = "body-reset" | "continuous";
+export type FootnotePlacement = "footnote" | "endnote";
 
 export const DEFAULT_LINE_HEIGHT_JA = 1.7;
 export const DEFAULT_LINE_HEIGHT_EN = 1.5;
@@ -69,6 +70,7 @@ export interface DocumentFrontmatter {
   frontmatter_page_number: PageNumberStyle;
   page_number_mode: PageNumberMode;
   body_page_start: number;
+  footnote_placement: FootnotePlacement;
   zone_page_numbering?: ZonePageNumberingOverrides;
 }
 
@@ -107,6 +109,7 @@ export const DEFAULT_FRONTMATTER: DocumentFrontmatter = {
   frontmatter_page_number: "lower-roman",
   page_number_mode: "body-reset",
   body_page_start: 1,
+  footnote_placement: "footnote",
 };
 
 export interface TocEntry {

@@ -689,6 +689,36 @@ describe("buildPagedMediaCss", () => {
     expect(splitFromRule).toContain("border-top-left-radius: 0;");
     expect(splitFromRule).toContain("border-top-right-radius: 0;");
   });
+
+  it("outputs Paged.js footnote CSS rules for footnote_placement='footnote' and omits them for 'endnote' (#355)", () => {
+    const defaultCss = buildPagedMediaCss(DEFAULT_FRONTMATTER);
+    const pageBlock = defaultCss.match(/@page \{[\s\S]*?\n    \}/)?.[0] ?? "";
+
+    expect(pageBlock).toContain("@footnote {");
+    expect(pageBlock).toContain("border-top: 0.5pt solid var(--doc-border);");
+    expect(pageBlock).toContain("padding-top: 2.5mm;");
+    expect(pageBlock).toContain("margin-top: 4mm;");
+
+    expect(defaultCss).toContain(".doc-footnote {");
+    expect(defaultCss).toContain("float: footnote;");
+    expect(defaultCss).toContain("::footnote-call {");
+    expect(defaultCss).toContain("content: counter(footnote);");
+    expect(defaultCss).toContain("vertical-align: super;");
+    expect(defaultCss).toContain("::footnote-marker {");
+    expect(defaultCss).toContain('content: counter(footnote-marker) ". ";');
+    expect(defaultCss).toContain(".footnotes {");
+
+    const endnoteCss = buildPagedMediaCss({
+      ...DEFAULT_FRONTMATTER,
+      footnote_placement: "endnote",
+    });
+    expect(endnoteCss).not.toContain("@footnote {");
+    expect(endnoteCss).not.toContain(".doc-footnote {");
+    expect(endnoteCss).not.toContain("float: footnote;");
+    expect(endnoteCss).not.toContain("::footnote-call");
+    expect(endnoteCss).not.toContain("::footnote-marker");
+    expect(endnoteCss).toContain(".footnotes {");
+  });
 });
 
 describe("buildZonePagedCss (#160, #191)", () => {
@@ -1341,9 +1371,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 48095,
+        expectedLength: 48801,
         expectedSha256:
-          "4a08678ca191b881c0b850803085ec3fc9a2c8e2f31574d86475d5777dd3b76e",
+          "183f859715afee43f9c6148eed5dc773cfad6fa320627d362a521fe486cb4ac4",
       },
       {
         name: "business theme / cover off / TOC off / ja",
@@ -1358,9 +1388,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 48103,
+        expectedLength: 48809,
         expectedSha256:
-          "d434bd95c56dc630c3518703ca21e893a0acfcc3360b0bac7952dd2cc0bb957a",
+          "de915dabad0d72127cba6ba385a419782dab33e906def67d40d543bb83924105",
       },
       {
         name: "minimal theme / cover on / TOC on in front zone / en",
@@ -1377,9 +1407,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         options: {
           zones: parseDocumentZones("<!-- mainmatter -->\n# Chapter 1"),
         },
-        expectedLength: 48316,
+        expectedLength: 49022,
         expectedSha256:
-          "2922654603e8498db9594bc8195e71a3ed3b4b09ac650604d1f3cf1f583f055d",
+          "30b8eba0901a53af71acc4f20b9e24cb380b26f87d08ea0e567c841f07fc9795",
       },
       {
         name: "technical theme / cover off / TOC on / B5 landscape",
@@ -1395,9 +1425,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: {},
         options: {},
-        expectedLength: 48133,
+        expectedLength: 48839,
         expectedSha256:
-          "28c700def89393c0839893c1b2d9da28a2f866850f773525fa509a940fb21b4f",
+          "c3cea383cf57d409d8dc29b97d12b26b96c8b5bf3c78b5e6ddfe7d6577ecdff5",
       },
       {
         name: "technical theme / cover on (with coverImageUrl asset) / TOC off",
@@ -1410,9 +1440,9 @@ describe("buildCoverCss & buildTocCss (#195)", () => {
         },
         assets: { coverImageUrl: "https://example.com/asset-cover.png" },
         options: {},
-        expectedLength: 48124,
+        expectedLength: 48830,
         expectedSha256:
-          "cef9092af56d521429fd94f8ca746b085368b49ca23845d58b58f291540469fd",
+          "41eadaa190a77a80c4ee85bf8c614fb3cf1c629aa572338de655227f446d4954",
       },
     ];
 

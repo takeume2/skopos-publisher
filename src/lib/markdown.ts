@@ -10,7 +10,7 @@ import rehypeSlug from "rehype-slug";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import rehypeStringify from "rehype-stringify";
-import { visit } from "unist-util-visit";
+import { SKIP, visit } from "unist-util-visit";
 import type { Element, ElementContent, Parent, Root, RootContent, Text } from "hast";
 import { resolveDocumentLang } from "@/types/document";
 import type {
@@ -18,6 +18,7 @@ import type {
   CoverOverlayMode,
   DocumentFrontmatter,
   DocumentLang,
+  FootnotePlacement,
   TocEntry,
 } from "@/types/document";
 import { parseMarkdownDocument } from "./frontmatter";
@@ -219,6 +220,176 @@ function isFootnotesSectionElement(node: unknown): boolean {
         el.properties.dataFootnotes !== undefined
     )
   );
+}
+
+const FOOTNOTE_BLOCK_TAGS = new Set([
+  "p", "div", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6",
+  "ul", "ol", "li", "pre", "hr", "table", "thead", "tbody", "tfoot",
+  "tr", "th", "td", "figure", "figcaption", "section", "article",
+]);
+
+function hasBooleanDataAttr(node: Element, propName: string): boolean {
+  const val = node.properties?.[propName];
+  return val !== false && val !== undefined && val !== null;
+}
+
+function isFootnoteBackrefElement(node: ElementContent): boolean {
+  return (
+    node.type === "element" &&
+    node.tagName === "a" &&
+    hasBooleanDataAttr(node, "dataFootnoteBackref")
+  );
+}
+
+function isFootnoteRefLink(node: ElementContent): node is Element {
+  return (
+    node.type === "element" &&
+    node.tagName === "a" &&
+    hasBooleanDataAttr(node, "dataFootnoteRef") &&
+    typeof node.properties?.href === "string" &&
+    node.properties.href.startsWith("#")
+  );
+}
+
+function getSoleFootnoteRefInSup(node: Element): Element | null {
+  if (node.tagName !== "sup") return null;
+  const nonWs = node.children.filter((c) => !isWhitespaceText(c));
+  return nonWs.length === 1 && isFootnoteRefLink(nonWs[0]) ? nonWs[0] : null;
+}
+
+function cloneHastNode<T extends ElementContent>(node: T): T {
+  if (node.type !== "element") return { ...node };
+  const nextProps: Element["properties"] = {};
+  if (node.properties) {
+    for (const [k, v] of Object.entries(node.properties)) {
+      if (k !== "id") nextProps[k] = Array.isArray(v) ? [...v] : v;
+    }
+  }
+  return { ...node, properties: nextProps, children: node.children.map((c) => cloneHastNode(c)) } as T;
+}
+
+function stripFootnoteBackrefs(nodes: ElementContent[]): ElementContent[] {
+  const result: ElementContent[] = [];
+  for (const child of nodes) {
+    if (isFootnoteBackrefElement(child)) continue;
+    result.push(
+      child.type === "element"
+        ? { ...child, children: stripFootnoteBackrefs(child.children) }
+        : child
+    );
+  }
+  return result;
+}
+
+function trimInlineNodes(nodes: ElementContent[]): ElementContent[] {
+  const out = nodes.slice();
+  while (out.length > 0 && isWhitespaceText(out[0])) out.shift();
+  while (out.length > 0 && isWhitespaceText(out[out.length - 1])) out.pop();
+  if (out[0]?.type === "text") {
+    const trimmed = out[0].value.replace(/^\s+/, "");
+    if (trimmed) out[0] = { ...out[0], value: trimmed };
+    else out.shift();
+  }
+  const last = out[out.length - 1];
+  if (last?.type === "text") {
+    const trimmed = last.value.replace(/\s+$/, "");
+    if (trimmed) out[out.length - 1] = { ...last, value: trimmed };
+    else out.pop();
+  }
+  return out;
+}
+
+function collectFootnoteSegments(nodes: ElementContent[]): ElementContent[][] {
+  const segments: ElementContent[][] = [];
+  let inlineBuf: ElementContent[] = [];
+  const flushInline = () => {
+    const trimmed = trimInlineNodes(inlineBuf);
+    inlineBuf = [];
+    if (trimmed.length > 0) segments.push(trimmed);
+  };
+
+  for (const child of nodes) {
+    if (isFootnoteBackrefElement(child)) continue;
+    if (child.type === "element" && FOOTNOTE_BLOCK_TAGS.has(child.tagName)) {
+      flushInline();
+      if (child.tagName === "hr") continue;
+      if (child.tagName === "pre") {
+        const text = getNodeText(child).trim();
+        if (text) {
+          segments.push([{ type: "element", tagName: "code", properties: {}, children: [{ type: "text", value: text }] }]);
+        }
+        continue;
+      }
+      segments.push(...collectFootnoteSegments(child.children));
+    } else if (child.type === "element") {
+      inlineBuf.push({ ...child, children: stripFootnoteBackrefs(child.children) });
+    } else {
+      inlineBuf.push(child);
+    }
+  }
+  flushInline();
+  return segments;
+}
+
+function extractFootnoteInlineChildren(nodes: ElementContent[]): ElementContent[] {
+  const segments = collectFootnoteSegments(nodes);
+  const out: ElementContent[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    if (i > 0) out.push({ type: "element", tagName: "br", properties: {}, children: [] });
+    out.push(...segments[i]);
+  }
+  return out;
+}
+
+function resolveFootnoteDefinition(href: string, map: Map<string, ElementContent[]>): ElementContent[] | undefined {
+  const rawId = href.slice(1);
+  const direct = map.get(rawId);
+  if (direct) return direct;
+  if (rawId.includes("%")) {
+    try {
+      return map.get(decodeURIComponent(rawId));
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function rehypeInlineFootnotes(placement: FootnotePlacement) {
+  return () => (tree: Root) => {
+    if (placement !== "footnote") return;
+
+    const footnoteMap = new Map<string, ElementContent[]>();
+    visit(tree, "element", (node: Element, index, parent) => {
+      if (!isFootnotesSectionElement(node)) return;
+      visit(node, "element", (el: Element) => {
+        if (el.tagName === "li" && typeof el.properties?.id === "string" && el.properties.id) {
+          footnoteMap.set(el.properties.id, extractFootnoteInlineChildren(el.children));
+        }
+      });
+      if (parent && typeof index === "number") {
+        parent.children.splice(index, 1);
+        return index;
+      }
+    });
+
+    if (footnoteMap.size === 0) return;
+
+    visit(tree, "element", (node: Element, index, parent) => {
+      if (!parent || typeof index !== "number") return;
+      const refLink = getSoleFootnoteRefInSup(node) ?? (isFootnoteRefLink(node) ? node : null);
+      if (!refLink || typeof refLink.properties?.href !== "string") return;
+      const content = resolveFootnoteDefinition(refLink.properties.href, footnoteMap);
+      if (!content) return;
+      parent.children[index] = {
+        type: "element",
+        tagName: "span",
+        properties: { className: ["doc-footnote"] },
+        children: content.map((child) => cloneHastNode(child)),
+      };
+      return SKIP;
+    });
+  };
 }
 
 function rehypeDocumentZones(markerToken?: string) {
@@ -3123,6 +3294,7 @@ function rehypeTableColWidths() {
 export interface CompileMarkdownOptions {
   locale?: Locale;
   preCompositedCoverImages?: PreCompositedCoverImages;
+  footnotePlacement?: FootnotePlacement;
 }
 
 export async function compileMarkdownToHtml(
@@ -3135,6 +3307,8 @@ export async function compileMarkdownToHtml(
     fallbackLang: locale,
   });
   const docLang = resolveDocumentLang(frontmatter.lang, locale);
+  const footnotePlacement: FootnotePlacement =
+    options.footnotePlacement ?? frontmatter.footnote_placement;
   const tocEntries: TocEntry[] = [];
   const zones = parseDocumentZones(body);
   const hasZones = hasExplicitDocumentZones(zones);
@@ -3159,6 +3333,7 @@ export async function compileMarkdownToHtml(
     .use(rehypeRaw)
     .use(rehypeSanitize, sanitizeSchema)
     .use(rehypeNormalizeClobberPrefix)
+    .use(rehypeInlineFootnotes(footnotePlacement))
     .use(rehypeDocumentZones(zoneMarkerToken))
     .use(rehypeSlug)
     .use(rehypeSafeHeadingIds(usedHeadingIds))

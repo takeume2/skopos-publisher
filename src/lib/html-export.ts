@@ -76,7 +76,10 @@ export async function buildStandaloneHtmlDocument(
   options: BuildStandaloneHtmlOptions = {}
 ): Promise<StandaloneHtmlDocument> {
   const locale: Locale = options.locale ?? "ja";
-  const compiled = await compileMarkdownToHtml(markdown, assets, { locale });
+  const compiled = await compileMarkdownToHtml(markdown, assets, {
+    locale,
+    footnotePlacement: "endnote",
+  });
   const fm = compiled.frontmatter;
   const docLang = resolveDocumentLang(fm.lang, locale);
   const title = resolvePrintDocumentTitle(markdown);
@@ -90,7 +93,7 @@ export async function buildStandaloneHtmlDocument(
     : "";
 
   const pagedCss = buildPagedMediaCss(
-    fm,
+    { ...fm, footnote_placement: "endnote" },
     {
       logoUrl: resolvedLogo || undefined,
       coverImageUrl: resolvedCover || undefined,

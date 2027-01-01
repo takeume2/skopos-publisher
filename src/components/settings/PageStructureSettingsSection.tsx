@@ -6,6 +6,7 @@ import type { SharedAssetSummary } from "@/hooks/useIndexedDbStorage";
 import type {
   CoverOverlayMode,
   DocumentFrontmatter,
+  FootnotePlacement,
   LogoPosition,
   TocDepth,
 } from "@/types/document";
@@ -206,6 +207,34 @@ export function PageStructureSettingsSection({
               <option value="cover-and-header">{st.logoPosCoverAndHeader}</option>
               <option value="cover-only">{st.logoPosCoverOnly}</option>
               <option value="header-only">{st.logoPosHeaderOnly}</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="space-y-2 border-t border-slate-800 pt-2.5">
+          <h4 className="text-[11px] font-medium text-slate-400">
+            {st.subheadingFootnote}
+          </h4>
+          <div>
+            <label
+              htmlFor="footnote-placement-select"
+              className="mb-1 block text-[11px] text-slate-400"
+            >
+              {st.footnotePlacement}
+            </label>
+            <select
+              id="footnote-placement-select"
+              value={frontmatter.footnote_placement}
+              onChange={(e) =>
+                onUpdateField(
+                  "footnote_placement",
+                  e.target.value as FootnotePlacement
+                )
+              }
+              className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-white focus:border-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
+              <option value="footnote">{st.footnotePlacementFootnote}</option>
+              <option value="endnote">{st.footnotePlacementEndnote}</option>
             </select>
           </div>
         </div>

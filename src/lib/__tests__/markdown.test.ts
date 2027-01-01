@@ -53,6 +53,7 @@ title: "Whitelist Test"
 cover: false
 toc: false
 back_cover: false
+footnote_placement: endnote
 ---
 
 <div class="fixed inset-0 z-50 bg-black">spoof</div>
@@ -1105,6 +1106,7 @@ title: "ゾーン跨ぎ脚注テスト"
 cover: false
 toc: true
 back_cover: false
+footnote_placement: endnote
 ---
 
 # 序文
@@ -1181,6 +1183,7 @@ title: "複合ゾーン脚注テスト"
 cover: false
 toc: true
 back_cover: false
+footnote_placement: endnote
 ---
 
 # はじめに
@@ -1246,6 +1249,7 @@ title: "前付け定義のみテスト"
 cover: false
 toc: false
 back_cover: false
+footnote_placement: endnote
 ---
 
 [^m1]: 前付けで定義された本文向け脚注
@@ -1360,6 +1364,7 @@ title: "Footnote Heading Test"
 ${langLine ? `${langLine}\n` : ""}cover: false
 toc: true
 back_cover: false
+footnote_placement: endnote
 ---
 
 # Section
@@ -1859,6 +1864,7 @@ title: "見出しアンカーリンク検証"
 cover: false
 toc: false
 back_cover: false
+footnote_placement: endnote
 ---
 
 [はじめにへ](#はじめに)
@@ -2006,5 +2012,71 @@ back_cover: false
     expect(sanitizeImageUrl(dangerousScriptEncodedUri)).toBe("");
     expect(sanitizeImageUrl(dangerousOnloadRawUri)).toBe("");
     expect(sanitizeImageUrl(dangerousOnloadEncodedUri)).toBe("");
+  });
+
+  it("inlines footnotes into .doc-footnote spans and removes section[data-footnotes] by default, while supporting endnote switching and option overrides (#355)", async () => {
+    const baseMd = `---
+title: "脚注配置テスト"
+cover: false
+toc: false
+back_cover: false
+---
+
+最初の参照[^1]と2回目の参照[^1]、さらに複数段落[^multi]と XSS[^xss]。
+
+[^1]: **強調**と \`code\` と [リンク](https://example.com) を含む脚注。
+[^multi]: 1段落目
+
+    2段落目
+[^xss]: <script>alert(1)</script>安全な本文
+`;
+
+    // 既定値 ("footnote"): インライン <span class="doc-footnote"> 展開・<section data-footnotes> 除去
+    const asFootnote = await compileMarkdownToHtml(baseMd);
+    expect(asFootnote.frontmatter.footnote_placement).toBe("footnote");
+    expect(asFootnote.html).not.toContain("data-footnotes");
+    expect(asFootnote.html).not.toContain("data-footnote-ref");
+    expect(asFootnote.html).not.toContain("data-footnote-backref");
+    expect(asFootnote.html).not.toContain("<script");
+
+    // 複数回参照される脚注は独立した <span class="doc-footnote"> へ複製されること
+    const repeatedMatches =
+      asFootnote.html.match(
+        /<span class="doc-footnote"><strong>強調<\/strong>と <code>code<\/code> と <a href="https:\/\/example\.com">リンク<\/a> を含む脚注。<\/span>/g
+      ) ?? [];
+    expect(repeatedMatches).toHaveLength(2);
+    expect(asFootnote.html).not.toContain('<sup><span class="doc-footnote">');
+
+    // 複数段落脚注は <p> を内包せず <br> で区切られること
+    expect(asFootnote.html).toContain(
+      '<span class="doc-footnote">1段落目<br>2段落目</span>'
+    );
+    expect(asFootnote.html).toContain(
+      '<span class="doc-footnote">安全な本文</span>'
+    );
+
+    // オプション指定による endnote 切替（フロントマターより優先）
+    const overrideEndnote = await compileMarkdownToHtml(baseMd, {}, {
+      footnotePlacement: "endnote",
+    });
+    expect(overrideEndnote.html).toContain("data-footnotes");
+    expect(overrideEndnote.html).toContain('href="#user-content-fn-1"');
+    expect(overrideEndnote.html).not.toContain('class="doc-footnote"');
+
+    // フロントマター endnote 指定とオプション footnote 上書き
+    const endnoteMd = baseMd.replace(
+      "back_cover: false",
+      "back_cover: false\nfootnote_placement: endnote"
+    );
+    const asEndnote = await compileMarkdownToHtml(endnoteMd);
+    expect(asEndnote.frontmatter.footnote_placement).toBe("endnote");
+    expect(asEndnote.html).toContain("data-footnotes");
+    expect(asEndnote.html).not.toContain('class="doc-footnote"');
+
+    const overrideFootnote = await compileMarkdownToHtml(endnoteMd, {}, {
+      footnotePlacement: "footnote",
+    });
+    expect(overrideFootnote.html).not.toContain("data-footnotes");
+    expect(overrideFootnote.html).toContain('<span class="doc-footnote">');
   });
 });

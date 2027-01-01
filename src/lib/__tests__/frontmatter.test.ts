@@ -242,4 +242,52 @@ date: "2026-12-20"
 `);
     expect(explicit.frontmatter.date).toBe("2026-12-20");
   });
+
+  it("defaults footnote_placement to 'footnote', normalizes invalid values, and round-trips 'endnote' (#355)", () => {
+    expect(DEFAULT_FRONTMATTER.footnote_placement).toBe("footnote");
+
+    const omitted = parseMarkdownDocument(`---
+title: "脚注配置省略"
+---
+
+# 本文
+`);
+    expect(omitted.frontmatter.footnote_placement).toBe("footnote");
+
+    const invalid = parseMarkdownDocument(`---
+title: "脚注配置不正値"
+footnote_placement: "chapter-end"
+---
+
+# 本文
+`);
+    expect(invalid.frontmatter.footnote_placement).toBe("footnote");
+
+    const endnote = parseMarkdownDocument(`---
+title: "文末注指定"
+footnote_placement: "ENDNOTE"
+---
+
+# 本文
+`);
+    expect(endnote.frontmatter.footnote_placement).toBe("endnote");
+
+    const serialized = serializeFrontmatter({
+      ...DEFAULT_FRONTMATTER,
+      footnote_placement: "endnote",
+    });
+    expect(serialized).toContain("footnote_placement: endnote");
+    expect(parseMarkdownDocument(serialized).frontmatter.footnote_placement).toBe(
+      "endnote"
+    );
+
+    const updated = updateMarkdownFrontmatter("# 本文", {
+      ...DEFAULT_FRONTMATTER,
+      footnote_placement: "footnote",
+    });
+    expect(updated).toContain("footnote_placement: footnote");
+    expect(parseMarkdownDocument(updated).frontmatter.footnote_placement).toBe(
+      "footnote"
+    );
+  });
 });

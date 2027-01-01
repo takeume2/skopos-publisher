@@ -72,4 +72,31 @@ describe("buildStandaloneHtmlDocument (#343)", () => {
     expect(html).toContain("<\\/style>");
     expect(html).not.toMatch(/<script\b/i);
   });
+
+  it("forces endnote footnote placement in standalone HTML export even when frontmatter uses footnote (#355)", async () => {
+    const markdown = [
+      "---",
+      'title: "Standalone Footnote Test"',
+      "cover: false",
+      "toc: false",
+      "back_cover: false",
+      "footnote_placement: footnote",
+      "---",
+      "",
+      "本文中の脚注参照[^1]です。",
+      "",
+      "[^1]: 単体HTMLでは文書末尾に配置される脚注。",
+    ].join("\n");
+
+    const { html } = await buildStandaloneHtmlDocument(markdown, {}, {
+      locale: "ja",
+    });
+
+    expect(html).toContain("data-footnotes");
+    expect(html).toContain('href="#user-content-fn-1"');
+    expect(html).toContain("単体HTMLでは文書末尾に配置される脚注。");
+    expect(html).not.toContain('class="doc-footnote"');
+    expect(html).not.toContain("float: footnote");
+    expect(html).not.toContain("@footnote");
+  });
 });

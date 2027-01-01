@@ -797,6 +797,40 @@ export function buildPagedMediaCss(
       }
     `;
 
+  const isFootnotePlacement = (fm.footnote_placement ?? "footnote") === "footnote";
+  const atFootnoteRule = isFootnotePlacement
+    ? `\n\n      @footnote {\n        border-top: 0.5pt solid var(--doc-border);\n        padding-top: 2.5mm;\n        margin-top: 4mm;\n      }`
+    : "";
+  const pageFootnoteCss = isFootnotePlacement
+    ? `
+
+    .doc-footnote {
+      float: footnote;
+      font-size: 8.5pt;
+      line-height: 1.5;
+      color: var(--doc-muted);
+    }
+
+    ::footnote-call {
+      content: counter(footnote);
+      font-variant-position: normal;
+      vertical-align: super;
+      font-size: 0.72em;
+      line-height: 0;
+      color: var(--doc-accent);
+      font-weight: 600;
+      padding-left: 0.1em;
+    }
+
+    ::footnote-marker {
+      content: counter(footnote-marker) ". ";
+      vertical-align: super;
+      font-size: 0.85em;
+      font-weight: 600;
+      color: var(--doc-accent);
+    }`
+    : "";
+
   return `
     :root {
       ${getThemeVariables(
@@ -856,7 +890,7 @@ export function buildPagedMediaCss(
         padding-top: 2.5mm;
         margin-top: 4mm;
         vertical-align: top;
-      }
+      }${atFootnoteRule}
     }
 
     @page cover {
@@ -1800,7 +1834,7 @@ export function buildPagedMediaCss(
       border-top: 0.5pt solid var(--doc-border);
       font-size: 8.5pt;
       color: var(--doc-muted);
-    }
+    }${pageFootnoteCss}
   `;
 }
 

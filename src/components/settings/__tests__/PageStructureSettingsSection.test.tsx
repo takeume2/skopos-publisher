@@ -29,7 +29,7 @@ describe("PageStructureSettingsSection (#313, #309)", () => {
       Array.from(container.querySelectorAll("h4")).map((el) =>
         el.textContent?.trim()
       )
-    ).toEqual(["表紙", "目次", "裏表紙（奥付）", "ロゴ"]);
+    ).toEqual(["表紙", "目次", "裏表紙（奥付）", "ロゴ", "脚注"]);
 
     const backCoverTextarea = container.querySelector("textarea")!;
     expect(backCoverTextarea).toBeTruthy();
@@ -115,6 +115,15 @@ describe("PageStructureSettingsSection (#313, #309)", () => {
     const tocDepthSelect = selects.find((s) => s.value === "2")!;
     fireEvent.change(tocDepthSelect, { target: { value: "3" } });
     expect(onUpdateField).toHaveBeenCalledWith("toc_depth", 3);
+
+    const footnotePlacementSelect = screen.getByLabelText(
+      "脚注の配置"
+    ) as HTMLSelectElement;
+    expect(footnotePlacementSelect.value).toBe("footnote");
+    fireEvent.change(footnotePlacementSelect, {
+      target: { value: "endnote" },
+    });
+    expect(onUpdateField).toHaveBeenCalledWith("footnote_placement", "endnote");
   });
 
   it("renders localized labels and toggles nested controls in en locale", () => {
@@ -142,8 +151,14 @@ describe("PageStructureSettingsSection (#313, #309)", () => {
       Array.from(container.querySelectorAll("h4")).map((el) =>
         el.textContent?.trim()
       )
-    ).toEqual(["Cover", "TOC", "Back Cover", "Logo"]);
+    ).toEqual(["Cover", "TOC", "Back Cover", "Logo", "Footnotes"]);
     expect(screen.getByLabelText("Logo Position")).toBeTruthy();
+    const enFootnoteSelect = screen.getByLabelText(
+      "Footnote Placement"
+    ) as HTMLSelectElement;
+    expect(
+      Array.from(enFootnoteSelect.options).map((o) => o.textContent?.trim())
+    ).toEqual(["Bottom of page (Footnote)", "End of document (Endnote)"]);
 
     rerender(
       <I18nProvider locale="en">
